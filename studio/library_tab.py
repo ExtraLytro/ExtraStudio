@@ -1,0 +1,248 @@
+"""Library tab: browse, import (folders, old .lfp libraries, backups), batch export."""
+from __future__ import annotations
+import os
+
+from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtGui import QIcon, QPixmap, QColor
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QListWidget,
+                               QListWidgetItem, QLineEdit, QComboBox, QFileDialog, QMessageBox,
+                               QProgressBar, QLabel, QMenu, QInputDialog)
+
+from . import exports, engine
+from .workers import run_task
+
+KIND_LABEL = {"raw": "Light field", "stack": "Focal stack", "image": "Image"}
+
+
+class LibraryTab(QWidget):
+    openItem = Signal(object)
+    status = Signal(str)
+
+    def __init__(self, library, settings, parent=None):
+        super().__init__(parent)
+        self.library = library
+        self.settings = settings
+
+        bar = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search name / date…")
+        self.search.textChanged.connect(self.refresh)
+        self.kind = QComboBox()
+        self.kind.addItems(["All", "Light fields", "Focal stacks", "Favourites"])
+        self.kind.currentIndexChanged.connect(self.refresh)
+        b_imp_files = QPushButton("Import files…")
+        b_imp_files.clicked.connect(self.import_files)
+        b_imp_dir = QPushButton("Import folder…")
+        b_imp_dir.setToolTip("A camera backup, a folder of RAW+TXT, or an old Lytro Desktop "
+                             "library (.lfp files) — searched recursively")
+        b_imp_dir.clicked.connect(self.import_folder)
+        b_export = QPushButton("Batch export…")
+        b_export.clicked.connect(self.batch_export)
+        b_root = QPushButton("Library location…")
+        b_root.clicked.connect(self.change_root)
+        for w in (self.search,):
+            bar.addWidget(w, 1)
+        for w in (self.kind, b_imp_files, b_imp_dir, b_export, b_root):
+            bar.addWidget(w)
+
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListWidget.IconMode)
+        self.grid.setIconSize(QSize(200, 200))
+        self.grid.setGridSize(QSize(220, 250))
+        self.grid.setResizeMode(QListWidget.Adjust)
+        self.grid.setMovement(QListWidget.Static)
+        self.grid.setSelectionMode(QListWidget.ExtendedSelection)
+        self.grid.itemDoubleClicked.connect(lambda it: self.openItem.emit(it.data(Qt.UserRole)))
+        self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.grid.customContextMenuRequested.connect(self.menu)
+
+        self.info = QLabel()
+        self.info.setStyleSheet("color:#888")
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        v = QVBoxLayout(self)
+        v.addLayout(bar)
+        v.addWidget(self.grid, 1)
+        h = QHBoxLayout()
+        h.addWidget(self.info, 1)
+        h.addWidget(self.progress)
+        v.addLayout(h)
+        self.refresh()
+
+    def refresh(self):
+        q = self.search.text().lower()
+        k = self.kind.currentIndex()
+        self.grid.clear()
+        items = self.library.items()
+        shown = 0
+        ph = QPixmap(200, 200)
+        ph.fill(QColor(50, 50, 50))
+        for it in items:
+            if q and q not in (it.name + it.date).lower():
+                continue
+            if k == 1 and it.kind != "raw" or k == 2 and it.kind != "stack" or \
+                    k == 3 and not it.meta.get("liked"):
+                continue
+            icon = QIcon(it.thumb) if it.thumb else QIcon(ph)
+            star = "★ " if it.meta.get("liked") else ""
+            w = QListWidgetItem(icon, f"{star}{it.name}\n{it.date[:10]} · {KIND_LABEL.get(it.kind, it.kind)}")
+            w.setData(Qt.UserRole, it)
+            w.setToolTip(it.path)
+            self.grid.addItem(w)
+            shown += 1
+        self.info.setText(f"{shown} of {len(items)} photos · {self.library.root}")
+
+    def selected(self):
+        return [w.data(Qt.UserRole) for w in self.grid.selectedItems()]
+
+    def menu(self, pos):
+        items = self.selected()
+        if not items:
+            return
+        m = QMenu(self)
+        a_open = m.addAction("Open")
+        a_like = m.addAction("Toggle favourite")
+        a_rename = m.addAction("Rename…")
+        a_show = m.addAction("Show in Explorer")
+        a_cache = m.addAction("Clear decoded cache")
+        m.addSeparator()
+        a_del = m.addAction("Remove from library…")
+        a = m.exec(self.grid.mapToGlobal(pos))
+        if a == a_open:
+            self.openItem.emit(items[0])
+        elif a == a_like:
+            for it in items:
+                it.meta["liked"] = not it.meta.get("liked")
+                it.save_meta()
+            self.refresh()
+        elif a == a_rename:
+            t, ok = QInputDialog.getText(self, "Rename", "Title:", text=items[0].name)
+            if ok:
+                items[0].meta["title"] = t
+                items[0].save_meta()
+                self.refresh()
+        elif a == a_show:
+            os.startfile(items[0].path) if hasattr(os, "startfile") else None
+        elif a == a_cache:
+            import shutil
+            for it in items:
+                shutil.rmtree(it.cache_dir, ignore_errors=True)
+            self.status.emit("Cache cleared")
+        elif a == a_del:
+            r = QMessageBox.question(self, "Remove", f"Delete {len(items)} photo(s) and their "
+                                     "original files from the library folder?\nThis cannot be undone.",
+                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r == QMessageBox.Yes:
+                for it in items:
+                    self.library.delete(it)
+                self.refresh()
+
+    # -- import -----------------------------------------------------------
+    def _import(self, paths):
+        def work(progress=None):
+            res = []
+            for p in paths:
+                res += self.library.import_path(
+                    p, progress=lambda i, n, f: (progress(i / max(n, 1)), progress(os.path.basename(f))))
+            return res
+
+        def done(res):
+            self.progress.setVisible(False)
+            errs = [r for r in res if isinstance(r, Exception)]
+            ok = len(res) - len(errs)
+            self.status.emit(f"Imported {ok} photo(s)" + (f", {len(errs)} failed" if errs else ""))
+            if errs:
+                QMessageBox.warning(self, "Import", "Some files failed:\n" +
+                                    "\n".join(str(e) for e in errs[:10]))
+            self.refresh()
+
+        def prog(p):
+            if isinstance(p, float):
+                self.progress.setVisible(True)
+                self.progress.setValue(int(p * 100))
+            else:
+                self.status.emit("Importing " + p)
+
+        run_task(work, on_done=done, on_error=lambda m: QMessageBox.warning(self, "Import", m),
+                 on_progress=prog)
+
+    def import_files(self):
+        fs, _ = QFileDialog.getOpenFileNames(self, "Import", self.settings.value("import/dir", ""),
+                                             "Lytro files (*.lfp *.lfr *.RAW *.raw)")
+        if fs:
+            self.settings.setValue("import/dir", os.path.dirname(fs[0]))
+            self._import(fs)
+
+    def import_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Import folder (searched recursively)",
+                                             self.settings.value("import/dir", ""))
+        if d:
+            self.settings.setValue("import/dir", d)
+            self._import([d])
+
+    def change_root(self):
+        d = QFileDialog.getExistingDirectory(self, "Library location", self.library.root)
+        if d:
+            self.settings.setValue("library/root", d)
+            self.library.root = d
+            os.makedirs(d, exist_ok=True)
+            self.refresh()
+
+    # -- batch export --------------------------------------------------------
+    def batch_export(self):
+        items = [i for i in (self.selected() or []) if i.kind == "raw"]
+        if not items:
+            QMessageBox.information(self, "Batch export", "Select one or more light-field photos first.")
+            return
+        choices = ["JPEG (saved focus & edits, AI light field 2x)", "JPEG + depth map",
+                   "Living pictures (HTML)", "Raw .lfp files", "Full light-field packages (.zip)"]
+        c, ok = QInputDialog.getItem(self, "Batch export", f"{len(items)} photos as:", choices, 0, False)
+        if not ok:
+            return
+        d = QFileDialog.getExistingDirectory(self, "Export to", self.settings.value("export/dir", ""))
+        if not d:
+            return
+        mode = choices.index(c)
+
+        def work(progress=None):
+            out = []
+            for n, it in enumerate(items):
+                progress(f"{it.name} ({n + 1}/{len(items)})")
+                base = os.path.join(d, it.stem or it.name)
+                if mode == 3:
+                    out.append(exports.save_lfp(it, base + ".lfp"))
+                    continue
+                lf = engine.load(it.raw, it.txt, cache_dir=it.cache_dir)
+                ed = it.edits()
+                view = engine.View.from_dict(ed.get("view")) if ed.get("view") else engine.View(aperture=lf.c + 1)
+                edits = engine.Edits.from_dict(ed.get("edits"))
+                if mode == 0:
+                    from extralytro import superres
+                    if superres.available():
+                        src = engine.enhance(lf, 2, prefer=self.settings.value("ai/device", "auto"),
+                                             cache_dir=it.cache_dir)
+                        img = src.render(view, edits)
+                    else:
+                        img = lf.render(view, edits, hq=True, up=2)
+                    out.append(exports.save_image(img, base + ".jpg"))
+                elif mode == 1:
+                    dmap, _ = lf.depth_map()
+                    out.append(exports.save_depth_jpeg(lf.render(view, edits, hq=True, up=2), dmap,
+                                                       base + "_depth.jpg"))
+                elif mode == 2:
+                    out.append(exports.living_picture(lf, edits, base + ".html", title=it.name))
+                elif mode == 4:
+                    out.append(exports.save_package(lf, it, edits, view, base + "_lightfield.zip"))
+                progress((n + 1) / len(items))
+            return out
+
+        def prog(p):
+            if isinstance(p, float):
+                self.progress.setVisible(True)
+                self.progress.setValue(int(p * 100))
+            else:
+                self.status.emit("Exporting " + p)
+
+        run_task(work, on_done=lambda r: (self.progress.setVisible(False),
+                                          self.status.emit(f"Exported {len(r)} file(s) to {d}")),
+                 on_error=lambda m: QMessageBox.warning(self, "Batch export", m), on_progress=prog)

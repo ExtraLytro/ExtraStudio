@@ -1,0 +1,498 @@
+"""Camera tab: connect (Wi-Fi or USB), browse, import, back up, delete, shoot."""
+from __future__ import annotations
+import os
+import socket
+import subprocess
+import threading
+
+from PySide6.QtCore import Qt, QSize, Signal, QObject
+from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
+                               QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
+                               QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
+                               QSplitter, QFileDialog, QCheckBox)
+
+from extralytro import camops, formats, protocol as P
+from extralytro import capture as capmod
+from .workers import CameraSession
+
+DEFAULT_HOST = "10.100.1.1"
+
+
+# -- camera-thread jobs (first arg is the current client) ---------------------
+
+def job_connect(_cam, mode, host, progress=None):
+    if _cam:
+        try:
+            _cam.close()
+        except Exception:                 # noqa: BLE001
+            pass
+    errors = []
+    if mode in ("Auto", "USB"):
+        try:
+            from extralytro.usb import LytroUSBClient
+            progress("Trying USB…")
+            cam = LytroUSBClient().connect()
+            info = cam.info()
+            cam.unlock()
+            return cam, info, "USB"
+        except Exception as e:            # noqa: BLE001
+            errors.append(f"USB: {e}")
+            if mode == "USB":
+                raise ConnectionError("; ".join(errors))
+    from extralytro import LytroClient
+    progress(f"Connecting to {host} over Wi-Fi…")
+    logdir = os.path.join(os.path.expanduser("~"), ".extralytro")
+    os.makedirs(logdir, exist_ok=True)
+    try:
+        cam = LytroClient(host=host, timeout=8, keepalive=True,
+                          logfile=os.path.join(logdir, "camera.log")).connect()
+        info = cam.info()
+        cam.unlock()
+        cam.read_uart()
+    except Exception as e:                # noqa: BLE001
+        errors.append(f"Wi-Fi: {e}")
+        raise ConnectionError(" | ".join(errors) + "\n\nWi-Fi: join the camera's network "
+                              "(lytro.camera.xxx) and wake the camera. USB: plug it in "
+                              "(Windows may need the app run as administrator).")
+    return cam, info, "Wi-Fi"
+
+
+def job_status(cam, progress=None):
+    st = {}
+    try:
+        st["battery"] = camops.battery_percent(cam.battery())
+    except Exception:                     # noqa: BLE001
+        st["battery"] = None
+    try:
+        st["free"] = camops.storage_free(cam)
+    except Exception:                     # noqa: BLE001
+        st["free"] = None
+    return st
+
+
+def job_list(cam, progress=None):
+    return camops.list_captures(cam)
+
+
+def job_thumb(cam, cap, progress=None):
+    for ext in ("128", "048"):
+        if ext in cap.files:
+            data = cam.download_file(cap.cam_path(ext))
+            return cap, formats.yuyv_to_rgb(data, 128 if ext == "128" else 48)
+    return cap, None
+
+
+def job_import(cam, caps, library, serial, progress=None):
+    done = []
+    for i, cap in enumerate(caps):
+        d = library.item_dir(serial, cap.folder, cap.stem)
+        res = camops.pull(cam, cap, d,
+                          progress=lambda c, ext, r: progress(f"{c.stem}.{ext}: {r[0]}"))
+        library.finalize(d, cap.stem, serial, cap.folder)
+        bad = [e for e, (s, _) in res.items() if s == "FAIL"]
+        done.append((cap, bad))
+        progress((i + 1) / len(caps))
+    return done
+
+
+def job_backup(cam, dst, progress=None):
+    def cb(i, n, cap, res):
+        progress(i / n)
+        progress(f"[{i}/{n}] {cap.key}: " + ", ".join(f"{e}:{s}" for e, (s, _) in res.items()))
+    caps, total = camops.backup_all(cam, dst, progress=cb)
+    return dst, len(caps), total
+
+
+def job_delete(cam, caps, library, serial, progress=None):
+    out = []
+    for i, cap in enumerate(caps):
+        d = library.item_dir(serial, cap.folder, cap.stem)
+        try:
+            camops.delete_capture(cam, cap, d)
+            out.append((cap, None))
+        except Exception as e:            # noqa: BLE001
+            out.append((cap, str(e)))
+        progress((i + 1) / len(caps))
+    return out
+
+
+def job_shoot(cam, progress=None):
+    before = {c.key for c in camops.list_captures(cam)}
+    progress("Shooting…")
+    capmod.capture(cam, settle=3.0)
+    after = camops.list_captures(cam)
+    return [c for c in after if c.key not in before]
+
+
+def job_liveview(cam, enable, progress=None):
+    if not hasattr(cam, "_transact"):
+        raise RuntimeError("Live view is only available over Wi-Fi")
+    cam._transact(P.live_view(enable=enable, cratio=2 if enable else 0, fps=1 if enable else 0))
+    return enable
+
+
+# -- live view decoder (ffmpeg, multicast H.264 from the camera) -------------
+
+class LiveView(QObject):
+    frame = Signal(QImage)
+    stopped = Signal(str)
+
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+        self.proc = None
+
+    def start(self):
+        import imageio_ffmpeg
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((self.host, 5678))
+            local = s.getsockname()[0]
+        finally:
+            s.close()
+        url = f"udp://224.0.0.100:10101?localaddr={local}&overrun_nonfatal=1&fifo_size=1000000"
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-fflags", "nobuffer",
+               "-i", url, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        buf = b""
+        while self.proc and self.proc.poll() is None:
+            chunk = self.proc.stdout.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            while True:
+                s = buf.find(b"\xff\xd8")
+                e = buf.find(b"\xff\xd9", s + 2)
+                if s < 0 or e < 0:
+                    break
+                img = QImage.fromData(buf[s:e + 2], "JPG")
+                buf = buf[e + 2:]
+                if not img.isNull():
+                    self.frame.emit(img)
+        err = self.proc.stderr.read().decode(errors="replace") if self.proc else ""
+        self.stopped.emit(err[-300:])
+
+    def stop(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc = None
+
+
+# -- widget -----------------------------------------------------------------
+
+class CameraTab(QWidget):
+    libraryChanged = Signal()
+
+    def __init__(self, library, settings, parent=None):
+        super().__init__(parent)
+        self.library = library
+        self.settings = settings
+        self.session = CameraSession(self)
+        self.info = None
+        self.caps = []
+        self.live = None
+
+        top = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItems(["Auto", "Wi-Fi", "USB"])
+        self.host = QLineEdit(settings.value("camera/host", DEFAULT_HOST))
+        self.host.setMaximumWidth(140)
+        self.btn_connect = QPushButton("Connect")
+        self.btn_connect.clicked.connect(self.connect_camera)
+        self.status = QLabel("Not connected")
+        top.addWidget(QLabel("Connection:"))
+        top.addWidget(self.mode)
+        top.addWidget(QLabel("Camera IP:"))
+        top.addWidget(self.host)
+        top.addWidget(self.btn_connect)
+        top.addWidget(self.status, 1)
+
+        info_box = QGroupBox("Camera")
+        f = QFormLayout(info_box)
+        self.lbl = {k: QLabel("–") for k in ("serial", "firmware", "link", "battery", "free", "photos")}
+        for k, name in (("serial", "Serial"), ("firmware", "Firmware"), ("link", "Connection"),
+                        ("battery", "Battery"), ("free", "Free space"), ("photos", "Photos")):
+            f.addRow(name + ":", self.lbl[k])
+
+        actions = QGroupBox("Actions")
+        av = QVBoxLayout(actions)
+        self.btn_refresh = QPushButton("Refresh list")
+        self.btn_import_sel = QPushButton("Import selected")
+        self.btn_import_new = QPushButton("Import all new")
+        self.btn_backup = QPushButton("Back up everything…")
+        self.btn_delete = QPushButton("Delete selected from camera…")
+        self.btn_shoot = QPushButton("Take a picture")
+        self.btn_live = QPushButton("Live view (experimental)")
+        self.chk_autoimport = QCheckBox("Import after shooting")
+        self.chk_autoimport.setChecked(True)
+        for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
+                  self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live):
+            av.addWidget(b)
+        av.addStretch(1)
+        self.btn_refresh.clicked.connect(self.refresh)
+        self.btn_import_sel.clicked.connect(lambda: self.import_caps(self.selected()))
+        self.btn_import_new.clicked.connect(
+            lambda: self.import_caps([c for c in self.caps if not self.in_library(c)]))
+        self.btn_backup.clicked.connect(self.backup)
+        self.btn_delete.clicked.connect(self.delete_selected)
+        self.btn_shoot.clicked.connect(self.shoot)
+        self.btn_live.clicked.connect(self.toggle_live)
+
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.addWidget(info_box)
+        lv.addWidget(actions)
+        self.live_label = QLabel()
+        self.live_label.setMinimumHeight(0)
+        self.live_label.setAlignment(Qt.AlignCenter)
+        lv.addWidget(self.live_label)
+
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListWidget.IconMode)
+        self.grid.setIconSize(QSize(128, 128))
+        self.grid.setGridSize(QSize(150, 168))
+        self.grid.setResizeMode(QListWidget.Adjust)
+        self.grid.setSelectionMode(QListWidget.ExtendedSelection)
+        self.grid.setMovement(QListWidget.Static)
+
+        split = QSplitter()
+        split.addWidget(left)
+        split.addWidget(self.grid)
+        split.setStretchFactor(1, 1)
+        split.setSizes([280, 900])
+
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(110)
+
+        v = QVBoxLayout(self)
+        v.addLayout(top)
+        v.addWidget(split, 1)
+        v.addWidget(self.progress)
+        v.addWidget(self.log)
+        self._set_enabled(False)
+
+    # -- helpers -------------------------------------------------------
+    def _set_enabled(self, on):
+        for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
+                  self.btn_delete, self.btn_shoot, self.btn_live):
+            b.setEnabled(on)
+
+    def say(self, msg):
+        self.log.appendPlainText(str(msg))
+
+    def _prog(self, p):
+        if isinstance(p, (int, float)):
+            self.progress.setVisible(True)
+            self.progress.setValue(int(p * 100))
+        else:
+            self.say(p)
+            self.status.setText(str(p)[:90])
+
+    def _err(self, msg):
+        self.progress.setVisible(False)
+        self.say("ERROR: " + msg)
+        self.status.setText("Error — see log")
+        QMessageBox.warning(self, "Camera", msg)
+
+    @property
+    def serial(self):
+        return (self.info or {}).get("serial") or "Camera"
+
+    def in_library(self, cap):
+        return self.library.find(self.serial, cap.folder, cap.stem) is not None
+
+    def selected(self):
+        return [it.data(Qt.UserRole) for it in self.grid.selectedItems()]
+
+    # -- actions -------------------------------------------------------
+    def connect_camera(self):
+        self.settings.setValue("camera/host", self.host.text().strip())
+        self.status.setText("Connecting…")
+        self.btn_connect.setEnabled(False)
+
+        def done(res):
+            cam, info, link = res
+            self.session.worker.cam = cam
+            self.info = info
+            self.btn_connect.setEnabled(True)
+            self.btn_connect.setText("Reconnect")
+            self.lbl["serial"].setText(info.get("serial", "?"))
+            self.lbl["firmware"].setText(f"{info.get('fw_ver', '')} {info.get('sw_ver', '')}".strip())
+            self.lbl["link"].setText(link)
+            self.status.setText(f"Connected ({link}) — unlocked")
+            self.say(f"Connected over {link}: {info}")
+            self._set_enabled(True)
+            self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
+            self.refresh()
+
+        def err(msg):
+            self.btn_connect.setEnabled(True)
+            self._err(msg)
+
+        self.session.submit(job_connect, self.mode.currentText(), self.host.text().strip(),
+                            on_done=done, on_error=err, on_progress=self._prog)
+
+    def _show_status(self, st):
+        b = st.get("battery")
+        self.lbl["battery"].setText(f"{b:.0f}%" if b is not None else "unknown")
+        fr = st.get("free")
+        self.lbl["free"].setText(f"{fr / 1e9:.2f} GB" if fr else "unknown")
+
+    def refresh(self):
+        self.status.setText("Listing photos…")
+        self.session.submit(job_list, on_done=self._show_list, on_error=self._err)
+
+    def _show_list(self, caps):
+        self.caps = caps
+        self.grid.clear()
+        self._items = {}
+        self.lbl["photos"].setText(str(len(caps)))
+        ph = QPixmap(128, 128)
+        ph.fill(QColor(60, 60, 60))
+        for cap in caps:
+            it = QListWidgetItem(QIcon(ph), self._label(cap))
+            it.setData(Qt.UserRole, cap)
+            it.setToolTip(f"{cap.key}\n" + "\n".join(f"{e}: {s:,} B" for e, s in cap.files.items()))
+            self.grid.addItem(it)
+            self._items[cap.key] = it
+            self.session.submit(job_thumb, cap, on_done=self._set_thumb)
+        self.status.setText(f"{len(caps)} photos on camera")
+
+    def _label(self, cap):
+        return f"{cap.stem}\n{'✓ in library' if self.in_library(cap) else 'not imported'}"
+
+    def _set_thumb(self, res):
+        cap, rgb = res
+        it = self._items.get(cap.key)
+        if it is None or rgb is None:
+            return
+        h, w = rgb.shape[:2]
+        img = QImage(rgb.tobytes(), w, h, 3 * w, QImage.Format_RGB888).copy()
+        pm = QPixmap.fromImage(img).scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if self.in_library(cap):
+            p = QPainter(pm)
+            p.setBrush(QColor(40, 170, 90))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(104, 4, 20, 20)
+            p.end()
+        it.setIcon(QIcon(pm))
+
+    def _relabel(self):
+        for cap in self.caps:
+            it = self._items.get(cap.key)
+            if it:
+                it.setText(self._label(cap))
+
+    def import_caps(self, caps):
+        if not caps:
+            self.say("Nothing to import.")
+            return
+        self.say(f"Importing {len(caps)} photo(s) into {self.library.root}")
+
+        def done(res):
+            self.progress.setVisible(False)
+            bad = [(c.stem, b) for c, b in res if b]
+            self.say(f"Imported {len(res)} photo(s)." + (f" Problems: {bad}" if bad else ""))
+            self.status.setText("Import finished")
+            self._relabel()
+            self.libraryChanged.emit()
+
+        self.session.submit(job_import, caps, self.library, self.serial,
+                            on_done=done, on_error=self._err, on_progress=self._prog)
+
+    def backup(self):
+        default = os.path.join(self.library.root, "_camera_backups", self.serial)
+        d = QFileDialog.getExistingDirectory(self, "Back up the whole camera to…", default)
+        if not d:
+            return
+        self.say(f"Backing up everything to {d} (resumable — re-run to continue)")
+
+        def done(res):
+            self.progress.setVisible(False)
+            dst, n, total = res
+            self.say(f"Backup complete: {n} captures, {total / 1e6:.1f} MB new → {dst}")
+            QMessageBox.information(self, "Backup", f"Backup complete.\n{n} captures in\n{dst}")
+
+        self.session.submit(job_backup, d, on_done=done, on_error=self._err,
+                            on_progress=self._prog)
+
+    def delete_selected(self):
+        caps = self.selected()
+        if not caps:
+            return
+        not_backed = [c for c in caps if not camops.verified_locally(
+            c, self.library.item_dir(self.serial, c.folder, c.stem))]
+        if not_backed:
+            QMessageBox.warning(self, "Delete", "These photos are not fully imported yet, so they "
+                                "will not be deleted:\n" + ", ".join(c.stem for c in not_backed)
+                                + "\n\nImport them first.")
+            caps = [c for c in caps if c not in not_backed]
+            if not caps:
+                return
+        r = QMessageBox.question(
+            self, "Delete from camera",
+            f"Permanently delete {len(caps)} photo(s) from the camera?\n\n"
+            "Each one has been verified byte-for-byte in your library. Deleting on the "
+            "camera cannot be undone.\n\nFirst time? Try a single photo, then restart the "
+            "camera and check it still browses normally.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if r != QMessageBox.Yes:
+            return
+
+        def done(res):
+            self.progress.setVisible(False)
+            for cap, err in res:
+                self.say(f"{cap.stem}: {'deleted' if not err else 'FAILED ' + err}")
+            self.refresh()
+
+        self.session.submit(job_delete, caps, self.library, self.serial,
+                            on_done=done, on_error=self._err, on_progress=self._prog)
+
+    def shoot(self):
+        def done(new):
+            self.say(f"New capture(s): {[c.stem for c in new] or 'none detected'}")
+            if new and self.chk_autoimport.isChecked():
+                self.import_caps(new)
+            self.refresh()
+
+        self.session.submit(job_shoot, on_done=done, on_error=self._err, on_progress=self._prog)
+
+    def toggle_live(self):
+        if self.live:
+            self.live.stop()
+            self.live = None
+            self.session.submit(job_liveview, False)
+            self.btn_live.setText("Live view (experimental)")
+            self.live_label.clear()
+            return
+
+        def started(_):
+            self.live = LiveView(self.host.text().strip())
+            self.live.frame.connect(lambda img: self.live_label.setPixmap(
+                QPixmap.fromImage(img).scaledToWidth(260, Qt.SmoothTransformation)))
+            self.live.stopped.connect(lambda e: self.say("Live view stopped. " + e))
+            try:
+                self.live.start()
+                self.btn_live.setText("Stop live view")
+            except Exception as e:        # noqa: BLE001
+                self._err(f"Could not start ffmpeg: {e}")
+
+        self.session.submit(job_liveview, True, on_done=started, on_error=self._err)
+
+    def run_on_camera(self, fn, *a, **k):
+        """Used by the console tab."""
+        return self.session.submit(fn, *a, **k)
+
+    def shutdown(self):
+        if self.live:
+            self.live.stop()
+        self.session.shutdown()

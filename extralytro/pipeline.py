@@ -1,0 +1,88 @@
+"""One call from a raw capture to a decoded (optionally colour) light field.
+
+Ties together rawfmt (unpack), lfp_meta (calibration from the .TXT), calib_refine
+(sub-pixel grid origin), colour (black/WB/CCM/gamma) and decode (sub-aperture
+slicing). The scripts and any analysis use this instead of repeating the steps.
+
+    r = pipeline.load_light_field("captures/IMG_0024.RAW")   # finds the .TXT
+    L = r.L                      # (S,S,ny,nx,3) linear RGB, outer ring dropped
+    img = r.develop(decode.center_view(L))   # 8-bit-ready sRGB, shared exposure
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import os
+
+import numpy as np
+
+from . import rawfmt, decode, lfp_meta, calib_refine
+from . import color as _color
+
+
+def find_txt(raw_path: str):
+    """The capture's metadata .TXT sits beside the .RAW (same stem)."""
+    stem = os.path.splitext(raw_path)[0]
+    for ext in (".TXT", ".txt"):
+        if os.path.exists(stem + ext):
+            return stem + ext
+    return None
+
+
+@dataclass
+class Capture:
+    L: np.ndarray            # light field (S,S,ny,nx,3) — linear RGB if colour
+    grid: object             # the (refined) GridSpec used
+    calib: object            # CameraCalib or None
+    color: object            # ColorCalib or None
+    _exposure: float = None  # shared auto-exposure, computed lazily
+
+    @property
+    def has_color(self):
+        return self.color is not None and self.L.ndim == 5
+
+    def develop(self, img_linear: np.ndarray, denoise: bool = False) -> np.ndarray:
+        """Apply the camera colour pipeline with a stable shared exposure.
+
+        `denoise` runs a chroma-only denoise, worth it for a single noisy angular
+        view (centre view, anaglyph); refocus frames are already averaged.
+        """
+        if not self.has_color:
+            return np.clip(img_linear, 0, 1) ** (1 / 2.2)
+        if self._exposure is None:
+            self._exposure = _color.exposure_for(decode.center_view(self.L),
+                                                 self.color)
+        out = _color.develop(img_linear, self.color, exposure=self._exposure)
+        return _color.denoise_chroma(out) if denoise else out
+
+
+def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
+                     develop_color=True, drop_ring=1, order="msb") -> Capture:
+    """Decode a .RAW into a Capture. Needs the .TXT for calibration/colour.
+
+    Without a .TXT it cannot know the grid, so it raises; pass one explicitly or
+    keep it beside the raw. `drop_ring` trims the vignetted outer views.
+    """
+    txt_path = txt_path or find_txt(raw_path)
+    if not txt_path:
+        raise FileNotFoundError(
+            f"no .TXT calibration beside {raw_path}; pass txt_path=")
+    calib = lfp_meta.parse(txt_path)
+    cc = lfp_meta.parse_color(txt_path) if develop_color else None
+
+    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
+    data = open(raw_path, "rb").read()[:need]
+    bayer = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
+    bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+
+    grid = calib.to_gridspec(samples=samples)
+    if refine:
+        grid = calib_refine.refine_origin(bayer, grid)
+
+    if cc is not None:
+        rgb = decode.demosaic(_color.linearize(bayer, cc), calib.bayer)
+    else:
+        rgb = decode.demosaic(bayer, calib.bayer)
+
+    L = decode.extract_subapertures(rgb, grid)
+    if drop_ring:
+        L = L[drop_ring:-drop_ring, drop_ring:-drop_ring]
+    return Capture(L=L, grid=grid, calib=calib, color=cc)

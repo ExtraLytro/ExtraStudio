@@ -1,0 +1,104 @@
+"""A minimal fake camera that speaks just enough of the protocol to test the
+client offline (no hardware needed). It is intentionally simplistic: it validates
+framing, answers GetCameraInfo / ContentLength / Read, accepts EXEC_CMD, and
+returns canned UART text for a couple of commands.
+"""
+import socket
+import struct
+import threading
+
+from extralytro import protocol as P
+
+BASE = 28
+SERIAL = "B5000000000"  # fake serial
+
+
+def _resp(cmd_class, cmd_sub, payload=b""):
+    m = P.Message(cmd_class, cmd_sub, payload=payload, is_response=True)
+    # response frames carry payload after the padded header, length = payload len
+    m.length = len(payload)
+    m.flags = 0x02  # response, has payload
+    return m.build(base_msg_len=BASE)
+
+
+class FakeCamera(threading.Thread):
+    def __init__(self, host="127.0.0.1", port=0):
+        super().__init__(daemon=True)
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind((host, port))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self._pending_stream = None
+        self._stream_off = 0
+        self.last_exec = None
+        self.unlocked = False
+
+    def _info_blob(self):
+        blob = bytearray(640)
+        blob[0:5] = b"Lytro"
+        s = SERIAL.encode()
+        blob[256:256 + len(s)] = s
+        fw = b"1.0a208"
+        blob[384:384 + len(fw)] = fw
+        sw = b"1.2.2"
+        blob[512:512 + len(sw)] = sw
+        return bytes(blob)
+
+    def run(self):
+        conn, _ = self.srv.accept()
+        with conn:
+            while True:
+                hdr = self._recvn(conn, BASE)
+                if not hdr:
+                    return
+                sync, length, flags, cclass, csub = struct.unpack("<IIIHB", hdr[:15])
+                # read trailing payload for requests that carry one
+                payload = b""
+                if not flags & 0x01:
+                    payload = self._recvn(conn, length) or b""
+                self._handle(conn, cclass, csub, length, payload)
+
+    def _handle(self, conn, cclass, csub, length, payload):
+        if cclass == P.CMD_LOAD and csub == P.LOAD_CAMERA_INFO:
+            self._pending_stream = self._info_blob()
+            self._stream_off = 0
+            conn.sendall(_resp(cclass, csub))
+        elif cclass == P.CMD_QUERY and csub == P.QUERY_CONTENT_LENGTH:
+            total = len(self._pending_stream or b"")
+            conn.sendall(_resp(cclass, csub, struct.pack("<I", total)))
+        elif cclass == P.CMD_READ and csub == P.READ_READ:
+            data = self._pending_stream or b""
+            chunk = data[self._stream_off:self._stream_off + 4096]
+            self._stream_off += len(chunk)
+            conn.sendall(_resp(cclass, csub, chunk))
+        elif cclass == P.CMD_CTRL and csub == P.CTRL_EXEC_CMD:
+            text = payload.split(b"\x00", 1)[0].decode("utf-8", "replace")
+            self.last_exec = text
+            if len(text) == 40 and all(c in "0123456789abcdef" for c in text):
+                self.unlocked = True  # looks like the unlock hash
+            conn.sendall(_resp(cclass, csub))
+        elif cclass == P.CMD_QUERY and csub == P.QUERY_READ_UART:
+            text = self._uart_for(self.last_exec)
+            conn.sendall(_resp(cclass, csub, text.encode("latin-1")))
+        else:
+            conn.sendall(_resp(cclass, csub))
+
+    def _uart_for(self, cmd):
+        if cmd == "ver":
+            return "Firmware 1.0a208 (v1.2.2) model F01\n"
+        if cmd and cmd.startswith("rfilua3"):
+            if "_VERSION" in cmd:
+                return "Lua 5.1\n"
+            return "ok\n"
+        return ""  # short -> client stops reading
+
+    @staticmethod
+    def _recvn(conn, n):
+        data = b""
+        while len(data) < n:
+            chunk = conn.recv(n - len(data))
+            if not chunk:
+                return data or None
+            data += chunk
+        return data

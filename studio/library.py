@@ -1,0 +1,248 @@
+"""Photo library: one folder per capture, originals never modified.
+
+    <root>/<camera serial | Imported>/<DCIMfolder>_<IMG_xxxx>/
+        IMG_xxxx.RAW .TXT .JPG .STK .INF .128 ...   untouched camera originals
+        item.json        catalogue info (kind, dates, rating, source, ...)
+        edits.json       non-destructive settings (focus, aperture, viewpoint, edits)
+        thumb.jpg        library thumbnail
+        cache/           decoded light field (safe to delete)
+
+Kinds: "raw" (full light field: refocus/depth/super-res), "stack" (a focal
+stack only, e.g. old processed .lfp files), "image" (flat image only).
+"""
+from __future__ import annotations
+import datetime as dt
+import glob
+import io
+import json
+import os
+import shutil
+
+from PIL import Image
+
+from extralytro import formats
+
+THUMB = 256
+
+
+def default_root():
+    pics = os.path.join(os.path.expanduser("~"), "Pictures")
+    return os.path.join(pics if os.path.isdir(pics) else os.path.expanduser("~"),
+                        "ExtraLytro Library")
+
+
+class Item:
+    def __init__(self, path):
+        self.path = path
+        self.meta = _read_json(os.path.join(path, "item.json"))
+
+    @property
+    def name(self):
+        return self.meta.get("title") or os.path.basename(self.path)
+
+    @property
+    def kind(self):
+        return self.meta.get("kind", "raw")
+
+    @property
+    def stem(self):
+        return self.meta.get("stem", "")
+
+    def file(self, ext):
+        p = os.path.join(self.path, f"{self.stem}.{ext}")
+        return p if os.path.exists(p) else None
+
+    @property
+    def raw(self):
+        return self.file("RAW")
+
+    @property
+    def txt(self):
+        return self.file("TXT")
+
+    @property
+    def thumb(self):
+        p = os.path.join(self.path, "thumb.jpg")
+        return p if os.path.exists(p) else None
+
+    @property
+    def cache_dir(self):
+        return os.path.join(self.path, "cache")
+
+    def stack_files(self):
+        return sorted(glob.glob(os.path.join(self.path, "stack_*.jpg")))
+
+    def edits(self):
+        return _read_json(os.path.join(self.path, "edits.json"))
+
+    def save_edits(self, d):
+        _write_json(os.path.join(self.path, "edits.json"), d)
+
+    def save_meta(self):
+        _write_json(os.path.join(self.path, "item.json"), self.meta)
+
+    @property
+    def date(self):
+        return self.meta.get("captured", "")
+
+
+class Library:
+    def __init__(self, root=None):
+        self.root = root or default_root()
+        os.makedirs(self.root, exist_ok=True)
+
+    def items(self):
+        out = []
+        for p in glob.glob(os.path.join(self.root, "*", "*", "item.json")):
+            out.append(Item(os.path.dirname(p)))
+        out.sort(key=lambda i: (i.date, i.path), reverse=True)
+        return out
+
+    def item_dir(self, serial, folder, stem):
+        return os.path.join(self.root, serial or "Imported", f"{folder}_{stem}")
+
+    def find(self, serial, folder, stem):
+        d = self.item_dir(serial, folder, stem)
+        return Item(d) if os.path.exists(os.path.join(d, "item.json")) else None
+
+    # -- finalize / import -------------------------------------------------
+    def finalize(self, d, stem, serial="", folder="", source="camera"):
+        """Write item.json + thumbnail for a folder whose originals are in place."""
+        item = Item(d)
+        m = item.meta
+        m.setdefault("imported", dt.datetime.now().isoformat(timespec="seconds"))
+        m.update(stem=stem, serial=serial, cam_folder=folder, source=source)
+        raw = os.path.join(d, f"{stem}.RAW")
+        if os.path.exists(raw) and os.path.exists(os.path.join(d, f"{stem}.TXT")):
+            m["kind"] = "raw"
+        elif glob.glob(os.path.join(d, "stack_*.jpg")):
+            m["kind"] = "stack"
+        else:
+            m["kind"] = "image"
+        inf = os.path.join(d, f"{stem}.INF")
+        if os.path.exists(inf):
+            info = formats.read_inf(open(inf, "rb").read())
+            m.setdefault("captured", info.get("zuluTime", ""))
+            m.setdefault("liked", bool(info.get("liked", False)))
+            if "lastLambda" in info:
+                m["camera_lambda"] = info["lastLambda"]
+        if not m.get("captured"):
+            src = raw if os.path.exists(raw) else d
+            m["captured"] = dt.datetime.fromtimestamp(os.path.getmtime(src)).isoformat(timespec="seconds")
+        _write_json(os.path.join(d, "item.json"), m)
+        make_thumb(item)
+        return Item(d)
+
+    def import_capture_folder(self, src_dir, stem, serial="Imported", folder="LOCAL",
+                              move=False):
+        """Copy every IMG_xxxx.* original from a folder (e.g. a camera backup)."""
+        d = self.item_dir(serial, folder, stem)
+        os.makedirs(d, exist_ok=True)
+        for f in glob.glob(os.path.join(src_dir, stem + ".*")):
+            dst = os.path.join(d, os.path.basename(f).upper().replace(stem.upper(), stem))
+            if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(f):
+                (shutil.move if move else shutil.copy2)(f, dst)
+        return self.finalize(d, stem, serial, folder, source=src_dir)
+
+    def import_lfp(self, path):
+        """Import an old Lytro Desktop / camera .lfp (raw or processed stack)."""
+        lfp = formats.read_lfp(path)
+        base = os.path.splitext(os.path.basename(path))[0]
+        stem = base.replace("-stk", "").replace(" ", "_")[:40]
+        d = self.item_dir("Imported", "LFP", stem)
+        os.makedirs(d, exist_ok=True)
+        shutil.copy2(path, os.path.join(d, os.path.basename(path)))   # keep the original
+        got = lfp.raw_frame()
+        if got:
+            raw, md, pm = got
+            open(os.path.join(d, f"{stem}.RAW"), "wb").write(raw)
+            txt = formats.lfp_to_txt_json(md, pm)
+            _write_json(os.path.join(d, f"{stem}.TXT"), txt)
+        else:
+            for i, j in enumerate(lfp.jpegs()):
+                open(os.path.join(d, f"stack_{i:02d}.jpg"), "wb").write(j)
+        return self.finalize(d, stem, "Imported", "LFP", source=path)
+
+    def import_path(self, path, progress=None):
+        """Import a file or a whole folder tree (.lfp files, RAW+TXT captures)."""
+        files = []
+        if os.path.isdir(path):
+            for dp, _, fs in os.walk(path):
+                if os.path.abspath(dp).startswith(os.path.abspath(self.root)):
+                    continue
+                files += [os.path.join(dp, f) for f in fs]
+        else:
+            files = [path]
+        jobs = []
+        for f in files:
+            ext = os.path.splitext(f)[1].lower()
+            if ext == ".lfp" or ext == ".lfr":
+                jobs.append(("lfp", f))
+            elif ext == ".raw" and os.path.exists(os.path.splitext(f)[0] + ".TXT") or \
+                    ext == ".raw" and os.path.exists(os.path.splitext(f)[0] + ".txt"):
+                jobs.append(("raw", f))
+        out = []
+        for n, (k, f) in enumerate(jobs):
+            try:
+                if k == "lfp":
+                    out.append(self.import_lfp(f))
+                else:
+                    stem = os.path.splitext(os.path.basename(f))[0].upper()
+                    folder = os.path.basename(os.path.dirname(f)) or "LOCAL"
+                    serial = _guess_serial(f)
+                    out.append(self.import_capture_folder(os.path.dirname(f), stem,
+                                                          serial, folder))
+            except Exception as e:     # noqa: BLE001 - keep importing the rest
+                out.append(e)
+            if progress:
+                progress(n + 1, len(jobs), f)
+        return out
+
+    def delete(self, item: Item):
+        shutil.rmtree(item.path)
+
+
+def _guess_serial(path):
+    for part in reversed(os.path.normpath(path).split(os.sep)):
+        if part.startswith("A") and part[1:].isdigit() and len(part) >= 8:
+            return part
+    return "Imported"
+
+
+def make_thumb(item: Item):
+    im = None
+    try:
+        if item.file("JPG"):
+            im = Image.open(item.file("JPG"))
+            im.draft("RGB", (THUMB * 2, THUMB * 2))
+        elif item.file("128"):
+            im = Image.fromarray(formats.yuyv_to_rgb(open(item.file("128"), "rb").read(), 128))
+        elif item.file("STK"):
+            _, _, jp = formats.read_stk(open(item.file("STK"), "rb").read())
+            im = Image.open(io.BytesIO(jp[0]))
+        elif item.stack_files():
+            im = Image.open(item.stack_files()[0])
+    except Exception:              # noqa: BLE001
+        im = None
+    if im is None:
+        return None
+    im = im.convert("RGB")
+    im.thumbnail((THUMB, THUMB))
+    p = os.path.join(item.path, "thumb.jpg")
+    im.save(p, quality=88)
+    return p
+
+
+def _read_json(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_json(p, d):
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2)
+    os.replace(tmp, p)

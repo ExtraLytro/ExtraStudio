@@ -1,0 +1,608 @@
+"""Light-field rendering engine for ExtraLytro Studio.
+
+Builds on extralytro.pipeline (raw -> calibrated linear sub-aperture views) and
+adds what the app needs:
+
+* rectification — the F01 microlens grid is hexagonal and slightly rotated, so
+  each sub-aperture view is resampled ("splatted") from the real lens centres
+  onto a square pixel grid. That removes the zig-zag and the squashed aspect;
+* fast interactive refocus / aperture / perspective on the rectified views;
+* light-field super-resolution — the HQ render splats every (view, lens)
+  sample at its refocused position onto a finer grid. Off the microlens plane
+  different views land between each other's samples, so real detail is
+  recovered (typically ~2x); holes fall back to the 1x render;
+* click-to-focus (local sharpness sweep), focal stacks, all-in-focus and depth
+  (light-field disparity, optionally fused with Depth Anything v2).
+
+Everything here is numpy only; heavy steps run in worker threads in the UI.
+"""
+from __future__ import annotations
+import os
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from extralytro import pipeline, decode, depth as lfdepth
+from extralytro import color as _color
+
+# ---------------------------------------------------------------------------
+# splatting
+
+
+def _splat(y, x, vals, H, W, weights=None):
+    """Bilinear-splat samples at float (y, x) into (H, W, C). Returns (acc, wsum)."""
+    C = vals.shape[1]
+    y0 = np.floor(y).astype(np.int64)
+    x0 = np.floor(x).astype(np.int64)
+    fy = (y - y0).astype(np.float32)
+    fx = (x - x0).astype(np.float32)
+    base_w = np.ones_like(fy) if weights is None else weights.astype(np.float32)
+    acc = np.zeros((H * W, C), np.float64)
+    wsum = np.zeros(H * W, np.float64)
+    for dy, dx, w in ((0, 0, (1 - fy) * (1 - fx)), (0, 1, (1 - fy) * fx),
+                      (1, 0, fy * (1 - fx)), (1, 1, fy * fx)):
+        yy, xx = y0 + dy, x0 + dx
+        ok = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
+        idx = (yy * W + xx)[ok]
+        ww = (w * base_w)[ok]
+        wsum += np.bincount(idx, ww, H * W)
+        for c in range(C):
+            acc[:, c] += np.bincount(idx, ww * vals[ok, c], H * W)
+    return acc.reshape(H, W, C), wsum.reshape(H, W)
+
+
+def _box(a, k=3):
+    p = k // 2
+    ap = np.pad(a, [(p, p), (p, p)] + [(0, 0)] * (a.ndim - 2), mode="edge")
+    out = np.zeros_like(a)
+    for dy in range(k):
+        for dx in range(k):
+            out += ap[dy:dy + a.shape[0], dx:dx + a.shape[1]]
+    return out / (k * k)
+
+
+def _normalize(acc, wsum, fill=None, min_w=0.05):
+    """acc/wsum, filling empty pixels from `fill` (or by normalized convolution)."""
+    w = wsum[..., None]
+    img = np.where(w > min_w, acc / np.maximum(w, 1e-9), 0)
+    hole = wsum <= min_w
+    if hole.any():
+        if fill is not None:
+            img[hole] = fill[hole]
+        else:
+            a, ws = acc.copy(), wsum.copy()
+            for _ in range(6):
+                a, ws = _box(a), _box(ws)
+                still = hole & (ws > 1e-6)
+                img[still] = (a / np.maximum(ws[..., None], 1e-9))[still]
+    return img.astype(np.float32)
+
+
+def shift_bilinear(img, dy, dx):
+    """Shift an (H,W[,C]) image by a fractional (dy, dx) with edge wrap."""
+    iy, ix = int(np.floor(dy)), int(np.floor(dx))
+    fy, fx = dy - iy, dx - ix
+    a = np.roll(img, (iy, ix), (0, 1))
+    if fy == 0 and fx == 0:
+        return a
+    b = np.roll(a, 1, 1)
+    c = np.roll(a, 1, 0)
+    d = np.roll(c, 1, 1)
+    return (a * (1 - fy) * (1 - fx) + b * (1 - fy) * fx + c * fy * (1 - fx) + d * fy * fx)
+
+
+def despeckle(img, k=4.0):
+    """Clamp isolated hot/cold pixels to the 3x3 median (per channel)."""
+    H, W = img.shape[:2]
+    p = np.pad(img, [(1, 1), (1, 1)] + [(0, 0)] * (img.ndim - 2), mode="edge")
+    nb = np.stack([p[dy:dy + H, dx:dx + W] for dy in range(3) for dx in range(3)])
+    med = np.median(nb, 0)
+    mad = np.median(np.abs(nb - med), 0) + 0.01 * (np.abs(med) + 1e-3)
+    return np.where(np.abs(img - med) > k * mad + 0.02, med, img).astype(img.dtype)
+
+
+def _sharpness(img):
+    g = img.mean(-1) if img.ndim == 3 else img
+    gy = np.diff(g, axis=0, append=g[-1:])
+    gx = np.diff(g, axis=1, append=g[:, -1:])
+    return gy * gy + gx * gx
+
+
+# ---------------------------------------------------------------------------
+# edits (non-destructive develop settings)
+
+@dataclass
+class Edits:
+    exposure: float = 0.0       # EV
+    temperature: float = 0.0    # -100..100 (blue..amber)
+    tint: float = 0.0           # -100..100 (green..magenta)
+    contrast: float = 0.0       # -100..100
+    highlights: float = 0.0     # -100..100
+    shadows: float = 0.0        # -100..100
+    saturation: float = 0.0     # -100..100
+    vibrance: float = 0.0       # -100..100
+    sharpen: float = 20.0       # 0..100
+    denoise: float = 40.0       # 0..100
+    vignette: float = 0.0       # -100..100
+    grain: float = 0.0          # 0..100
+    bw: bool = False
+    match_jpg: bool = False     # colour-match to the camera's own JPG
+    rotate: int = 0             # 0/90/180/270
+    flip: bool = False
+
+    def to_dict(self):
+        return dict(self.__dict__)
+
+    @classmethod
+    def from_dict(cls, d):
+        e = cls()
+        for k, v in (d or {}).items():
+            if hasattr(e, k):
+                setattr(e, k, type(getattr(e, k))(v))
+        return e
+
+
+PRESETS = {
+    "Original": {},
+    "Natural": {"contrast": 8, "vibrance": 15, "sharpen": 30, "denoise": 45},
+    "Vivid": {"contrast": 20, "saturation": 18, "vibrance": 15, "sharpen": 35, "denoise": 50},
+    "Clean (low light)": {"denoise": 85, "sharpen": 15, "contrast": 5},
+    "Warm": {"temperature": 30, "vibrance": 10},
+    "Cool": {"temperature": -30, "tint": -5},
+    "Faded film": {"contrast": -20, "shadows": 30, "saturation": -15, "grain": 25,
+                   "temperature": 10},
+    "High contrast B&W": {"bw": True, "contrast": 40, "sharpen": 50},
+    "Soft B&W": {"bw": True, "contrast": -10, "shadows": 20, "grain": 15},
+    "Dreamy": {"highlights": 20, "contrast": -15, "vignette": -25, "temperature": 12},
+}
+
+
+def _smoothstep(x):
+    return x * x * (3 - 2 * x)
+
+
+def apply_edits_linear(rgb_lin, e: Edits):
+    """Edits that belong before the camera colour pipeline (linear light)."""
+    out = rgb_lin * (2.0 ** e.exposure)
+    t, g = e.temperature / 100.0, e.tint / 100.0
+    if t or g:
+        out = out * np.array([1 + 0.35 * t + 0.1 * g, 1 - 0.25 * g, 1 - 0.35 * t + 0.1 * g],
+                             np.float32)
+    return out
+
+
+def apply_edits_display(rgb, e: Edits, seed=0):
+    """Edits in display (gamma) space. rgb float [0,1] (H,W,3)."""
+    x = np.clip(rgb, 0, 1).astype(np.float32)
+    luma = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    if e.highlights or e.shadows:
+        hi = _smoothstep(np.clip((luma - 0.5) * 2, 0, 1))
+        lo = _smoothstep(np.clip((0.5 - luma) * 2, 0, 1))
+        delta = (e.highlights / 100.0) * 0.35 * hi + (e.shadows / 100.0) * 0.35 * lo
+        x = np.clip(x + delta[..., None], 0, 1)
+    if e.contrast:
+        k = 1 + e.contrast / 100.0
+        x = np.clip((x - 0.5) * k + 0.5, 0, 1)
+    luma = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    if e.bw:
+        x = np.repeat(luma[..., None], 3, -1)
+    else:
+        if e.saturation:
+            x = luma[..., None] + (x - luma[..., None]) * (1 + e.saturation / 100.0)
+        if e.vibrance:
+            sat = x.max(-1) - x.min(-1)
+            k = 1 + (e.vibrance / 100.0) * (1 - sat)
+            x = luma[..., None] + (x - luma[..., None]) * k[..., None]
+        x = np.clip(x, 0, 1)
+    if e.denoise > 0:
+        k = e.denoise / 100.0
+        # chroma noise dominates on the F01: blur colour strongly, luma gently
+        y = x @ np.array([0.299, 0.587, 0.114], np.float32)
+        chroma = x - y[..., None]
+        cb = _box(_box(chroma, 5), 5)
+        chroma = chroma * (1 - min(1.0, 1.4 * k)) + cb * min(1.0, 1.4 * k)
+        yb = _box(y, 3)
+        y = y * (1 - 0.6 * k) + yb * (0.6 * k)
+        x = np.clip(y[..., None] + chroma, 0, 1)
+    if e.sharpen > 0:
+        blur = _box(x, 3)
+        x = np.clip(x + (x - blur) * (e.sharpen / 100.0) * 1.5, 0, 1)
+    if e.vignette:
+        H, W = x.shape[:2]
+        yy, xx = np.mgrid[0:H, 0:W]
+        r = np.hypot((yy - H / 2) / (H / 2), (xx - W / 2) / (W / 2)) / np.sqrt(2)
+        v = 1 + (e.vignette / 100.0) * _smoothstep(np.clip(r * 1.2, 0, 1))
+        x = np.clip(x * v[..., None], 0, 1)
+    if e.grain > 0:
+        rng = np.random.default_rng(seed)
+        n = rng.normal(0, 0.06 * e.grain / 100.0, x.shape[:2]).astype(np.float32)
+        x = np.clip(x + n[..., None], 0, 1)
+    if e.flip:
+        x = x[:, ::-1]
+    if e.rotate:
+        x = np.rot90(x, -(e.rotate // 90) % 4)
+    return np.ascontiguousarray(x)
+
+
+# ---------------------------------------------------------------------------
+# light field
+
+@dataclass
+class View:
+    """What to render: focus, depth of field and viewpoint."""
+    slope: float = 0.0          # refocus (lens shift per view step)
+    aperture: float = 99.0      # radius in views; large = all views (shallow DoF)
+    u: float = 0.0              # viewpoint offset (views), vertical
+    v: float = 0.0              # viewpoint offset (views), horizontal
+
+    def to_dict(self):
+        return dict(self.__dict__)
+
+    @classmethod
+    def from_dict(cls, d):
+        o = cls()
+        for k, val in (d or {}).items():
+            if hasattr(o, k):
+                setattr(o, k, float(val))
+        return o
+
+
+SLOPE_RANGE = (-1.5, 1.5)
+
+
+class LightField:
+    """A decoded capture ready for interactive rendering."""
+
+    def __init__(self, cap, rect_up=1):
+        self.cap = cap
+        L = cap.L.astype(np.float32)                       # (S,S,ny,nx,3) linear
+        if L.ndim == 4:
+            L = np.repeat(L[..., None], 3, -1)
+        for a in range(L.shape[0]):
+            for b in range(L.shape[1]):
+                L[a, b] = despeckle(L[a, b])
+        self.L = L
+        self.S = L.shape[0]
+        self.c = (self.S - 1) / 2.0
+        g = cap.grid
+        self.pitch = float(g.pitch)
+        cy, cx = decode.microlens_centers(g)
+        self.cy, self.cx = cy.ravel(), cx.ravel()
+        self.H = int(np.ceil((self.cy.max() - self.cy.min()) / self.pitch)) + 1
+        self.W = int(np.ceil((self.cx.max() - self.cx.min()) / self.pitch)) + 1
+        self.y0, self.x0 = self.cy.min(), self.cx.min()
+        self._rectify()
+        self.exposure = _color.exposure_for(self.center_linear(), cap.color) \
+            if cap.color is not None else 1.0
+        self.depth = None          # (depth, confidence) cache
+        self.depth_source = "light field"
+        self.stack = None          # (slopes, frames) cache
+        self.px = 1.0              # pixels per lenslet (2 for an AI-enhanced x2 field)
+        self.ref = None            # camera JPG (uint8 RGB) for colour matching
+        self.enhanced_scale = 1
+
+    # -- setup ---------------------------------------------------------
+    def _rectify(self):
+        S = self.S
+        y = (self.cy - self.y0) / self.pitch
+        x = (self.cx - self.x0) / self.pitch
+        R = np.zeros((S, S, self.H, self.W, 3), np.float32)
+        for a in range(S):
+            for b in range(S):
+                vals = self.L[a, b].reshape(-1, 3)
+                acc, ws = _splat(y, x, vals, self.H, self.W)
+                R[a, b] = _normalize(acc, ws)
+        # per-view devignetting: match each view's brightness to the centre
+        ca, cb = int(round(self.c)), int(round(self.c))
+        ref = np.median(R[ca, cb]) + 1e-6
+        self.gain = np.ones((S, S), np.float32)
+        for a in range(S):
+            for b in range(S):
+                m = np.median(R[a, b]) + 1e-6
+                self.gain[a, b] = np.clip(ref / m, 0.5, 4.0)
+                R[a, b] *= self.gain[a, b]
+        self.R = R
+
+    def center_linear(self):
+        ca = int(round(self.c))
+        return self.R[ca, ca]
+
+    def _view_weights(self, view: View):
+        S, c = self.S, self.c
+        a, b = np.mgrid[0:S, 0:S]
+        da, db = a - c - view.u, b - c - view.v
+        r = np.hypot(da, db)
+        rad = max(view.aperture, 0.0)
+        # always keep the circular sensor-limited aperture (corners are vignetted)
+        inside_lens = np.hypot(a - c, b - c) <= c + 0.5
+        if rad < 1.0:          # pinhole: bilinear between the nearest views
+            w = np.clip(1 - np.abs(da), 0, 1) * np.clip(1 - np.abs(db), 0, 1)
+        else:
+            w = np.clip(rad + 0.5 - r, 0, 1)
+        w = w * inside_lens
+        if w.sum() <= 0:
+            w = (r == r.min()).astype(float)
+        return w
+
+    # -- rendering -----------------------------------------------------
+    def render_linear(self, view: View):
+        """Fast 1x render (rectified views, fractional shifts)."""
+        w = self._view_weights(view)
+        acc = np.zeros(self.R.shape[2:], np.float32)
+        tot = 0.0
+        for a in range(self.S):
+            for b in range(self.S):
+                if w[a, b] <= 0:
+                    continue
+                acc += w[a, b] * shift_bilinear(self.R[a, b], view.slope * self.px * (a - self.c),
+                                                view.slope * self.px * (b - self.c))
+                tot += w[a, b]
+        return acc / max(tot, 1e-9)
+
+    def render_hq_linear(self, view: View, up=2, progress=None):
+        """Light-field super-resolution render at `up`x the lenslet resolution."""
+        w = self._view_weights(view)
+        H, W = self.H * up, self.W * up
+        y = (self.cy - self.y0) / self.pitch
+        x = (self.cx - self.x0) / self.pitch
+        acc = np.zeros((H, W, 3), np.float64)
+        ws = np.zeros((H, W), np.float64)
+        idx = [(a, b) for a in range(self.S) for b in range(self.S) if w[a, b] > 0]
+        for n, (a, b) in enumerate(idx):
+            yy = (y + view.slope * (a - self.c)) * up
+            xx = (x + view.slope * (b - self.c)) * up
+            yy, xx = np.mod(yy, H), np.mod(xx, W)
+            vals = self.L[a, b].reshape(-1, 3) * self.gain[a, b]
+            ac, wsum = _splat(yy, xx, vals, H, W, np.full(len(yy), w[a, b], np.float32))
+            acc += ac
+            ws += wsum
+            if progress:
+                progress((n + 1) / len(idx))
+        base = self.render_linear(view)
+        fill = np.kron(base, np.ones((up, up, 1), np.float32)) if up > 1 else base
+        fill = _box(fill, max(3, up + 1)) if up > 1 else fill
+        # super-res samples are sparse per pixel: soften with a tiny kernel first
+        acc, ws = _box(acc, 3) if up > 1 else acc, _box(ws, 3) if up > 1 else ws
+        return _normalize(acc, ws, fill=fill, min_w=0.15)
+
+    def develop(self, lin, edits: Edits | None = None, seed=0):
+        """Linear render -> display-ready float sRGB [0,1] with edits applied."""
+        e = edits or Edits()
+        lin = apply_edits_linear(lin, e)
+        if self.cap.color is not None:
+            out = _color.develop(lin, self.cap.color, exposure=self.exposure)
+        else:
+            out = np.clip(lin * self.exposure, 0, 1) ** (1 / 2.2)
+        return self._finish_display(out, e, seed)
+
+    def _finish_display(self, out, e, seed=0):
+        if e.match_jpg and self.ref is not None:
+            out = _color.match_reference(out, _resize_ref(self.ref, out.shape))
+        return apply_edits_display(out, e, seed=seed)
+
+    def render(self, view: View, edits: Edits | None = None, hq=False, up=2,
+               progress=None):
+        lin = self.render_hq_linear(view, up, progress) if hq else self.render_linear(view)
+        return self.develop(lin, edits)
+
+    # -- focus tools ---------------------------------------------------
+    def focus_at(self, y, x, win=None, steps=33):
+        """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest."""
+        win = win or max(12, self.H // 14)
+        pad = int(np.ceil(abs(SLOPE_RANGE[1]) * self.c * self.px)) + 2
+        y0, y1 = int(max(0, y - win - pad)), int(min(self.H, y + win + pad))
+        x0, x1 = int(max(0, x - win - pad)), int(min(self.W, x + win + pad))
+        crop = self.R[:, :, y0:y1, x0:x1].mean(-1)
+        cy, cx = int(y - y0), int(x - x0)
+        slopes = np.linspace(*SLOPE_RANGE, steps)
+        scores = []
+        for s in slopes:
+            acc = np.zeros(crop.shape[2:], np.float32)
+            for a in range(self.S):
+                for b in range(self.S):
+                    if np.hypot(a - self.c, b - self.c) <= self.c + 0.5:
+                        acc += shift_bilinear(crop[a, b], s * self.px * (a - self.c),
+                                              s * self.px * (b - self.c))
+            sh = _sharpness(acc)
+            scores.append(sh[max(0, cy - win):cy + win, max(0, cx - win):cx + win].mean())
+        scores = np.array(scores)
+        k = int(np.argmax(scores))
+        if 0 < k < len(slopes) - 1:
+            c0, c1, c2 = scores[k - 1:k + 2]
+            den = c0 - 2 * c1 + c2
+            d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
+            return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
+        return float(slopes[k])
+
+    def focal_stack(self, n=12, aperture=99.0, progress=None):
+        slopes = np.linspace(*SLOPE_RANGE, n)
+        frames = []
+        for i, s in enumerate(slopes):
+            frames.append(self.render_linear(View(slope=float(s), aperture=aperture)))
+            if progress:
+                progress((i + 1) / n)
+        self.stack = (slopes, np.stack(frames))
+        return self.stack
+
+    def all_in_focus_linear(self, n=17, progress=None):
+        slopes, frames = self.focal_stack(n, progress=progress)
+        sh = np.stack([_box(_box(_sharpness(f), 5), 5) for f in frames])
+        best = np.argmax(sh, 0)
+        out = np.take_along_axis(frames, best[None, ..., None], 0)[0]
+        self.dff = (slopes[best], sh.max(0) / (sh.mean(0) + 1e-9))
+        return out
+
+    def depth_map(self, mono="auto", progress=None, force=False):
+        """Relative depth (larger = nearer), plus confidence, from the light field.
+
+        Uses depth-from-focus over a focal stack (robust on the F01's small
+        baseline) blended with sub-pixel angular disparity where it is
+        confident. If `mono` is a DepthAnything-like predictor it is fused onto
+        the light field's scale for a dense, sharp map.
+        """
+        if self.depth is not None and not force:
+            return self.depth
+        if mono == "auto":
+            mono = _auto_mono()
+        aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
+        dff, dconf = self.dff
+        disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17) * self.px)
+        disp = disp / self.px
+        if progress:
+            progress(0.85)
+        # slope that focuses a point == -disparity; express both as "nearness"
+        d_lf = np.where(conf > 0.35, disp, -dff)
+        c = np.clip(np.maximum(conf, np.clip(dconf - 1, 0, 1)), 0, 1)
+        # confidence-weighted fill: weak pixels take depth from reliable neighbours
+        w = np.where(c > 0.3, c, 0.0) ** 2
+        num, den = d_lf * w, w.copy()
+        smooth = d_lf.copy()
+        for k in (5, 9, 17, 33):
+            num, den = _box(_box(num, k), k), _box(_box(den, k), k)
+            ok = den > 1e-4
+            smooth = np.where(ok, num / np.maximum(den, 1e-9), smooth)
+        d_lf = c * d_lf + (1 - c) * smooth
+        if mono is not None:
+            m = mono.predict(_color.to8(self.develop(aif)))
+            fused, (a, _b) = lfdepth.fuse_metric(m, d_lf, c, conf_thresh=0.4)
+            r = np.corrcoef(m.ravel(), d_lf.ravel())[0, 1]
+            # Only trust the light-field scale when it agrees with the AI ordering;
+            # on far/flat scenes the F01 baseline gives noise and the fit can flip.
+            if a > 0 and np.isfinite(r) and r > 0.2:
+                d_lf = fused
+            else:
+                d_lf = (m - m.min()) / max(float(np.ptp(m)), 1e-9)
+                c = np.full_like(c, 0.5)
+            self.depth_source = "light field + AI" if a > 0 and r > 0.2 else "AI (light-field depth too weak here)"
+        self.depth = (d_lf.astype(np.float32), c.astype(np.float32))
+        if progress:
+            progress(1.0)
+        return self.depth
+
+
+def _resize_ref(ref, shape):
+    from PIL import Image
+    if ref.shape[:2] == shape[:2]:
+        return ref
+    return np.asarray(Image.fromarray(ref).resize((shape[1], shape[0]), Image.LANCZOS))
+
+
+class EnhancedLightField(LightField):
+    """A LightField whose views were AI super-resolved (DistgSSR, x2 or x4).
+
+    Views are already developed (sRGB, the network's domain), so develop() only
+    applies the user's edits. Focus/viewpoint keep the base field's units, so
+    saved settings carry over; shifts are scaled by `px` internally.
+    """
+
+    def __init__(self, base: LightField, Rsr, scale):
+        self.cap = base.cap
+        self.R = Rsr.astype(np.float32)
+        self.L = None
+        self.S = self.R.shape[0]
+        self.c = (self.S - 1) / 2.0
+        self.H, self.W = self.R.shape[2], self.R.shape[3]
+        self.pitch = base.pitch / scale
+        self.gain = np.ones((self.S, self.S), np.float32)
+        self.exposure = 1.0
+        self.depth = None
+        self.depth_source = "light field"
+        self.stack = None
+        self.px = float(scale)
+        self.ref = base.ref
+        self.enhanced_scale = scale
+        self.base = base
+
+    def render_hq_linear(self, view, up=2, progress=None):
+        from .upscale import lanczos
+        img = self.render_linear(view)
+        return lanczos(img, up) if up > 1 else img
+
+    def develop(self, lin, edits=None, seed=0):
+        e = edits or Edits()
+        x = np.clip(lin, 0, 1)
+        if e.exposure:
+            x = np.clip(x * (2.0 ** (e.exposure / 2.2)), 0, 1)     # gamma-space gain
+        t, g = e.temperature / 100.0, e.tint / 100.0
+        if t or g:
+            x = np.clip(x * np.array([1 + 0.15 * t + 0.05 * g, 1 - 0.1 * g,
+                                      1 - 0.15 * t + 0.05 * g], np.float32), 0, 1)
+        return self._finish_display(x, e, seed)
+
+
+def enhance(lf: LightField, scale=2, prefer="auto", cache_dir=None, progress=None):
+    """AI light-field super-resolution (DistgSSR) -> EnhancedLightField.
+
+    Runs on CUDA / DirectML (any DX12 GPU) / Apple MPS / CPU, falling back to the
+    CPU if the GPU back-end can't run it. Cached per photo (it is slow on CPU).
+    """
+    from extralytro import superres
+    from extralytro.device import get_device, run_with_fallback, describe
+    cache = os.path.join(cache_dir, f"enhanced_x{scale}.npy") if cache_dir else None
+    if cache and os.path.exists(cache):
+        return EnhancedLightField(lf, np.load(cache).astype(np.float32), scale)
+    # develop every view with the shared exposure -> sRGB light field (net domain)
+    dev = np.stack([[np.clip(_color.develop(lf.R[a, b], lf.cap.color, exposure=lf.exposure)
+                             if lf.cap.color is not None else lf.R[a, b], 0, 1)
+                     for b in range(lf.S)] for a in range(lf.S)])
+    device = get_device(prefer)
+    if progress:
+        progress(f"AI light-field upscaling x{scale} on {describe(device)}…")
+    Rsr = run_with_fallback(lambda d: superres.super_resolve_lf(
+        dev, scale=scale, device=d, denoise=True, progress=progress), device)
+    if cache:
+        os.makedirs(cache_dir, exist_ok=True)
+        np.save(cache, Rsr.astype(np.float16))
+    return EnhancedLightField(lf, Rsr, scale)
+
+
+_MONO = []
+
+
+def _auto_mono():
+    """Depth Anything v2 (small) if torch/transformers are installed, else None."""
+    if not _MONO:
+        try:
+            import torch  # noqa: F401
+            import transformers  # noqa: F401
+            from extralytro.monodepth import DepthAnythingV2
+            _MONO.append(DepthAnythingV2("small"))
+        except Exception:          # noqa: BLE001
+            _MONO.append(None)
+    return _MONO[0]
+
+
+# ---------------------------------------------------------------------------
+# loading / caching
+
+def load(raw_path, txt_path=None, cache_dir=None) -> LightField:
+    """Decode a capture (cached as a compact .npz next to the library item)."""
+    cache = os.path.join(cache_dir, "lightfield.npz") if cache_dir else None
+    if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(raw_path):
+        try:
+            return _load_cache(cache, raw_path, txt_path)
+        except Exception:          # noqa: BLE001 - stale/corrupt cache: rebuild
+            pass
+    cap = pipeline.load_light_field(raw_path, txt_path=txt_path)
+    if cache:
+        os.makedirs(cache_dir, exist_ok=True)
+        g = cap.grid
+        np.savez(cache, L=cap.L.astype(np.float16),
+                 grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
+                                g.rotation, float(g.hexgrid), g.row_pitch or 0.0]))
+    return LightField(cap)
+
+
+def _load_cache(cache, raw_path, txt_path):
+    from extralytro import lfp_meta
+    from extralytro.decode import GridSpec
+    z = np.load(cache)
+    p = z["grid"]
+    grid = GridSpec(pitch=p[0], oy=p[1], ox=p[2], ny=int(p[3]), nx=int(p[4]),
+                    samples=int(p[5]), rotation=p[6], hexgrid=bool(p[7]),
+                    row_pitch=(p[8] or None))
+    txt = txt_path or pipeline.find_txt(raw_path)
+    calib = lfp_meta.parse(txt)
+    cc = lfp_meta.parse_color(txt)
+    cap = pipeline.Capture(L=z["L"].astype(np.float32), grid=grid, calib=calib, color=cc)
+    return LightField(cap)

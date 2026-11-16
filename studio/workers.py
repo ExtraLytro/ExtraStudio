@@ -1,0 +1,126 @@
+"""Background execution for the UI.
+
+run_task(fn, ...) runs fn(progress=cb, ...) on the global thread pool and reports
+progress (0..1 floats or text), result and errors back on the GUI thread.
+
+CameraSession owns the single camera connection on its own thread; every
+camera operation is queued onto it so commands never interleave.
+"""
+from __future__ import annotations
+import traceback
+
+from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, Signal, Slot
+
+
+class _Signals(QObject):
+    progress = Signal(object)
+    done = Signal(object)
+    error = Signal(str)
+
+
+class Task(QRunnable):
+    def __init__(self, fn, *a, **k):
+        super().__init__()
+        self.fn, self.a, self.k = fn, a, k
+        self.signals = _Signals()
+        self.setAutoDelete(True)
+
+    @Slot()
+    def run(self):
+        try:
+            res = self.fn(*self.a, progress=self.signals.progress.emit, **self.k)
+            self.signals.done.emit(res)
+        except Exception as e:                       # noqa: BLE001
+            traceback.print_exc()
+            self.signals.error.emit(f"{type(e).__name__}: {e}")
+
+
+_alive = set()
+
+
+def run_task(fn, *a, on_done=None, on_error=None, on_progress=None, **k):
+    t = Task(fn, *a, **k)
+    sig = t.signals
+    _alive.add(sig)
+    if on_done:
+        sig.done.connect(on_done)
+    if on_error:
+        sig.error.connect(on_error)
+    if on_progress:
+        sig.progress.connect(on_progress)
+    sig.done.connect(lambda *_: _alive.discard(sig))
+    sig.error.connect(lambda *_: _alive.discard(sig))
+    QThreadPool.globalInstance().start(t)
+    return t
+
+
+class _CamWorker(QObject):
+    result = Signal(int, object)
+    failed = Signal(int, str)
+    progress = Signal(int, object)
+
+    def __init__(self):
+        super().__init__()
+        self.cam = None
+
+    @Slot(int, object, object, object)
+    def do(self, job_id, fn, a, k):
+        try:
+            res = fn(self.cam, *a, progress=lambda p: self.progress.emit(job_id, p), **k)
+            self.result.emit(job_id, res)
+        except Exception as e:                        # noqa: BLE001
+            traceback.print_exc()
+            self.failed.emit(job_id, f"{type(e).__name__}: {e}")
+
+
+class CameraSession(QObject):
+    """Queue of camera jobs executed in order on one thread."""
+    _submit = Signal(int, object, object, object)
+    connectedChanged = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.thread = QThread()
+        self.thread.setObjectName("camera")
+        self.worker = _CamWorker()
+        self.worker.moveToThread(self.thread)
+        self._submit.connect(self.worker.do)
+        self.worker.result.connect(self._on_result)
+        self.worker.failed.connect(self._on_failed)
+        self.worker.progress.connect(self._on_progress)
+        self.thread.start()
+        self._next = 0
+        self._cb = {}
+
+    @property
+    def cam(self):
+        return self.worker.cam
+
+    def submit(self, fn, *a, on_done=None, on_error=None, on_progress=None, **k):
+        self._next += 1
+        self._cb[self._next] = (on_done, on_error, on_progress)
+        self._submit.emit(self._next, fn, a, k)
+        return self._next
+
+    def _on_result(self, jid, res):
+        cb = self._cb.pop(jid, (None, None, None))
+        if cb[0]:
+            cb[0](res)
+
+    def _on_failed(self, jid, msg):
+        cb = self._cb.pop(jid, (None, None, None))
+        if cb[1]:
+            cb[1](msg)
+
+    def _on_progress(self, jid, p):
+        cb = self._cb.get(jid)
+        if cb and cb[2]:
+            cb[2](p)
+
+    def shutdown(self):
+        def _close(cam, progress=None):
+            if cam:
+                cam.close()
+        self.submit(_close)
+        self.thread.quit()
+        self.thread.wait(3000)

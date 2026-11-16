@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "extralytro-studio"
+version = "0.1.0"
+description = "Manage and develop photos from first-generation Lytro light-field cameras"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6",
+    "numpy>=1.26",
+    "pillow>=10",
+    "tifffile",
+    "imageio",
+    "imageio-ffmpeg",
+]
+
+[project.optional-dependencies]
+# AI depth (Depth Anything v2) and AI upscaling (Swin2SR); weights download on first use
+ai = ["torch==2.4.1", "transformers>=4.45,<4.50", "einops"]
+# any DirectX 12 GPU on Windows (AMD, Intel, NVIDIA); setup.bat picks this automatically
+directml = ["torch-directml"]
+# USB on Linux/macOS, or on Windows after binding WinUSB (Zadig)
+usb = ["pyusb", "libusb-package"]
+
+[project.gui-scripts]
+extralytro-studio = "studio.app:main"
+
+[tool.setuptools]
+packages = ["studio", "extralytro"]
