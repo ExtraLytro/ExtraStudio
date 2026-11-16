@@ -29,7 +29,7 @@ import sys
 import threading
 
 from . import safety
-from .client import sha1_hex, UART_CHUNK_MIN
+from .client import sha1_hex, strip_uart_header, UART_CHUNK_MIN
 
 log = logging.getLogger("extralytro")
 
@@ -276,9 +276,9 @@ class LytroUSBClient:
     def read_uart(self) -> str:
         out = []
         while True:
-            s = self._scsi(cdb(0xC6, 0x02), DATA_IN, length=CHUNK).rstrip(b"\x00").decode("latin-1")
-            out.append(s)
-            if len(s) < UART_CHUNK_MIN:
+            raw = self._scsi(cdb(0xC6, 0x02), DATA_IN, length=CHUNK).rstrip(b"\x00")
+            out.append(strip_uart_header(raw).decode("latin-1"))
+            if len(raw) < UART_CHUNK_MIN:
                 break
         return "".join(out)
 

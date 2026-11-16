@@ -31,6 +31,14 @@ UART_CHUNK_MIN = 450       # SyncUart keeps reading while chunks are >= this
 log = logging.getLogger("extralytro")
 
 
+UART_HEADER = b"\x01\x00\x00\x00"
+
+
+def strip_uart_header(payload: bytes) -> bytes:
+    """Drop the 8-byte header the camera puts at the start of each UART chunk."""
+    return payload[8:] if payload[:4] == UART_HEADER else payload
+
+
 def sha1_hex(msg: str) -> str:
     return hashlib.sha1(msg.encode("utf-8")).hexdigest()
 
@@ -163,13 +171,19 @@ class LytroClient:
         return True
 
     def read_uart(self) -> str:
-        """Drain the monitor/UART output buffer."""
+        """Drain the monitor/UART output buffer.
+
+        Each READ_UART payload starts with an 8-byte binary header (u32 = 1, then
+        4 more bytes) — verified on fw 1.0a208. lytroctrl kept it in the text,
+        which splits words wherever a chunk boundary lands (e.g. 'IMG_0' +
+        header + '008.JPG'); strip it from every chunk.
+        """
         out = []
         while True:
             m = self._transact(P.read_uart())
-            s = m.payload.decode("latin-1")
-            out.append(s)
-            if len(s) < UART_CHUNK_MIN:
+            raw = m.payload
+            out.append(strip_uart_header(raw).decode("latin-1"))
+            if len(raw) < UART_CHUNK_MIN:
                 break
         return "".join(out)
 

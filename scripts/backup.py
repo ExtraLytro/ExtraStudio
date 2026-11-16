@@ -23,21 +23,13 @@ _TC = re.compile(r"\[\d{8}\.\d{6}\]")
 
 
 def list_folder(cam, folder):
-    """Return [(name, size), ...] for a DCIM subfolder via `dir`.
+    """Return [(name, size), ...] for a DCIM subfolder (absolute path, cleaned).
 
-    The monitor's `dir` output arrives over the UART interleaved with ANSI colour
-    codes and timecodes; strip them before parsing or the filenames come back
-    garbled (e.g. a leading "\x1b[m"). Names are deduped keeping the max size seen.
+    Delegates to camops: the shell keeps a current directory, so relative paths
+    break after the first `dir`, and UART chunk headers must be stripped.
     """
-    txt = cam.shell(f"dir DCIM\\{folder}")
-    txt = _TC.sub("", _ANSI.sub("", txt))
-    seen = {}
-    for m in DIR_RE.finditer(txt):
-        name, size = m.group(1), int(m.group(2))
-        if name in (".", "..") or "." not in name:
-            continue
-        seen[name] = max(seen.get(name, 0), size)
-    return sorted(seen.items())
+    from extralytro import camops
+    return camops.list_folder(cam, folder)
 
 
 def fetch(cam, cam_path, dst, expect=None, retries=3):

@@ -84,6 +84,33 @@ def test_parse_listing():
     assert ("IMG_0001.RAW", 16137600) in got and ("IMG_0001.TXT", 12407) in got
 
 
+def test_uart_header_stripped():
+    from extralytro.client import strip_uart_header
+    assert strip_uart_header(b"\x01\x00\x00\x00@\x96N\x00008.JPG") == b"008.JPG"
+    assert strip_uart_header(b"plain text") == b"plain text"
+
+
+def test_listing_survives_firmware_log_and_cwd():
+    """Real fw 1.0a208 output: a debug log message lands mid-line; the shell is
+    in some other directory; every name must still come back whole."""
+    log = "[00000206.782778] \x1b[34m[NetCommFG] IN: opcode=C6, length=1048575\r\n\x1b[m"
+    listing = ("\r\n.                      (-)                  <DIR>\r\n"
+               "IMG_0008.INF           (-)                    269\r\n"
+               "IMG_0" + log + "008.JPG           (-)                2260000\r\n"
+               "\tFree bytes:  5586747392\r\n")
+    cmds = []
+
+    class Cam:
+        def shell(self, c, allow_dangerous=False):
+            cmds.append(c)
+            return listing
+
+    got = dict(camops.list_folder(Cam(), "100PHOTO"))
+    assert got == {"IMG_0008.INF": 269, "IMG_0008.JPG": 2260000}, got
+    assert all(c == "dir I:\\DCIM\\100PHOTO" for c in cmds), cmds
+    assert camops.storage_free(Cam()) == 5586747392
+
+
 def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     """A light field of a textured plane at a known refocus slope."""
     from extralytro.decode import GridSpec

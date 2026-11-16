@@ -17,14 +17,24 @@ import time
 from dataclasses import dataclass, field
 
 DIR_RE = re.compile(r"([A-Za-z0-9_]+\.[A-Za-z0-9]+)\s+\([^)]*\)\s+(\d+)")
-# The monitor's `dir` output is interleaved with ANSI colour codes and UART
-# timecodes; left in, they garble filenames (verified on hardware, d0b687c).
-_ANSI = re.compile(r"\[[0-9;]*m")
-_TC = re.compile(r"\[\d{8}\.\d{6}\]")
+# The monitor's `dir` output is interleaved with the firmware's own debug log
+# ("[00000173.334761] <ESC>[34m[Wifi] canceling idle timeout\r\n<ESC>[m"), which
+# can land in the middle of a listing line. Remove each whole log message (from
+# its timecode to its line end) so the listing line around it joins back up.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_LOGMSG = re.compile(r"\[\d{8}\.\d{6}\][^\n]*\n?")
 
 
 def clean_listing(txt: str) -> str:
-    return _TC.sub("", _ANSI.sub("", txt))
+    return _LOGMSG.sub("", _ANSI.sub("", txt))
+
+
+# The monitor shell keeps a current directory between commands, so relative
+# paths depend on whatever ran before (verified on hardware: after `dir DCIM`
+# the shell sits in \DCIM and `dir DCIM\100PHOTO` fails). Always use I:\ paths.
+ROOT = "I:\\DCIM"
+
+
 FOLDER_RE = re.compile(r"\b(\d{3}[A-Z]{5})\b")
 STEM_RE = re.compile(r"^(IMG_\d{4})\.(\w+)$", re.I)
 # The only paths delete_capture will ever pass to `del`.
@@ -52,16 +62,24 @@ class Capture:
 
 
 def folders(cam):
-    txt = clean_listing(cam.shell("dir DCIM"))
+    txt = clean_listing(cam.shell(f"dir {ROOT}"))
     return sorted(set(FOLDER_RE.findall(txt))) or ["100PHOTO"]
 
 
-def list_folder(cam, folder):
-    """[(name, size)] for a DCIM subfolder; deduped, keeping the largest size seen."""
-    txt = clean_listing(cam.shell(f"dir DCIM\\{folder}"))
+def list_folder(cam, folder, passes=2):
+    """[(name, size)] for a DCIM subfolder.
+
+    The UART occasionally drops characters (seen: 'IMG_0020.STK' arriving as
+    'RAWMG_0020.STK'), so the folder is listed `passes` times and the results
+    merged; names that don't look like camera files are ignored downstream.
+    """
     seen = {}
-    for m in DIR_RE.finditer(txt):
-        seen[m.group(1)] = max(seen.get(m.group(1), 0), int(m.group(2)))
+    for _ in range(max(1, passes)):
+        txt = clean_listing(cam.shell(f"dir {ROOT}\\{folder}"))
+        if "can't change" in txt.lower():
+            raise RuntimeError(f"camera could not open {ROOT}\\{folder}")
+        for m in DIR_RE.finditer(txt):
+            seen[m.group(1)] = max(seen.get(m.group(1), 0), int(m.group(2)))
     return sorted(seen.items())
 
 
@@ -170,5 +188,7 @@ def battery_percent(raw: bytes):
 def storage_free(cam):
     """Free bytes on I: from the `dir I:\\` footer, or None."""
     txt = clean_listing(cam.shell("dir I:\\"))
-    m = re.search(r"([\d,]+)\s+bytes\s+free", txt, re.I)
+    # fw 1.0a208 footer: "4 Dir(s)  Free bytes:  5586747392"
+    m = re.search(r"Free bytes:\s*([\d,]+)", txt, re.I) or \
+        re.search(r"([\d,]+)\s+bytes\s+free", txt, re.I)
     return int(m.group(1).replace(",", "")) if m else None
