@@ -94,7 +94,10 @@ class Library:
     def items(self):
         out = []
         for p in glob.glob(os.path.join(self.root, "*", "*", "item.json")):
-            out.append(Item(os.path.dirname(p)))
+            it = Item(os.path.dirname(p))
+            if it.meta.get("thumb_v", 1) < THUMB_VERSION:   # older honeycomb thumbs
+                make_thumb(it)
+            out.append(it)
         out.sort(key=lambda i: (i.date, i.path), reverse=True)
         return out
 
@@ -209,27 +212,48 @@ def _guess_serial(path):
     return "Imported"
 
 
-def make_thumb(item: Item):
-    im = None
+THUMB_VERSION = 2       # bump to regenerate library thumbnails
+
+
+def camera_preview(item: Item):
+    """The camera's own processed picture for this capture, as RGB uint8, or None.
+
+    Preference: the sharpest slice of the camera's refocus stack (.STK, 320 px),
+    then the 128 px YUYV thumbnail. NOTE the camera's .JPG is NOT a photo — it is
+    the raw 3280x3280 microlens (honeycomb) image — so it is used only as a last
+    resort, heavily downscaled.
+    """
+    import numpy as np
     try:
+        if item.file("STK"):
+            sl = formats.stk_slices(open(item.file("STK"), "rb").read())
+            if sl:
+                return sl[formats.sharpest_slice(sl)]
+        if item.file("128"):
+            return formats.yuyv_to_rgb(open(item.file("128"), "rb").read(), 128)
+        if item.stack_files():
+            return np.asarray(Image.open(item.stack_files()[0]).convert("RGB"))
         if item.file("JPG"):
             im = Image.open(item.file("JPG"))
             im.draft("RGB", (THUMB * 2, THUMB * 2))
-        elif item.file("128"):
-            im = Image.fromarray(formats.yuyv_to_rgb(open(item.file("128"), "rb").read(), 128))
-        elif item.file("STK"):
-            _, _, jp = formats.read_stk(open(item.file("STK"), "rb").read())
-            im = Image.open(io.BytesIO(jp[0]))
-        elif item.stack_files():
-            im = Image.open(item.stack_files()[0])
+            im = im.convert("RGB")
+            im.thumbnail((THUMB, THUMB), Image.BOX)
+            return np.asarray(im)
     except Exception:              # noqa: BLE001
-        im = None
-    if im is None:
         return None
-    im = im.convert("RGB")
-    im.thumbnail((THUMB, THUMB))
+    return None
+
+
+def make_thumb(item: Item):
+    a = camera_preview(item)
+    if a is None:
+        return None
+    im = Image.fromarray(a)
+    im.thumbnail((THUMB, THUMB), Image.LANCZOS)
     p = os.path.join(item.path, "thumb.jpg")
-    im.save(p, quality=88)
+    im.save(p, quality=90)
+    item.meta["thumb_v"] = THUMB_VERSION
+    item.save_meta()
     return p
 
 

@@ -27,6 +27,23 @@ UPSCALE_CHOICES = [
 ]
 
 
+SETTINGS_VERSION = 2     # edits.json schema; 2 = auto-focus + stronger sharpening
+
+
+def _view_is_users(saved):
+    """True if the saved focus/viewpoint came from the user, not an old default.
+
+    Version-1 files were written on first open with the untouched defaults
+    (slope 0, all views, centre viewpoint) — those get auto-focus instead.
+    """
+    v = saved.get("view")
+    if not v:
+        return False
+    if saved.get("v", 1) >= SETTINGS_VERSION:
+        return True
+    return not (v.get("slope", 0) == 0 and v.get("u", 0) == 0 and v.get("v", 0) == 0)
+
+
 class FlatSource:
     """Stand-in for LightField when only a focal stack or flat image exists."""
 
@@ -72,6 +89,7 @@ def _slider(lo, hi, val=0, scale=1.0):
 
 class Editor(QWidget):
     status = Signal(str)
+    thumbChanged = Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -155,7 +173,7 @@ class Editor(QWidget):
         f.addRow("Viewpoint ↔", self.s_v)
         b_reset = QPushButton("Reset focus & viewpoint")
         b_reset.clicked.connect(self.reset_view)
-        self.b_cam_focus = QPushButton("Use camera's focus")
+        self.b_cam_focus = QPushButton("Auto-focus")
         self.b_cam_focus.clicked.connect(self.camera_focus)
         self.b_aif = QPushButton("All-in-focus")
         self.b_aif.clicked.connect(self.all_in_focus)
@@ -203,8 +221,9 @@ class Editor(QWidget):
         self.chk_bw = QCheckBox("Black & white")
         self.chk_bw.toggled.connect(lambda b: self._set_edit("bw", b))
         f.addRow(self.chk_bw)
-        self.chk_match = QCheckBox("Match the camera's JPG colours")
-        self.chk_match.setToolTip("Transfers the tone and colour of the camera's own JPG")
+        self.chk_match = QCheckBox("Match the camera's colours")
+        self.chk_match.setToolTip("Transfers the tone and colour of the camera's own "
+                                  "rendered preview of this photo")
         self.chk_match.toggled.connect(lambda b: self._set_edit("match_jpg", b))
         f.addRow(self.chk_match)
         row = QHBoxLayout()
@@ -316,15 +335,19 @@ class Editor(QWidget):
     @staticmethod
     def _load(item, progress=None):
         if item.kind == "raw":
+            from .library import camera_preview
             lf = engine.load(item.raw, item.txt, cache_dir=item.cache_dir)
-            if item.file("JPG"):
-                try:
-                    lf.ref = np.asarray(Image.open(item.file("JPG")).convert("RGB"))
-                except OSError:
-                    pass
-            want = int(item.edits().get("enhance", 1))
+            # the camera's own rendered picture (STK slice) — colour reference;
+            # the camera .JPG is the raw honeycomb image, not usable for this
+            lf.ref = camera_preview(item)
+            saved = item.edits()
+            if not _view_is_users(saved):
+                lf.auto_slope = lf.autofocus()
+            want = int(saved.get("enhance", 1))
             if want > 1 and os.path.exists(os.path.join(item.cache_dir, f"enhanced_x{want}.npy")):
-                lf = engine.enhance(lf, want, cache_dir=item.cache_dir)
+                en = engine.enhance(lf, want, cache_dir=item.cache_dir)
+                en.auto_slope = getattr(lf, "auto_slope", None)
+                lf = en
             return lf
         if item.kind == "stack":
             return FlatSource([Image.open(p).convert("RGB") for p in item.stack_files()])
@@ -334,8 +357,14 @@ class Editor(QWidget):
     def _loaded(self, lf):
         self.lf = lf
         saved = self.item.edits()
-        self.view = View.from_dict(saved.get("view")) if saved.get("view") else View(aperture=lf.c + 1)
+        if _view_is_users(saved):
+            self.view = View.from_dict(saved.get("view"))
+        else:                                   # first open: auto-focus
+            self.view = View(slope=getattr(lf, "auto_slope", None) or 0.0,
+                             aperture=lf.c + 1)
         self.edits = Edits.from_dict(saved.get("edits"))
+        if saved.get("v", 1) < SETTINGS_VERSION and self.edits.sharpen == 20.0:
+            self.edits.sharpen = Edits().sharpen      # old, too-soft default
         self._sync_controls()
         self._enable(True)
         lf_only = self._is_lf()
@@ -352,6 +381,21 @@ class Editor(QWidget):
                          + ("light field ready — click anything to focus on it" if lf_only
                             else "focal stack / flat image (limited editing)"))
         self._render()
+        if lf_only and getattr(lf, "enhanced_scale", 1) == 1 and self._auto_enhance_wanted():
+            self.cmb_enhance.setCurrentIndex(1)
+            self.set_enhance(1)
+
+    def _auto_enhance_wanted(self):
+        """Auto AI-upscale on open: on by default when a GPU is available."""
+        v = self.settings.value("ai/auto_enhance")
+        if v is not None:
+            return str(v).lower() in ("true", "1")
+        try:
+            from extralytro import superres
+            from extralytro.device import get_device, is_cpu
+            return superres.available() and not is_cpu(get_device(self.device_pref))
+        except Exception:                   # noqa: BLE001
+            return False
 
     def _fail(self, msg):
         self.progress.setVisible(False)
@@ -404,17 +448,11 @@ class Editor(QWidget):
             self._request()
 
     def camera_focus(self):
-        """Approximate the photo's on-camera focus (the camera stores a 'lambda')."""
-        lam = self.item.meta.get("camera_lambda") if self.item else None
-        if lam is None:
-            self.status.emit("This photo has no on-camera focus setting")
-            return
-        # lambda is Lytro's refocus depth unit; map its usable span (about -10..10)
-        # onto our slope range. Approximate: refine with a click.
-        lo, hi = engine.SLOPE_RANGE
-        self.view.slope = float(np.clip(-lam / 10.0 * hi, lo, hi))
-        self._sync_controls()
-        self._request()
+        """Auto-focus: the plane with the most centre-weighted detail."""
+        lf = self.lf
+        self.status.emit("Auto-focusing…")
+        run_task(lambda progress=None: lf.autofocus(), on_done=self._focused,
+                 on_error=self.status.emit)
 
     # -- rendering -------------------------------------------------------
     def _request(self):
@@ -438,9 +476,25 @@ class Editor(QWidget):
     def _rendered(self, img):
         self._busy = False
         self.canvas.set_image(img)
+        if self.item is not None and self.item.thumb is None:
+            self._save_thumb(img)
         if self._pending:
             self._pending = False
             self._render()
+
+    def _save_thumb(self, img):
+        """Photos without a camera preview (e.g. from .lfp files) get their library
+        thumbnail from the first render."""
+        from .library import THUMB, THUMB_VERSION
+        try:
+            im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
+            im.thumbnail((THUMB, THUMB), Image.LANCZOS)
+            im.save(os.path.join(self.item.path, "thumb.jpg"), quality=90)
+            self.item.meta["thumb_v"] = THUMB_VERSION
+            self.item.save_meta()
+            self.thumbChanged.emit()
+        except OSError:
+            pass
 
     def _render_err(self, msg):
         self._busy = False
@@ -518,7 +572,8 @@ class Editor(QWidget):
     def _save(self):
         if self.item and self.lf is not None:
             self.item.save_edits({"view": self.view.to_dict(), "edits": self.edits.to_dict(),
-                                  "enhance": getattr(self.lf, "enhanced_scale", 1)})
+                                  "enhance": getattr(self.lf, "enhanced_scale", 1),
+                                  "v": SETTINGS_VERSION})
 
     # -- AI light-field upscaling -------------------------------------------
     def set_enhance(self, idx):

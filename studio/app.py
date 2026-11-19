@@ -87,11 +87,19 @@ class MainWindow(QMainWindow):
         self.library_tab.openItem.connect(self.open_item)
         self.library_tab.status.connect(self.show_status)
         self.editor.status.connect(self.show_status)
+        self.editor.thumbChanged.connect(self.library_tab.refresh)
         self.camera_tab.libraryChanged.connect(self.library_tab.refresh)
 
         sm = self.menuBar().addMenu("&Settings")
         self.dev_menu = sm.addMenu("AI processing device")
         self._build_device_menu()
+        self.act_auto = QAction("AI-upscale photos automatically when opened", self,
+                                checkable=True)
+        self.act_auto.setToolTip("On by default when a GPU is available. Results are "
+                                 "cached, so each photo is only processed once.")
+        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
+        self.act_auto.toggled.connect(lambda on: self.settings.setValue("ai/auto_enhance", on))
+        sm.addAction(self.act_auto)
 
         m = self.menuBar().addMenu("&Help")
         a = QAction("About", self)

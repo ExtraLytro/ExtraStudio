@@ -157,6 +157,37 @@ def read_stk(data: bytes):
     return w, h, out
 
 
+def stk_slices(data: bytes):
+    """The camera's own refocus stack as a list of RGB uint8 arrays (near->far order
+    as stored). Each STK JPEG is a vertical strip of square slices (fw 1.0a208:
+    3 JPEGs of 320x1280 = 12 slices of 320x320)."""
+    import io
+    import numpy as np
+    from PIL import Image
+    w, h, jpegs = read_stk(data)
+    out = []
+    for j in jpegs:
+        a = np.asarray(Image.open(io.BytesIO(j)).convert("RGB"))
+        side = a.shape[1]
+        for y in range(0, a.shape[0] - side + 1, side):
+            out.append(a[y:y + side])
+    return out
+
+
+def sharpest_slice(slices):
+    """Index of the slice with the most centre-weighted detail (the 'in focus' one)."""
+    import numpy as np
+    best, idx = -1.0, 0
+    for i, s in enumerate(slices):
+        g = s.astype(np.float32).mean(-1)
+        H, W = g.shape
+        c = g[H // 4:3 * H // 4, W // 4:3 * W // 4]
+        e = float((np.diff(c, axis=0) ** 2).mean() + (np.diff(c, axis=1) ** 2).mean())
+        if e > best:
+            best, idx = e, i
+    return idx
+
+
 # ---- .128 / .048 thumbnails (YUYV 4:2:2) --------------------------------
 
 def yuyv_to_rgb(data: bytes, size: int | None = None):

@@ -121,7 +121,7 @@ class Edits:
     shadows: float = 0.0        # -100..100
     saturation: float = 0.0     # -100..100
     vibrance: float = 0.0       # -100..100
-    sharpen: float = 20.0       # 0..100
+    sharpen: float = 50.0       # 0..100
     denoise: float = 40.0       # 0..100
     vignette: float = 0.0       # -100..100
     grain: float = 0.0          # 0..100
@@ -144,9 +144,9 @@ class Edits:
 
 PRESETS = {
     "Original": {},
-    "Natural": {"contrast": 8, "vibrance": 15, "sharpen": 30, "denoise": 45},
-    "Vivid": {"contrast": 20, "saturation": 18, "vibrance": 15, "sharpen": 35, "denoise": 50},
-    "Clean (low light)": {"denoise": 85, "sharpen": 15, "contrast": 5},
+    "Natural": {"contrast": 8, "vibrance": 15, "sharpen": 55, "denoise": 45},
+    "Vivid": {"contrast": 20, "saturation": 18, "vibrance": 15, "sharpen": 60, "denoise": 50},
+    "Clean (low light)": {"denoise": 85, "sharpen": 35, "contrast": 5},
     "Warm": {"temperature": 30, "vibrance": 10},
     "Cool": {"temperature": -30, "tint": -5},
     "Faded film": {"contrast": -20, "shadows": 30, "saturation": -15, "grain": 25,
@@ -201,12 +201,22 @@ def apply_edits_display(rgb, e: Edits, seed=0):
         chroma = x - y[..., None]
         cb = _box(_box(chroma, 5), 5)
         chroma = chroma * (1 - min(1.0, 1.4 * k)) + cb * min(1.0, 1.4 * k)
+        # luma only lightly: at ~330 px every pixel of real detail matters
         yb = _box(y, 3)
-        y = y * (1 - 0.6 * k) + yb * (0.6 * k)
+        y = y * (1 - 0.25 * k) + yb * (0.25 * k)
         x = np.clip(y[..., None] + chroma, 0, 1)
     if e.sharpen > 0:
-        blur = _box(x, 3)
-        x = np.clip(x + (x - blur) * (e.sharpen / 100.0) * 1.5, 0, 1)
+        # unsharp mask on luma, radius ~5 px (the research repo's "enhanced still"
+        # look); luma-only so it doesn't bring the colour speckle back
+        a = (e.sharpen / 100.0) * 1.6
+        y = x @ np.array([0.299, 0.587, 0.114], np.float32)
+        r = max(3, int(round(5 * min(x.shape[:2]) / 330)) | 1)
+        hp = y - _box(_box(y, r), 3)
+        # coring: leave tiny (noise-sized) differences alone, sharpen real edges;
+        # the threshold follows the image's own noise level (median |high-pass|)
+        t = 1.5 * float(np.median(np.abs(hp))) + 1e-4
+        hp = hp * _smoothstep(np.clip(np.abs(hp) / (2 * t), 0, 1))
+        x = np.clip(x + (a * hp)[..., None], 0, 1)
     if e.vignette:
         H, W = x.shape[:2]
         yy, xx = np.mgrid[0:H, 0:W]
@@ -409,6 +419,29 @@ class LightField:
         k = int(np.argmax(scores))
         if 0 < k < len(slopes) - 1:
             c0, c1, c2 = scores[k - 1:k + 2]
+            den = c0 - 2 * c1 + c2
+            d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
+            return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
+        return float(slopes[k])
+
+    def autofocus(self, steps=25):
+        """Default focus for a photo: the slope whose open-aperture render has the
+        most centre-weighted detail. Measured on a lightly smoothed luma so sensor
+        noise doesn't count as detail. (Slope 0 is often wrong: on real F01
+        captures the best plane was at -0.5..0 depending on the shot.)"""
+        H, W = self.H, self.W
+        yy, xx = np.mgrid[0:H, 0:W]
+        wgt = np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
+        slopes = np.linspace(*SLOPE_RANGE, steps)
+        sc = []
+        for s in slopes:
+            g = self.render_linear(View(slope=float(s), aperture=99.0)).mean(-1)
+            g = _box(g, 3)
+            sc.append(float((_sharpness(g) * wgt).sum() / wgt.sum()))
+        sc = np.array(sc)
+        k = int(np.argmax(sc))
+        if 0 < k < steps - 1:
+            c0, c1, c2 = sc[k - 1:k + 2]
             den = c0 - 2 * c1 + c2
             d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
             return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))

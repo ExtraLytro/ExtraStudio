@@ -175,6 +175,53 @@ def backup_all(cam, dst, progress=None, calib=True):
     return caps, total
 
 
+_BAT = {
+    "percent": re.compile(r"State of Charge:\s*(-?[\d.]+)\s*%"),
+    "volts": re.compile(r"Voltage:\s*(-?[\d.]+)\s*V"),
+    "amps": re.compile(r"Average Current:\s*(-?[\d.]+)\s*A"),
+    "temp_c": re.compile(r"Temperature:\s*(-?[\d.]+)\s*C"),
+    "vbus": re.compile(r"Vbus:\s*(\d)"),
+}
+
+
+def parse_rfibat(txt: str) -> dict:
+    """Parse the monitor's `rfibat` gas-gauge report.
+
+    Format from the fw 1.0a208 image: "Average Current: %f A State of Charge:
+    %.0f%% Voltage: %f V Temperature: %f C", plus "Vbus: %d;" (USB power). The
+    firmware's own Lua reads the same fields for its battery icon.
+    """
+    out = {}
+    t = clean_listing(txt)
+    for k, rx in _BAT.items():
+        m = rx.search(t)
+        if m:
+            out[k] = float(m.group(1))
+    if "vbus" in out:
+        out["usb_power"] = out.pop("vbus") == 1
+    if "amps" in out:
+        out["charging"] = out["amps"] > 0.01
+    return out
+
+
+def battery_status(cam) -> dict:
+    """Battery state via `rfibat` (read-only; the same command the camera's UI uses)."""
+    return parse_rfibat(cam.shell("rfibat"))
+
+
+def describe_battery(st: dict) -> str:
+    if not st or "percent" not in st:
+        return "unknown"
+    s = f"{st['percent']:.0f}%"
+    if st.get("charging"):
+        s += " · charging"
+    elif st.get("usb_power"):
+        s += " · on USB power"
+    if "volts" in st:
+        s += f" · {st['volts']:.2f} V"
+    return s
+
+
 def battery_percent(raw: bytes):
     """Best-effort battery reading. Returns a float 0-100 or None (format NEEDS-HW)."""
     txt = raw.rstrip(b"\x00").decode("latin-1", "replace").strip()

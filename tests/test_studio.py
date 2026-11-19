@@ -111,6 +111,50 @@ def test_listing_survives_firmware_log_and_cwd():
     assert camops.storage_free(Cam()) == 5586747392
 
 
+def test_parse_rfibat():
+    """Format string from the fw 1.0a208 image (what the camera UI parses)."""
+    txt = ("\x1b[m[00000012.000001] noise\r\nVbus: 1; Dplusdminus: 0;\r\n"
+           "Average Current: 0.412000 A State of Charge: 73% Voltage: 3.981000 V "
+           "Temperature: 27.500000 C\r\n")
+    st = camops.parse_rfibat(txt)
+    assert st["percent"] == 73 and abs(st["volts"] - 3.981) < 1e-6
+    assert st["usb_power"] and st["charging"] and st["temp_c"] == 27.5
+    assert camops.describe_battery(st).startswith("73% · charging")
+    assert camops.describe_battery({}) == "unknown"
+
+
+def test_stk_slices_split_strips():
+    import io
+    from PIL import Image
+    jpegs = []
+    for k in range(3):
+        strip = np.zeros((1280, 320, 3), np.uint8)
+        for i in range(4):
+            strip[i * 320:(i + 1) * 320] = 20 * (4 * k + i)
+        b = io.BytesIO()
+        Image.fromarray(strip).save(b, "JPEG", quality=95)
+        jpegs.append(b.getvalue())
+    body = b"".join(struct.pack("<I", len(j)) + j for j in jpegs)
+    data = struct.pack("<7I", 0, 50, 0, 12, 3, 320, 320) + body
+    sl = formats.stk_slices(data)
+    assert len(sl) == 12 and sl[0].shape == (320, 320, 3)
+    assert [int(round(s.mean() / 20)) for s in sl] == list(range(12))
+
+
+def test_old_default_views_get_autofocus():
+    from studio.editor import _view_is_users, SETTINGS_VERSION
+    old_default = {"view": {"slope": 0.0, "aperture": 4.0, "u": 0.0, "v": 0.0}}
+    assert not _view_is_users(old_default)
+    assert _view_is_users({"view": {"slope": 0.3, "aperture": 4.0, "u": 0, "v": 0}})
+    assert _view_is_users({**old_default, "v": SETTINGS_VERSION})
+    assert not _view_is_users({})
+
+
+def test_autofocus_finds_plane():
+    lf = _synthetic_lf(true_slope=0.5)
+    assert abs(lf.autofocus() - 0.5) < 0.2
+
+
 def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     """A light field of a textured plane at a known refocus slope."""
     from extralytro.decode import GridSpec

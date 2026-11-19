@@ -214,8 +214,14 @@ class LibraryTab(QWidget):
                     continue
                 lf = engine.load(it.raw, it.txt, cache_dir=it.cache_dir)
                 ed = it.edits()
-                view = engine.View.from_dict(ed.get("view")) if ed.get("view") else engine.View(aperture=lf.c + 1)
+                from .editor import _view_is_users, SETTINGS_VERSION
+                from .library import camera_preview
+                lf.ref = camera_preview(it)
+                view = engine.View.from_dict(ed.get("view")) if _view_is_users(ed) \
+                    else engine.View(slope=lf.autofocus(), aperture=lf.c + 1)
                 edits = engine.Edits.from_dict(ed.get("edits"))
+                if ed.get("v", 1) < SETTINGS_VERSION and edits.sharpen == 20.0:
+                    edits.sharpen = engine.Edits().sharpen
                 if mode == 0:
                     from extralytro import superres
                     if superres.available():

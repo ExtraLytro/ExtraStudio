@@ -10,7 +10,7 @@ from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
-                               QSplitter, QFileDialog, QCheckBox)
+                               QSplitter, QFileDialog, QCheckBox, QDialog, QSlider)
 
 from extralytro import camops, formats, protocol as P
 from extralytro import capture as capmod
@@ -61,9 +61,9 @@ def job_connect(_cam, mode, host, progress=None):
 def job_status(cam, progress=None):
     st = {}
     try:
-        st["battery"] = camops.battery_percent(cam.battery())
+        st["battery"] = camops.battery_status(cam)
     except Exception:                     # noqa: BLE001
-        st["battery"] = None
+        st["battery"] = {}
     try:
         st["free"] = camops.storage_free(cam)
     except Exception:                     # noqa: BLE001
@@ -73,6 +73,45 @@ def job_status(cam, progress=None):
 
 def job_list(cam, progress=None):
     return camops.list_captures(cam)
+
+
+def job_stack(cam, cap, progress=None):
+    """The camera's own 12-slice refocus stack for a capture (.STK, ~200 KB)."""
+    if "STK" not in cap.files:
+        raise RuntimeError(f"{cap.stem} has no refocus stack on the camera")
+    return cap, formats.stk_slices(cam.download_file(cap.cam_path("STK")))
+
+
+class StackPreview(QDialog):
+    """Shows the camera's rendered refocus slices with a focus slider."""
+
+    def __init__(self, cap, slices, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{cap.key} — camera preview")
+        self.slices = slices
+        self.img = QLabel()
+        self.img.setAlignment(Qt.AlignCenter)
+        self.img.setMinimumSize(640, 640)
+        self.s = QSlider(Qt.Horizontal)
+        self.s.setRange(0, len(slices) - 1)
+        self.s.valueChanged.connect(self.show_slice)
+        hint = QLabel("Slide to refocus (the camera's own refocus stack). "
+                      "Import the photo for full quality, AI upscaling and depth.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#888")
+        v = QVBoxLayout(self)
+        v.addWidget(self.img, 1)
+        v.addWidget(self.s)
+        v.addWidget(hint)
+        self.s.setValue(formats.sharpest_slice(slices))
+        self.show_slice(self.s.value())
+
+    def show_slice(self, i):
+        a = self.slices[i]
+        h, w = a.shape[:2]
+        q = QImage(a.tobytes(), w, h, 3 * w, QImage.Format_RGB888).copy()
+        self.img.setPixmap(QPixmap.fromImage(q).scaled(640, 640, Qt.KeepAspectRatio,
+                                                       Qt.SmoothTransformation))
 
 
 def job_thumb(cam, cap, progress=None):
@@ -260,6 +299,8 @@ class CameraTab(QWidget):
         self.grid.setResizeMode(QListWidget.Adjust)
         self.grid.setSelectionMode(QListWidget.ExtendedSelection)
         self.grid.setMovement(QListWidget.Static)
+        self.grid.itemDoubleClicked.connect(self.preview)
+        self.grid.setToolTip("Double-click a photo for a larger preview")
 
         split = QSplitter()
         split.addWidget(left)
@@ -342,14 +383,31 @@ class CameraTab(QWidget):
                             on_done=done, on_error=err, on_progress=self._prog)
 
     def _show_status(self, st):
-        b = st.get("battery")
-        self.lbl["battery"].setText(f"{b:.0f}%" if b is not None else "unknown")
+        b = st.get("battery") or {}
+        self.lbl["battery"].setText(camops.describe_battery(b))
+        if b.get("temp_c") is not None:
+            self.lbl["battery"].setToolTip(f"Temperature {b['temp_c']:.0f} °C, "
+                                           f"current {b.get('amps', 0):+.2f} A")
+        if b.get("percent") is not None and b["percent"] < 15 and not b.get("charging"):
+            self.say("Battery is low — charge the camera before a long import or backup.")
         fr = st.get("free")
         self.lbl["free"].setText(f"{fr / 1e9:.2f} GB" if fr else "unknown")
 
     def refresh(self):
         self.status.setText("Listing photos…")
         self.session.submit(job_list, on_done=self._show_list, on_error=self._err)
+        self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
+
+    def preview(self, it):
+        cap = it.data(Qt.UserRole)
+        self.status.setText(f"Fetching the camera's preview of {cap.stem}…")
+
+        def done(res):
+            c, slices = res
+            self.status.setText(f"{c.stem}: camera preview")
+            StackPreview(c, slices, self).exec()
+
+        self.session.submit(job_stack, cap, on_done=done, on_error=self._err)
 
     def _show_list(self, caps):
         self.caps = caps
