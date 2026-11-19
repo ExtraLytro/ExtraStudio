@@ -30,7 +30,12 @@ in use is shown at the bottom right of the window.
 - Connects and unlocks any stock F01 automatically. Nothing is installed on or
   written to the camera; the unlock is a per-connection handshake.
 - Shows serial, firmware, battery, free space; browses photos using the camera's
-  own tiny thumbnails (fast over Wi-Fi).
+  own tiny thumbnails (fast over Wi-Fi); double-click for the camera's 12-slice
+  refocus preview.
+- **Sets the camera's clock** from the PC on connect. The F01's clock resets to
+  2011 when it loses power, which dates new photos 2011.
+- **Keeps the camera awake** while connected (pauses its idle power-off, which
+  also drops Wi-Fi), and restores it when you disconnect.
 - Import selected / import all new, byte-for-byte verified and resumable.
 - **Back up everything** (all photos, logs, the per-unit calibration).
 - **Delete from camera** — only photos that are verified in your library.
@@ -88,8 +93,11 @@ The weights (14 MB each) live in `~/.extralytro/models` and download on first us
 | Wi-Fi connect, unlock, list, download, backup | yes (fw 1.0a208) |
 | Decode, colour, refocus, exports | yes, on real captures |
 | USB | **not yet** — download framing follows lyli; Windows needs admin |
-| Delete on camera (`del`) | **not yet** — try one photo first |
-| Live view, battery %, free space parsing | **not yet** |
+| Delete on camera (`del`) | yes |
+| Battery (`rfibat`), free space | yes |
+| Clock sync (`rfisettimestamp`), keep-awake (`rfiidle`) | yes |
+| Auto-rotate for portrait shots | **not yet** — level and pointing-down shots verified; sideways direction unconfirmed |
+| Live view | **not yet** |
 
 ## Layout
 

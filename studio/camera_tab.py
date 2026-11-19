@@ -58,6 +58,27 @@ def job_connect(_cam, mode, host, progress=None):
     return cam, info, "Wi-Fi"
 
 
+def job_session_setup(cam, sync_clock, keep_awake, progress=None):
+    """Run once per connection: fix the clock and pause idle power-off."""
+    before = after = None
+    changed = False
+    try:
+        if sync_clock:
+            before, after, changed = camops.sync_clock(cam)
+        else:
+            before = after = camops.camera_time(cam)
+    except Exception:                     # noqa: BLE001
+        pass
+    awake = False
+    if keep_awake:
+        try:
+            camops.set_idle_timeout(cam, False)
+            awake = True
+        except Exception:                 # noqa: BLE001
+            pass
+    return before, after, changed, awake
+
+
 def job_status(cam, progress=None):
     st = {}
     try:
@@ -253,10 +274,26 @@ class CameraTab(QWidget):
 
         info_box = QGroupBox("Camera")
         f = QFormLayout(info_box)
-        self.lbl = {k: QLabel("–") for k in ("serial", "firmware", "link", "battery", "free", "photos")}
+        self.lbl = {k: QLabel("–") for k in ("serial", "firmware", "link", "battery", "free",
+                                             "clock", "photos")}
         for k, name in (("serial", "Serial"), ("firmware", "Firmware"), ("link", "Connection"),
-                        ("battery", "Battery"), ("free", "Free space"), ("photos", "Photos")):
+                        ("battery", "Battery"), ("free", "Free space"), ("clock", "Clock"),
+                        ("photos", "Photos")):
             f.addRow(name + ":", self.lbl[k])
+        self.chk_clock = QCheckBox("Set the camera's clock from this PC")
+        self.chk_clock.setToolTip("The camera's clock resets to 2011 when it loses power, "
+                                  "which dates new photos 2011. Checked on every connect.")
+        self.chk_clock.setChecked(str(settings.value("camera/sync_clock", True)).lower()
+                                  in ("true", "1"))
+        self.chk_clock.toggled.connect(lambda b: settings.setValue("camera/sync_clock", b))
+        self.chk_awake = QCheckBox("Keep the camera awake while connected")
+        self.chk_awake.setToolTip("Pauses the camera's idle power-off (which also drops "
+                                  "Wi-Fi) until you disconnect or close Studio.")
+        self.chk_awake.setChecked(str(settings.value("camera/keep_awake", True)).lower()
+                                  in ("true", "1"))
+        self.chk_awake.toggled.connect(self._awake_toggled)
+        f.addRow(self.chk_clock)
+        f.addRow(self.chk_awake)
 
         actions = QGroupBox("Actions")
         av = QVBoxLayout(actions)
@@ -372,6 +409,9 @@ class CameraTab(QWidget):
             self.status.setText(f"Connected ({link}) — unlocked")
             self.say(f"Connected over {link}: {info}")
             self._set_enabled(True)
+            self.session.submit(job_session_setup, self.chk_clock.isChecked(),
+                                self.chk_awake.isChecked(), on_done=self._show_setup,
+                                on_error=lambda m: self.say("Session setup: " + m))
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
             self.refresh()
 
@@ -550,7 +590,27 @@ class CameraTab(QWidget):
         """Used by the console tab."""
         return self.session.submit(fn, *a, **k)
 
+    def _show_setup(self, res):
+        import time
+        before, after, changed, awake = res
+        fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "unknown"  # noqa: E731
+        if changed:
+            self.lbl["clock"].setText(f"{fmt(after)} (was {fmt(before)})")
+            self.say(f"Camera clock set from this PC: {fmt(before)} → {fmt(after)}")
+        else:
+            self.lbl["clock"].setText(fmt(after) + (" ✓" if after else ""))
+        if awake:
+            self.say("Camera idle power-off paused while connected.")
+
+    def _awake_toggled(self, on):
+        self.settings.setValue("camera/keep_awake", on)
+        if self.session.cam is not None:
+            self.session.submit(lambda cam, progress=None: camops.set_idle_timeout(cam, not on),
+                                on_done=lambda r: self.say(r), on_error=self.say)
+
     def shutdown(self):
         if self.live:
             self.live.stop()
-        self.session.shutdown()
+        restore = (lambda cam: camops.set_idle_timeout(cam, True)) \
+            if self.chk_awake.isChecked() else None     # normal power-saving back
+        self.session.shutdown(before_close=restore)

@@ -27,12 +27,35 @@ class Task(QRunnable):
 
     @Slot()
     def run(self):
+        def progress(p):
+            try:
+                self.signals.progress.emit(p)
+            except RuntimeError:                     # app closed: stop the job
+                raise _Cancelled from None
+
         try:
-            res = self.fn(*self.a, progress=self.signals.progress.emit, **self.k)
+            res = self.fn(*self.a, progress=progress, **self.k)
             self.signals.done.emit(res)
+        except _Cancelled:
+            return
+        except RuntimeError as e:
+            if "Signal source has been deleted" in str(e):
+                return                               # app closed mid-job
+            self._report(e)
         except Exception as e:                       # noqa: BLE001
-            traceback.print_exc()
+            self._report(e)
+
+    def _report(self, e):
+        traceback.print_exc()
+        try:
             self.signals.error.emit(f"{type(e).__name__}: {e}")
+        except RuntimeError:
+            pass
+
+
+class _Cancelled(BaseException):
+    """Not an Exception, so the GPU->CPU fallback (which catches Exception)
+    doesn't restart a job the user closed the app on."""
 
 
 _alive = set()
@@ -117,10 +140,22 @@ class CameraSession(QObject):
         if cb and cb[2]:
             cb[2](p)
 
-    def shutdown(self):
-        def _close(cam, progress=None):
-            if cam:
-                cam.close()
-        self.submit(_close)
+    def shutdown(self, before_close=None):
+        """Stop the camera thread, then (on this thread, now that nothing else
+        touches the client) run `before_close(cam)` and close the connection.
+        Queued jobs can be dropped when the thread's loop exits, so final steps
+        are not queued."""
         self.thread.quit()
-        self.thread.wait(3000)
+        self.thread.wait(5000)
+        cam = self.worker.cam
+        if cam is not None:
+            try:
+                if before_close:
+                    before_close(cam)
+            except Exception:                 # noqa: BLE001
+                pass
+            try:
+                cam.close()
+            except Exception:                 # noqa: BLE001
+                pass
+            self.worker.cam = None

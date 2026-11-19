@@ -222,6 +222,49 @@ def describe_battery(st: dict) -> str:
     return s
 
 
+# ---- clock & idle (verified on fw 1.0a208) ---------------------------------
+
+_TS = re.compile(r"timestamp\s*=\s*(\d+)")
+# The F01's RTC restarts at 2011-01-01 when it loses power; photos taken then are
+# stamped 2011 (seen on a real unit). Anything before this is "not set".
+CLOCK_UNSET_BEFORE = 1325376000          # 2012-01-01T00:00:00Z
+
+
+def camera_time(cam):
+    """The camera's RTC as Unix seconds (UTC), via `rfigettimestamp`, or None."""
+    m = _TS.search(clean_listing(cam.shell("rfigettimestamp")))
+    return int(m.group(1)) if m else None
+
+
+def set_camera_time(cam, unix_seconds=None):
+    """Set the camera RTC (UTC Unix seconds; default: now). Returns the read-back."""
+    import time as _t
+    t = int(_t.time() if unix_seconds is None else unix_seconds)
+    cam.shell(f"rfisettimestamp {t}")
+    return camera_time(cam)
+
+
+def sync_clock(cam, tolerance=120):
+    """Set the camera clock from this PC if it is off by more than `tolerance` s.
+
+    Returns (before, after, changed). Photos record the RTC as their capture
+    time, so a reset clock means every new photo is dated 2011.
+    """
+    import time as _t
+    before = camera_time(cam)
+    now = int(_t.time())
+    if before is not None and abs(before - now) <= tolerance:
+        return before, before, False
+    after = set_camera_time(cam, now)
+    return before, after, True
+
+
+def set_idle_timeout(cam, enabled: bool):
+    """Turn the camera's idle power-off on/off (`rfiidle`). RAM only: a camera
+    restart re-enables it. Studio disables it while connected so Wi-Fi stays up."""
+    return clean_listing(cam.shell(f"rfiidle {1 if enabled else 0}")).strip()
+
+
 def battery_percent(raw: bytes):
     """Best-effort battery reading. Returns a float 0-100 or None (format NEEDS-HW)."""
     txt = raw.rstrip(b"\x00").decode("latin-1", "replace").strip()

@@ -121,3 +121,106 @@ def parse_color(meta_txt_path: str) -> ColorCalib:
         ccm=[float(x) for x in col["ccmRgbToSrgbArray"]],
         gamma=float(col.get("gamma", 1 / 2.2)),
     )
+
+
+# ---- capture info (what the camera recorded about each shot) ---------------
+
+def _get(d, *path, default=None):
+    for k in path:
+        if not isinstance(d, dict) or k not in d:
+            return default
+        d = d[k]
+    return d
+
+
+def shutter_text(seconds):
+    if not seconds:
+        return None
+    if seconds >= 0.5:
+        return f"{seconds:.1f} s"
+    return f"1/{round(1 / seconds)} s"
+
+
+def rotation_from_accel(ax, ay, az):
+    """Display rotation (degrees clockwise) from the accelerometer sample.
+
+    Verified on a real F01: held level, gravity reads along +y (42 photos); pointed
+    up/down, z dominates (rotation undefined -> 0). The sideways (portrait) signs
+    follow the usual right-handed convention and are NOT yet confirmed on hardware.
+    """
+    if max(abs(ax), abs(ay)) < 0.5 * abs(az) or max(abs(ax), abs(ay)) < 0.35:
+        return 0                                   # pointing up/down: keep as-is
+    if abs(ay) >= abs(ax):
+        return 0 if ay > 0 else 180
+    return 90 if ax > 0 else 270
+
+
+def capture_info(meta_txt_path: str) -> dict:
+    """Readable capture details from a capture's .TXT (EXIF-like)."""
+    j = json.load(open(meta_txt_path, encoding="utf-8", errors="replace"))
+    fr = j["master"]["picture"]["frameArray"][0]["frame"]
+    m, pm = fr.get("metadata", {}), fr.get("privateMetadata", {})
+    dev = m.get("devices", {})
+    acc = (_get(dev, "accelerometer", "sampleArray") or [{}])[0]
+    exp_s = _get(dev, "shutter", "frameExposureDuration")
+    nd = _get(dev, "ndfilter", "exposureBias")
+    info = {
+        "date": _get(dev, "clock", "zuluTime"),
+        "camera": " ".join(x for x in (_get(m, "camera", "make"), _get(m, "camera", "model")) if x),
+        "serial": _get(pm, "camera", "serialNumber"),
+        "firmware": (_get(m, "camera", "firmware") or "").split(",")[0] or None,
+        "shutter_s": exp_s,
+        "shutter": shutter_text(exp_s),
+        "iso": _get(dev, "sensor", "iso"),
+        "nd_stops": nd,
+        "exposure_bias": _get(m, "image", "modulationExposureBias"),
+        "mode": _get(m, "modes", "creative"),
+        "manual": _get(m, "modes", "manualControls"),
+        "exposure_mode": _get(m, "modes", "exposureDurationMode"),
+        "iso_mode": _get(m, "modes", "isoMode"),
+        "nd_mode": _get(m, "modes", "ndFilterMode"),
+        "zoom_step": _get(dev, "lens", "zoomStep"),
+        "focus_step": _get(dev, "lens", "focusStep"),
+        "infinity_lambda": _get(dev, "lens", "infinityLambda"),
+        "lens_temp_c": _get(dev, "lens", "temperature"),
+        "soc_temp_c": _get(dev, "soc", "temperature"),
+        "accel": (acc.get("x"), acc.get("y"), acc.get("z")) if acc else None,
+    }
+    if info["accel"] and None not in info["accel"]:
+        info["rotation"] = rotation_from_accel(*info["accel"])
+    # a reset camera clock starts at 2011-01-01: flag those dates as unreliable
+    d = info["date"] or ""
+    info["date_reliable"] = not d.startswith("2011-")
+    return info
+
+
+def describe(info: dict):
+    """[(label, text)] rows for display."""
+    rows = []
+    d = info.get("date")
+    if d:
+        rows.append(("Taken", d.replace("T", " ").replace(".000Z", " UTC")
+                     + ("" if info.get("date_reliable", True) else "  (camera clock was not set)")))
+    if info.get("shutter"):
+        rows.append(("Shutter", info["shutter"]))
+    if info.get("iso"):
+        rows.append(("ISO", str(info["iso"])))
+    if info.get("nd_stops") is not None:
+        rows.append(("ND filter", f"{info['nd_stops']:.1f} stops" if info["nd_stops"] > 0.05 else "off"))
+    if info.get("mode"):
+        modes = [f"{k} {info[k + '_mode']}" for k in ("exposure", "iso", "nd")
+                 if info.get(k + "_mode")]
+        rows.append(("Mode", f"{info['mode']}" + (f" ({', '.join(modes)})" if modes else "")))
+    if info.get("zoom_step") is not None:
+        rows.append(("Lens", f"zoom step {info['zoom_step']}, focus step {info.get('focus_step')}"))
+    if info.get("lens_temp_c") is not None:
+        rows.append(("Temperature", f"lens {info['lens_temp_c']:.0f} °C, processor "
+                     f"{(info.get('soc_temp_c') or 0):.0f} °C"))
+    if info.get("rotation") is not None:
+        rows.append(("Held", {0: "level", 90: "rotated right", 180: "upside down",
+                              270: "rotated left"}[info["rotation"]]))
+    if info.get("camera"):
+        rows.append(("Camera", f"{info['camera']} {info.get('serial') or ''}".strip()))
+    if info.get("firmware"):
+        rows.append(("Firmware", info["firmware"]))
+    return rows

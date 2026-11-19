@@ -124,6 +124,9 @@ class Editor(QWidget):
         self.tabs.addTab(self._focus_panel(), "Focus")
         self.tabs.addTab(self._scroll(self._adjust_panel()), "Adjust")
         self.tabs.addTab(self._depth_panel(), "Depth")
+        self.info_box = QWidget()
+        self.info_form = QFormLayout(self.info_box)
+        self.tabs.addTab(self._scroll(self.info_box), "Info")
         self.tabs.addTab(self._scroll(self._export_panel()), "Export")
         self.tabs.setMinimumWidth(330)
 
@@ -340,6 +343,11 @@ class Editor(QWidget):
             # the camera's own rendered picture (STK slice) — colour reference;
             # the camera .JPG is the raw honeycomb image, not usable for this
             lf.ref = camera_preview(item)
+            try:
+                from extralytro import lfp_meta
+                lf.info = lfp_meta.capture_info(item.txt)
+            except Exception:                   # noqa: BLE001
+                lf.info = {}
             saved = item.edits()
             if not _view_is_users(saved):
                 lf.auto_slope = lf.autofocus()
@@ -363,6 +371,10 @@ class Editor(QWidget):
             self.view = View(slope=getattr(lf, "auto_slope", None) or 0.0,
                              aperture=lf.c + 1)
         self.edits = Edits.from_dict(saved.get("edits"))
+        info = getattr(lf, "info", None) or {}
+        if not saved.get("edits") and info.get("rotation"):
+            self.edits.rotate = info["rotation"]        # held sideways: auto-rotate
+        self._show_info(info)
         if saved.get("v", 1) < SETTINGS_VERSION and self.edits.sharpen == 20.0:
             self.edits.sharpen = Edits().sharpen      # old, too-soft default
         self._sync_controls()
@@ -396,6 +408,26 @@ class Editor(QWidget):
             return superres.available() and not is_cpu(get_device(self.device_pref))
         except Exception:                   # noqa: BLE001
             return False
+
+    def _show_info(self, info):
+        from extralytro import lfp_meta
+        while self.info_form.rowCount():
+            self.info_form.removeRow(0)
+        rows = lfp_meta.describe(info) if info else []
+        if not rows:
+            self.info_form.addRow(QLabel("No capture details for this photo."))
+        for k, v in rows:
+            lab = QLabel(v)
+            lab.setWordWrap(True)
+            lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.info_form.addRow(k + ":", lab)
+        if info.get("iso") and info["iso"] >= 1600:
+            tip = QLabel("High ISO: expect grain. The \"Clean (low light)\" preset helps; "
+                         "for future shots, more light or a steadier camera lets it use a "
+                         "lower ISO.")
+            tip.setWordWrap(True)
+            tip.setStyleSheet("color:#c9a227")
+            self.info_form.addRow(tip)
 
     def _fail(self, msg):
         self.progress.setVisible(False)

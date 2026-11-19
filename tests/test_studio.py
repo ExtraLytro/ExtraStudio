@@ -155,6 +155,64 @@ def test_autofocus_finds_plane():
     assert abs(lf.autofocus() - 0.5) < 0.2
 
 
+def test_clock_sync_and_idle():
+    """Formats seen on a real F01: `rfigettimestamp` -> 'timestamp = <unix s>'."""
+    import time
+
+    class Cam:
+        def __init__(self):
+            self.t, self.cmds = 1294150102, []          # reset clock: 2011-01-04
+
+        def shell(self, c, allow_dangerous=False):
+            self.cmds.append(c)
+            if c == "rfigettimestamp":
+                return f"timestamp = {self.t}\r\n\\DCIM> "
+            if c.startswith("rfisettimestamp "):
+                self.t = int(c.split()[1])
+                return "\\DCIM> "
+            if c.startswith("rfiidle"):
+                return ("Disabling" if c.endswith("0") else "Enabling") + " idle timeout\r\n"
+            return ""
+
+    cam = Cam()
+    before, after, changed = camops.sync_clock(cam)
+    assert before == 1294150102 and changed and abs(after - time.time()) < 5
+    b2, a2, changed2 = camops.sync_clock(cam)           # already right: no write
+    assert not changed2 and sum(c.startswith("rfisettimestamp") for c in cam.cmds) == 1
+    assert camops.set_idle_timeout(cam, False) == "Disabling idle timeout"
+    assert cam.cmds[-1] == "rfiidle 0"
+
+
+def test_rotation_from_accel():
+    from extralytro.lfp_meta import rotation_from_accel
+    assert rotation_from_accel(0.02, 0.95, 0.03) == 0      # level (real F01 data)
+    assert rotation_from_accel(0.04, 0.38, 0.85) == 0      # pointing down (real)
+    assert rotation_from_accel(0.0, -0.95, 0.1) == 180
+    assert rotation_from_accel(0.95, 0.05, 0.1) in (90, 270)
+
+
+def test_capture_info():
+    import json
+    import tempfile
+    from extralytro import lfp_meta
+    md = {"devices": {"clock": {"zuluTime": "2011-01-02T00:57:42.000Z"},
+                      "shutter": {"frameExposureDuration": 1 / 35},
+                      "sensor": {"iso": 3200}, "ndfilter": {"exposureBias": 0.0},
+                      "accelerometer": {"sampleArray": [{"x": 0.0, "y": 0.95, "z": 0.05}]}},
+          "modes": {"creative": "tap", "exposureDurationMode": "auto"},
+          "camera": {"make": "Lytro, Inc.", "model": "F01", "firmware": "v1.0a208, x"}}
+    txt = {"master": {"picture": {"frameArray": [{"frame": {
+        "metadata": md, "privateMetadata": {"camera": {"serialNumber": "A1"}}}}]}}}
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "IMG.TXT")
+        json.dump(txt, open(p, "w"))
+        info = lfp_meta.capture_info(p)
+    assert info["shutter"] == "1/35 s" and info["iso"] == 3200 and info["rotation"] == 0
+    assert not info["date_reliable"]                    # reset camera clock
+    rows = dict(lfp_meta.describe(info))
+    assert "camera clock was not set" in rows["Taken"] and rows["ND filter"] == "off"
+
+
 def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     """A light field of a textured plane at a known refocus slope."""
     from extralytro.decode import GridSpec
