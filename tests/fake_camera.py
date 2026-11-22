@@ -22,8 +22,14 @@ def _resp(cmd_class, cmd_sub, payload=b""):
 
 
 class FakeCamera(threading.Thread):
-    def __init__(self, host="127.0.0.1", port=0):
+    def __init__(self, host="127.0.0.1", port=0, max_read=None, blob=None):
+        """max_read: biggest Read the fake honours; bigger ones get an empty
+        reply (a guess at how the real camera might refuse). blob: bytes served
+        by LOAD_CAMERA_INFO instead of the info block, to test big downloads."""
         super().__init__(daemon=True)
+        self.max_read = max_read
+        self.blob = blob
+        self.read_sizes = []
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind((host, port))
@@ -53,15 +59,16 @@ class FakeCamera(threading.Thread):
                 if not hdr:
                     return
                 sync, length, flags, cclass, csub = struct.unpack("<IIIHB", hdr[:15])
+                hdr_extra = hdr[15:]
                 # read trailing payload for requests that carry one
                 payload = b""
                 if not flags & 0x01:
                     payload = self._recvn(conn, length) or b""
-                self._handle(conn, cclass, csub, length, payload)
+                self._handle(conn, cclass, csub, length, payload, hdr_extra)
 
-    def _handle(self, conn, cclass, csub, length, payload):
+    def _handle(self, conn, cclass, csub, length, payload, hdr_extra=b""):
         if cclass == P.CMD_LOAD and csub == P.LOAD_CAMERA_INFO:
-            self._pending_stream = self._info_blob()
+            self._pending_stream = self.blob if self.blob is not None else self._info_blob()
             self._stream_off = 0
             conn.sendall(_resp(cclass, csub))
         elif cclass == P.CMD_QUERY and csub == P.QUERY_CONTENT_LENGTH:
@@ -69,8 +76,12 @@ class FakeCamera(threading.Thread):
             conn.sendall(_resp(cclass, csub, struct.pack("<I", total)))
         elif cclass == P.CMD_READ and csub == P.READ_READ:
             data = self._pending_stream or b""
-            chunk = data[self._stream_off:self._stream_off + 4096]
-            self._stream_off += len(chunk)
+            off = struct.unpack("<I", hdr_extra[:4])[0] if len(hdr_extra) >= 4 else 0
+            self.read_sizes.append(length)
+            if self.max_read is not None and length > self.max_read:
+                chunk = b""
+            else:
+                chunk = data[off:off + min(length, 0x40000)]   # may send less than asked
             conn.sendall(_resp(cclass, csub, chunk))
         elif cclass == P.CMD_CTRL and csub == P.CTRL_EXEC_CMD:
             text = payload.split(b"\x00", 1)[0].decode("utf-8", "replace")

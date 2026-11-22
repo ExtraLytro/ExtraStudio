@@ -1,15 +1,31 @@
 # ExtraLytro Studio — roadmap and handoff notes
 
-_Last updated 2026-11-20, at commit 680dfb3._ This is where the work stands and what
-to do next. See [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md)
-for the hardware notes.
+_Last updated 2026-11-21._ This is where the work stands and what to do next. See
+[README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
+hardware notes. The research repo `F:\ExtraLytro` has its own ROADMAP.md; the
+items from it that belong in Studio are listed under "From the research roadmap".
 
 ## Status
 
 Verified on the real camera (F01, serial <serial>, fw 1.0a208, over Wi-Fi):
 connect and unlock, listing, import, backup, delete, battery, free space, clock
-sync, keep-awake. Decoding, refocus, depth, exports and AI x2 upscaling were
-verified on real captures.
+sync, keep-awake, **fast downloads**. Decoding, refocus, depth, exports and AI x2
+upscaling were verified on real captures.
+
+**Download speed (2026-11-21):** one 16 MB RAW, all copies byte-identical:
+
+| Read size | Time | Speed |
+|---|---|---|
+| 64 KB (old) | 32.4 s | 0.50 MB/s |
+| 256 KB | 14.1 s | 1.14 MB/s |
+| **1 MB (new default)** | 10.8 s | 1.49 MB/s |
+| 4 MB (cap) | 9.8 s | 1.65 MB/s |
+| 16 MB (one read) | — | **hung the camera's network side**; it stopped answering, even to ping, until it was power-cycled. No harm after that. |
+
+`extralytro/client.py` now reads 1 MB at a time and never asks for more than 4 MB
+(`READ_CHUNK_MAX`). If a big read comes back empty or times out, it drops to 64 KB
+for the rest of that connection. USB still uses 64 KB (SCSI). The companion app
+should adopt the same 1 MB / 4 MB limits.
 
 Still to verify on the camera:
 - **Auto-rotate for portrait shots.** No sideways photo exists yet. Take one held
@@ -63,6 +79,44 @@ Nice to have:
 - A read-only settings browser.
 - A status message on the camera's screen via Lua `rfi.layer.*`.
 - Remote button presses via `rfi.input.btn`.
+
+## From the research roadmap (`F:\ExtraLytro\ROADMAP.md`)
+
+The research roadmap's "Do now" and research items, and where they stand in Studio:
+
+| Research item | In Studio |
+|---|---|
+| 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
+| 2. Phone app | **Started** in its own repo, `F:\ExtraLytroCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
+| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture** is not in the plan yet. |
+| 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
+| 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
+| 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |
+| 7. Map the settings DB | The read-only settings browser above is its first step |
+| 8. Dark-frame / flat-field pipeline into decode and SR | Item 6 of the plan above. It also needs decode/SR support for dark-frame and flat-field correction. |
+| 9. RE the `rfi.*` C bindings | Research only |
+| 10–12. Custom firmware | Not for Studio |
+
+Also left over from the research repo: re-run **Back up everything** once to get
+the 7 small files and `calibration.bin` / `settings.bin` that the first backup
+missed (listed in `F:\ExtraLytro\STATUS.md`).
+
+## Platforms and license
+
+- **Windows only for now.** Mac and Linux support is deferred on purpose, to keep
+  setup and support simple while features are still moving. When it is picked up:
+  - Add `.sh` launchers next to `setup.bat` / `run.bat`.
+  - Replace `os.startfile` (`studio/library_tab.py`) with `QDesktopServices.openUrl`.
+  - Add a Linux udev rule for USB (VID 24cf, PID 00a1).
+  - Expect macOS to be Wi-Fi only: the OS claims the camera as a storage device.
+  - torch 2.4.1 (pinned for DirectML) has no Intel-Mac build, so AI on a Mac
+    needs Apple silicon.
+  - Packaged builds (PyInstaller via GitHub Actions) need a GitHub repo first. Keep
+    torch out of the bundle (download it on first use), and don't bundle the
+    Depth Anything Base/Large weights (CC-BY-NC).
+- **License: planned GPL-3.0-or-later**, not yet applied. All dependencies are
+  compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache,
+  DistgSSR MIT (keep its notice). Keep `firmware/` from the research repo private.
 
 ## Never use from Studio
 

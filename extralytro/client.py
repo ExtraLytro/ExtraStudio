@@ -28,6 +28,15 @@ DEFAULT_PORT = 5678
 BASE_MSG_LEN = 28          # TCP framing pad used by the camera
 UART_CHUNK_MIN = 450       # SyncUart keeps reading while chunks are >= this
 
+# Bytes asked for per Read. Measured on the F01 (fw 1.0a208, Wi-Fi, one 16 MB
+# RAW, all byte-identical): 64 KB 0.50 MB/s, 256 KB 1.14, 1 MB 1.49, 4 MB 1.65.
+# A single 16 MB read hung the camera's network side until a power cycle, so
+# reads are capped well below that. If a big read comes back empty or times out
+# the client drops to the 64 KB lytroctrl size for the rest of the connection.
+READ_CHUNK_SAFE = 0xFFFF
+READ_CHUNK_FAST = 0x100000  # 1 MiB: 3x the 64 KB speed, plenty of margin
+READ_CHUNK_MAX = 0x400000   # 4 MiB: biggest size verified; never ask for more
+
 log = logging.getLogger("extralytro")
 
 
@@ -45,7 +54,8 @@ def sha1_hex(msg: str) -> str:
 
 class LytroClient:
     def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT, timeout=10.0,
-                 keepalive=True, logfile="extralytro.log", verbose=False):
+                 keepalive=True, logfile="extralytro.log", verbose=False,
+                 read_chunk=READ_CHUNK_FAST):
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -56,6 +66,7 @@ class LytroClient:
         self._ka_stop = threading.Event()
         self._serial = None
         self._unlocked = False
+        self.read_chunk = read_chunk               # lowered to SAFE on failure
         self._setup_logging(logfile, verbose)
 
     # -- logging ---------------------------------------------------------
@@ -107,13 +118,14 @@ class LytroClient:
                 raise ConnectionError("camera closed the connection")
             data += chunk
         msg = P.Message.parse_header(data)
-        payload = b""
-        while len(payload) < msg.length:
-            chunk = self._sock.recv(min(4096, msg.length - len(payload)))
-            if not chunk:
+        payload = bytearray(msg.length)
+        view, got = memoryview(payload), 0
+        while got < msg.length:
+            n = self._sock.recv_into(view[got:], msg.length - got)
+            if not n:
                 break
-            payload += chunk
-        msg.payload = payload
+            got += n
+        msg.payload = bytes(view[:got])
         log.debug("<<< %r", msg)
         return msg
 
@@ -128,15 +140,35 @@ class LytroClient:
             self._send(P.content_length())
             cl = self._recv()
             total = struct.unpack("<I", cl.payload[:4])[0]
-            data = b""
+            data = bytearray()
+            t0 = time.monotonic()
             while len(data) < total:
-                size = min(0xFFFF, total - len(data))
+                size = min(self.read_chunk, READ_CHUNK_MAX, total - len(data))
                 self._send(P.read_chunk(len(data), size))   # offset = bytes so far
-                m = self._recv()
+                try:
+                    m = self._recv()
+                except socket.timeout:
+                    if size > READ_CHUNK_SAFE:
+                        # the link may now be out of step; reconnect to retry,
+                        # and this client will use the safe size from now on
+                        self._fall_back_to_safe_chunk(size, "timed out")
+                    raise
                 if not m.payload:
+                    if size > READ_CHUNK_SAFE:
+                        self._fall_back_to_safe_chunk(size, "returned no data")
+                        continue                     # same offset, smaller read
                     break
                 data += m.payload
-            return data[:total]
+            if total >= 1 << 20:
+                dt = max(time.monotonic() - t0, 1e-6)
+                log.info("read %d bytes in %.1f s (%.2f MB/s, chunk %d)",
+                         total, dt, total / dt / 1e6, self.read_chunk)
+            return bytes(data[:total])
+
+    def _fall_back_to_safe_chunk(self, size, why):
+        log.warning("camera %s for a %d-byte read; using %d-byte reads",
+                    why, size, READ_CHUNK_SAFE)
+        self.read_chunk = READ_CHUNK_SAFE
 
     # -- high-level ------------------------------------------------------
     def info(self):

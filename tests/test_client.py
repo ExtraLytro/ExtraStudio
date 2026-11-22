@@ -79,6 +79,48 @@ def test_end_to_end_fake_camera():
     print("end-to-end OK")
 
 
+def _download_blob(**fake_kw):
+    import os
+    blob = os.urandom(3 * 1024 * 1024 + 12345)      # several big chunks, odd tail
+    srv = FakeCamera(blob=blob, **fake_kw)
+    srv.start()
+    time.sleep(0.1)
+    with LytroClient(host="127.0.0.1", port=srv.port, keepalive=False) as cam:
+        with cam._lock:
+            cam._send(P.get_camera_info())
+            cam._recv()
+            data = cam._read_stream()
+        return blob, data, srv, cam.read_chunk
+
+
+def test_big_chunk_download_is_byte_exact():
+    # the fake sends at most 256 KB per reply, so this also covers short replies
+    blob, data, srv, chunk = _download_blob()
+    assert data == blob
+    assert max(srv.read_sizes) > 0xFFFF, "should ask for more than 64 KB"
+    assert chunk > 0xFFFF
+
+
+def test_read_size_never_exceeds_cap():
+    from extralytro.client import READ_CHUNK_MAX
+    srv = FakeCamera(blob=b"x" * (READ_CHUNK_MAX * 2 + 7))
+    srv.start()
+    time.sleep(0.1)
+    with LytroClient(host="127.0.0.1", port=srv.port, keepalive=False,
+                     read_chunk=1 << 30) as cam:
+        with cam._lock:
+            cam._send(P.get_camera_info()); cam._recv()
+            assert len(cam._read_stream()) == READ_CHUNK_MAX * 2 + 7
+    assert max(srv.read_sizes) <= READ_CHUNK_MAX
+
+
+def test_big_chunk_falls_back_when_camera_refuses():
+    blob, data, srv, chunk = _download_blob(max_read=0xFFFF)
+    assert data == blob
+    assert chunk == 0xFFFF
+    assert srv.read_sizes[0] > 0xFFFF and all(s <= 0xFFFF for s in srv.read_sizes[1:])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
