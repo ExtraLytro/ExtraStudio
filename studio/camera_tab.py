@@ -4,6 +4,7 @@ import os
 import socket
 import subprocess
 import threading
+import time
 
 from PySide6.QtCore import Qt, QSize, Signal, QObject
 from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
@@ -183,13 +184,20 @@ def job_shoot(cam, progress=None):
     before = {c.key for c in camops.list_captures(cam)}
     progress("Shooting…")
     capmod.capture(cam, settle=3.0)
-    after = camops.list_captures(cam)
-    return [c for c in after if c.key not in before]
+    # the camera takes ~2.5 s to write a capture; poll a little if it's late
+    for _ in range(4):
+        new = [c for c in camops.list_captures(cam) if c.key not in before]
+        if new and all(c.is_lightfield for c in new):
+            return new
+        time.sleep(1.5)
+    return new
 
 
 def job_liveview(cam, enable, progress=None):
     if not hasattr(cam, "_transact"):
-        raise RuntimeError("Live view is only available over Wi-Fi")
+        raise RuntimeError("Live view streams over the camera's Wi-Fi network, so it "
+                           "needs a Wi-Fi connection. Join lytro.camera.xxx and connect "
+                           "with Connection set to Wi-Fi.")
     cam._transact(P.live_view(enable=enable, cratio=2 if enable else 0, fps=1 if enable else 0))
     return enable
 

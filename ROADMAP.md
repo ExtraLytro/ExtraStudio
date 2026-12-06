@@ -59,8 +59,24 @@ Still to verify on the camera:
   `extralytro/lfp_meta.py: rotation_from_accel`.
 - **New photos dated correctly** after the clock sync (Info tab should show today).
 - **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
-- **Shooting and live view over USB.** Connect, import and backup are verified
-  in the app (below); "Take a picture" and live view haven't been tried on USB.
+- **`.STK` after a USB shot.** IMG_0029 and IMG_0030 (shot over USB) have every
+  file except `.STK`, the camera's 12-slice refocus preview. It may be rendered
+  later in the viewfinder, which `rfiusb 1` leaves after 3 s. Studio uses the RAW,
+  so only the camera-preview double-click is affected. Check whether a Wi-Fi shot
+  gets one.
+
+**Taking pictures over USB (2026-12-06).** `rficapture` only injects a press of
+the shutter button. On USB the camera sits on its "USB connected" screen
+(`RfiUiSleepModeUsbConnected`), which ignores the shutter, so the command was
+logged but nothing was captured. In the firmware, `rfiusb 0` only switches the
+screen back to the main viewfinder (`RfiUiViewModeEnterMain`) and doesn't touch
+the USB stack, and `rfiusb 1` switches back. `capture.capture()` now does
+`rfiusb 0` → wait 3 s → `rficapture` → `rfiusb 1` on USB. Verified: the USB link
+stays up, the capture takes ~2.5 s, and the Camera tab's "Take a picture" shot
+and imported IMG_0030.
+
+**Live view is Wi-Fi only, by design:** the camera streams it as UDP multicast
+on its own Wi-Fi network. The app now says to connect over Wi-Fi for it.
 
 **USB in the app (2026-12-06):** Camera tab, Connection "Auto": connected over
 USB in under 4 s (serial, battery, free space, clock synced), listed all 58

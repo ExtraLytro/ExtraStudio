@@ -146,6 +146,17 @@ def test_lua_output_after_prompt():
     assert "Lua 5.1" in cam.lua("print(_VERSION)")
 
 
+def test_capture_over_usb_leaves_and_restores_usb_screen():
+    from extralytro import capture as capmod
+    cam, be = _cam()
+    wake, capmod.USB_VIEW_WAKE = capmod.USB_VIEW_WAKE, 0
+    try:
+        capmod.capture(cam, settle=0)
+    finally:
+        capmod.USB_VIEW_WAKE = wake
+    assert be.sent == ["rfiusb 0", "rficapture", "rfiusb 1"], be.sent
+
+
 def test_safety_applies_over_usb():
     cam, be = _cam()
     try:

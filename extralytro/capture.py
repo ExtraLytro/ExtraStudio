@@ -20,14 +20,32 @@ import time
 from . import protocol as P
 
 
+USB_VIEW_WAKE = 3.0     # seconds for the viewfinder to start after `rfiusb 0`
+
+
 def capture(cam, settle=2.0) -> str:
     """Trigger a light-field capture (rficapture) and return the monitor output.
 
     Autofocus is irrelevant for a light field — you refocus later — so this just
     fires the shutter. `settle` gives the camera time to write the file.
+
+    rficapture only injects a shutter-button press. Over USB the camera sits on
+    its "USB connected" screen (RfiUiSleepModeUsbConnected), which ignores the
+    shutter, so nothing is captured. `rfiusb 0` switches the screen back to the
+    main viewfinder (RfiUiViewModeEnterMain; it doesn't touch the USB stack) and
+    `rfiusb 1` returns to the USB screen. Verified on hardware 2026-12-06: the
+    USB link stays up and the capture completes (~2.5 s) with every file.
     """
-    out = cam.shell("rficapture")
-    time.sleep(settle)
+    usb = getattr(cam, "transport", "") == "usb"
+    if usb:
+        cam.shell("rfiusb 0", timeout=4)
+        time.sleep(USB_VIEW_WAKE)
+    try:
+        out = cam.shell("rficapture")
+        time.sleep(settle)
+    finally:
+        if usb:
+            cam.shell("rfiusb 1", timeout=4)
     return out
 
 
