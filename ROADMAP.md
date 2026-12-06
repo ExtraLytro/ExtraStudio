@@ -58,9 +58,18 @@ Still to verify on the camera:
   sideways and open it; if it comes out upside down, swap the 90/270 in
   `extralytro/lfp_meta.py: rotation_from_accel`.
 - **New photos dated correctly** after the clock sync (Info tab should show today).
-- **USB inside the app.** The transport is verified (above), but not yet through
-  Studio's Camera tab: connect with "USB", then import, back up and shoot.
 - **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
+- **Shooting and live view over USB.** Connect, import and backup are verified
+  in the app (below); "Take a picture" and live view haven't been tried on USB.
+
+**USB in the app (2026-12-06):** Camera tab, Connection "Auto": connected over
+USB in under 4 s (serial, battery, free space, clock synced), listed all 58
+photos with thumbnails, imported 2 new photos ("Imported 2 photo(s)"), and
+**Back up everything** finished: 58 captures, 1136.8 MB, about 6 minutes
+(~3.2 MB/s overall; the many small files per photo each cost a round-trip). All
+512 files that the research backup also has are byte-identical, apart from the
+4 system files the camera keeps rewriting. The only new file is CRASH005.LOG,
+from the RAM-loader test after that backup. No errors in the app log.
 - **Live view.** Untested (UDP multicast H.264 via ffmpeg).
 
 ## Next: manual shooting (the user's chosen next group)
