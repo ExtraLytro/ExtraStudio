@@ -7,26 +7,31 @@ class at byte 0 and the sub-command at byte 2 (per martin-pr/lyli):
     camera info   C2 00 00 …        then content-length + read
     load file     C2 00 01 …  + data-out: path\\0
     content len   C6 00 00 …        data-in 4 bytes (LE)
-    read chunk    C4 00 01 00 00 <n> …   data-in 65536, n = chunk index
-    exec command  C0 00 FF …  + data-out: text\\0      (unlock hash, shell)   NEEDS-HW
-    read uart     C6 00 02 …        data-in                                   NEEDS-HW
+    read chunk    C4 00 01 00 00 <n> …   data-in 65536, n = chunk index (0-255)
+    exec command  C0 00 FF …  + data-out: text\\0      (unlock hash, shell)
+    read uart     C6 00 02 …        data-in
+
+VERIFIED on hardware 2026-12-06 (<serial>, fw 1.0a208, Windows 11): all of the
+above. Windows shows the camera as a CD drive ("Lytro 8GB Camera", e.g. J:), and
+SCSI pass-through to that drive works as a NORMAL USER: no admin, no driver, no
+Zadig. Info, unlock, `rfibat`, `dir` and a 16 MB RAW download (7.3 MB/s, byte-
+identical to the Wi-Fi copy) all worked. Console replies arrive late, so
+shell() polls until the prompt appears.
 
 Two backends:
-  * Windows SCSI pass-through (no driver change; needs the app run as admin to
-    open the disk device),
-  * libusb via pyusb (Linux/macOS, or Windows after binding WinUSB with Zadig).
-
-STATUS: framing follows lyli's verified download path; the exec/uart CDBs follow
-the same class/sub pattern but are not yet verified on hardware.
+  * Windows SCSI pass-through to the camera's CD drive (the default on Windows),
+  * libusb via pyusb (Linux/macOS, or Windows after binding WinUSB). Untested.
 
 `LytroUSBClient` exposes the same API as `LytroClient` (info, unlock, shell,
 lua, download_file, battery, read_uart), so everything above it is transport-free.
 """
 from __future__ import annotations
 import logging
+import re
 import struct
 import sys
 import threading
+import time
 
 from . import safety
 from .client import sha1_hex, strip_uart_header, UART_CHUNK_MIN
@@ -35,6 +40,10 @@ log = logging.getLogger("extralytro")
 
 VID, PID = 0x24CF, 0x00A1
 CHUNK = 65536
+MAX_CHUNKS = 256           # the chunk index is one CDB byte: files up to 16 MiB
+# The console prompt is "MON>" / "MON >" or the shell's folder, e.g. "\DCIM>".
+# A listing line ends in "<DIR>", so the prompt must be a whole line of its own.
+PROMPT_RE = re.compile(r"(?:^|[\r\n])(?:MON ?|[A-Za-z]?:?\\[^\r\n<>]*)>\s*$")
 DATA_IN, DATA_OUT, NO_DATA = 1, 0, 2
 
 
@@ -108,8 +117,7 @@ class _WinSPTDBackend:
         k.CreateFileW.restype = wintypes.HANDLE
         self.k = k
         self.h = None
-        cands = [path] if path else ([rf"\\.\PhysicalDrive{i}" for i in range(32)]
-                                     + [rf"\\.\CdRom{i}" for i in range(8)])
+        cands = [path] if path else self._candidates()
         for p in cands:
             h = k.CreateFileW(p, 0xC0000000, 3, None, 3, 0, None)
             if h in (None, wintypes.HANDLE(-1).value) or h == -1:
@@ -126,8 +134,20 @@ class _WinSPTDBackend:
                 return
             k.CloseHandle(h)
             self.h = None
-        raise ConnectionError("no Lytro found via SCSI pass-through "
-                              "(plug in the camera; run as administrator)")
+        raise ConnectionError("no Lytro found on USB (plug the camera in and turn it "
+                              "on; Windows should show it as a 'Lytro 8GB Camera' drive)")
+
+    def _candidates(self):
+        """The camera appears as a CD drive. Check CD drive letters first, then
+        the \\\\.\\CdRomN devices. Physical disks are never opened."""
+        out = []
+        mask = self.k.GetLogicalDrives()
+        for i in range(26):
+            if mask & (1 << i):
+                root = f"{chr(65 + i)}:\\"
+                if self.k.GetDriveTypeW(root) == 5:          # DRIVE_CDROM
+                    out.append(rf"\\.\{chr(65 + i)}:")
+        return out + [rf"\\.\CdRom{i}" for i in range(8)]
 
     def scsi(self, c: bytes, direction: int, data: bytes = b"", length: int = 0) -> bytes:
         ct = self.ct
@@ -241,16 +261,22 @@ class LytroUSBClient:
 
     def _read_stream(self) -> bytes:
         with self._lock:
-            cl = self._scsi(cdb(0xC6, 0x00), DATA_IN, length=CHUNK)
+            cl = self._scsi(cdb(0xC6, 0x00), DATA_IN, length=4)
             total = struct.unpack("<I", cl[:4])[0] if len(cl) >= 4 else 0
-            data, n = b"", 0
+            if total == 0:
+                # missing file (verified: a read here returns one stray 0x00)
+                return b""
+            if total > MAX_CHUNKS * CHUNK:
+                raise IOError(f"file is {total} bytes; USB reads stop at "
+                              f"{MAX_CHUNKS * CHUNK} (use Wi-Fi for this file)")
+            data, n = bytearray(), 0
             while True:
                 chunk = self._scsi(cdb(0xC4, 0x01, n), DATA_IN, length=CHUNK)
                 data += chunk
                 n += 1
-                if len(chunk) < CHUNK or (total and len(data) >= total):
+                if len(chunk) < CHUNK or len(data) >= total or n >= MAX_CHUNKS:
                     break
-            return data[:total] if total else data
+            return bytes(data[:total])
 
     def info(self):
         with self._lock:
@@ -271,6 +297,7 @@ class LytroUSBClient:
             self.info()
         self._scsi(cdb(0xC0, 0xFF), DATA_OUT, (sha1_hex(self._serial + " please")).encode() + b"\x00")
         self._unlocked = True
+        self._read_reply(timeout=1.0, quiet=0.3)   # drop the buffered boot log
         return True
 
     def read_uart(self) -> str:
@@ -282,14 +309,39 @@ class LytroUSBClient:
                 break
         return "".join(out)
 
-    def shell(self, cmd: str, *, allow_dangerous=False, read=True) -> str:
+    def shell(self, cmd: str, *, allow_dangerous=False, read=True, timeout=5.0) -> str:
         safety.check(cmd, allow_dangerous=allow_dangerous)
         log.info("usb cmd: %s", cmd)
-        self._scsi(cdb(0xC0, 0xFF), DATA_OUT, cmd.encode() + b"\x00")
-        return self.read_uart() if read else ""
+        with self._lock:
+            self._scsi(cdb(0xC0, 0xFF), DATA_OUT, cmd.encode() + b"\x00")
+            return self._read_reply(timeout) if read else ""
+
+    def _read_reply(self, timeout=5.0, quiet=1.0, until_prompt=True) -> str:
+        """Over USB the reply trails the command, so poll the console until its
+        prompt ("MON>" or a shell prompt) ends the output, it goes quiet for
+        `quiet` seconds after some output, or `timeout` passes. With
+        until_prompt=False only the quiet period or the timeout end it."""
+        out, t0 = "", time.monotonic()
+        last = t0
+        while True:
+            chunk = self.read_uart()
+            now = time.monotonic()
+            if chunk:
+                out += chunk
+                last = now
+                if until_prompt and PROMPT_RE.search(out.rstrip("\x00")):
+                    return out
+            if now - t0 > timeout or (out and now - last > quiet):
+                return out
+            time.sleep(0.05)
 
     def lua(self, chunk: str, *, thread=False) -> str:
-        return self.shell("rfilua3" if thread else "rfilua3 " + " ".join(chunk.splitlines()))
+        """rfilua3 runs the chunk on the Lua thread, so its output arrives after
+        the monitor prompt: read until the console goes quiet instead."""
+        cmd = "rfilua3" if thread else "rfilua3 " + " ".join(chunk.splitlines())
+        with self._lock:
+            self.shell(cmd, read=False)
+            return self._read_reply(timeout=5.0, quiet=0.5, until_prompt=False)
 
     def download_file(self, cam_path: str) -> bytes:
         with self._lock:

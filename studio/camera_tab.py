@@ -53,8 +53,8 @@ def job_connect(_cam, mode, host, progress=None):
     except Exception as e:                # noqa: BLE001
         errors.append(f"Wi-Fi: {e}")
         raise ConnectionError(" | ".join(errors) + "\n\nWi-Fi: join the camera's network "
-                              "(lytro.camera.xxx) and wake the camera. USB: plug it in "
-                              "(Windows may need the app run as administrator).")
+                              "(lytro.camera.xxx) and wake the camera. USB: plug it in and "
+                              "turn it on; Windows shows it as a 'Lytro 8GB Camera' drive.")
     return cam, info, "Wi-Fi"
 
 
@@ -160,7 +160,9 @@ def job_backup(cam, dst, progress=None):
     def cb(i, n, cap, res):
         progress(i / n)
         progress(f"[{i}/{n}] {cap.key}: " + ", ".join(f"{e}:{s}" for e, (s, _) in res.items()))
-    caps, total = camops.backup_all(cam, dst, progress=cb)
+    def sys_cb(i, n, path, status):
+        progress(f"[system {i}/{n}] {path}: {status}")
+    caps, total = camops.backup_all(cam, dst, progress=cb, system_progress=sys_cb)
     return dst, len(caps), total
 
 

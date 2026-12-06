@@ -1,105 +1,46 @@
-"""Back up everything off the camera: all DCIM captures, the root logs, and the
-per-unit calibration blob. Resumable (skips files already saved at the right
-size) and retries transient ContentLength=0 / short reads.
+"""Back up everything off the camera over Wi-Fi: all DCIM captures, every file in
+the I: root (logs, crash dumps), and the A:/B:/C: system files, which include
+this camera's per-unit calibration. Resumable: files already saved are skipped.
+Same code as Studio's "Back up everything" (extralytro.camops.backup_all).
 
     .venv/Scripts/python scripts/backup.py --out backups/<serial>
 
-Firmware CODE is stock (we already have 1.0a208-u.bin, which matches this unit),
-so this does not dump flash. The per-unit value is the calibration, which is
-saved here (calibration.bin + each capture's .TXT).
+The LOAD_CALIBRATION "calibration.bin" request is not used: it crashes the camera
+on fw 1.0a208. Copying the calibration files covers it.
 """
 import argparse
 import os
-import re
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from extralytro import LytroClient, capture as cap, protocol as P  # noqa: E402
-
-DIR_RE = re.compile(r"([A-Za-z0-9_]+\.[A-Za-z0-9]+)\s+\([^)]*\)\s+(\d+)")
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-_TC = re.compile(r"\[\d{8}\.\d{6}\]")
-
-
-def list_folder(cam, folder):
-    """Return [(name, size), ...] for a DCIM subfolder (absolute path, cleaned).
-
-    Delegates to camops: the shell keeps a current directory, so relative paths
-    break after the first `dir`, and UART chunk headers must be stripped.
-    """
-    from extralytro import camops
-    return camops.list_folder(cam, folder)
-
-
-def fetch(cam, cam_path, dst, expect=None, retries=3):
-    if expect is not None and os.path.exists(dst) and os.path.getsize(dst) == expect:
-        return "skip", expect
-    for attempt in range(retries):
-        try:
-            n = cap.download_path(cam, cam_path, dst)
-            if expect is None or n == expect:
-                return ("ok" if attempt == 0 else "ok-retry"), n
-        except Exception as e:                       # noqa: BLE001
-            last = e
-            time.sleep(0.5)
-    return "FAIL", 0
+from extralytro import LytroClient, camops  # noqa: E402
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-a", "--address", default="10.100.1.1")
     ap.add_argument("--out", default="backups/camera")
-    ap.add_argument("--folders", nargs="*", default=["100PHOTO", "101PHOTO"])
+    ap.add_argument("--no-system", action="store_true",
+                    help="skip the A:/B:/C: system files (calibration, device configs)")
     args = ap.parse_args()
-    os.makedirs(args.out, exist_ok=True)
 
-    t0 = time.time()
-    total_bytes = 0
+    def on_capture(i, n, cap, res):
+        print(f"[{i}/{n}] {cap.key}: " + ", ".join(f"{e}:{s}" for e, (s, _) in res.items()))
+
+    def on_system(i, n, path, status):
+        print(f"[sys {i}/{n}] {path:36} {status}")
+
     with LytroClient(host=args.address, keepalive=True) as cam:
         cam.unlock()
         cam.read_uart()
-
-        # 1) captures
-        for folder in args.folders:
-            items = list_folder(cam, folder)
-            print(f"[{folder}] {len(items)} files")
-            dst_dir = os.path.join(args.out, folder)
-            for name, size in items:
-                cam_path = f"I:\\DCIM\\{folder}\\{name}"
-                status, n = fetch(cam, cam_path, os.path.join(dst_dir, name), expect=size)
-                total_bytes += n if status.startswith("ok") else 0
-                print(f"  {name:20} {size:>10}  {status}")
-
-        # 2) root logs
-        for name, size in (("RTCERROR.LOG", None), ("CRASH000.LOG", None)):
-            status, n = fetch(cam, f"I:\\{name}", os.path.join(args.out, name))
-            print(f"[root] {name}: {status} ({n} bytes)")
-
-        # 3) per-unit calibration blob (LOAD_CALIBRATION 0xC2/0x06), best-effort.
-        #    Each capture's .TXT already carries the MLA + colour calibration, so
-        #    this is a nice-to-have; retry a couple of times then move on.
-        if not os.path.exists(os.path.join(args.out, "calibration.bin")):
-            for attempt in range(3):
-                try:
-                    n = cap.download_calibration(
-                        cam, os.path.join(args.out, "calibration.bin"))
-                    print(f"[calib] calibration.bin: {n} bytes")
-                    break
-                except Exception as e:                # noqa: BLE001
-                    print(f"[calib] attempt {attempt} failed: {e}")
-                    time.sleep(0.5)
-
-        # 4) settings (QUERY SETTINGS 0x0a), best-effort
+        camops.set_idle_timeout(cam, False)      # keep Wi-Fi up for the whole backup
         try:
-            m = cam._transact(P.Message(P.CMD_QUERY, P.QUERY_SETTINGS, length=0xFFFF))
-            if m.payload:
-                open(os.path.join(args.out, "settings.bin"), "wb").write(m.payload)
-                print(f"[settings] settings.bin: {len(m.payload)} bytes")
-        except Exception as e:                        # noqa: BLE001
-            print(f"[settings] skipped: {e}")
-
-    print(f"\nDONE: {total_bytes/1e6:.1f} MB in {time.time()-t0:.0f}s -> {args.out}")
+            caps, total = camops.backup_all(cam, args.out, progress=on_capture,
+                                            system=not args.no_system,
+                                            system_progress=on_system)
+        finally:
+            camops.set_idle_timeout(cam, True)
+    print(f"\n{len(caps)} captures, {total / 1e6:.1f} MB new, saved to {args.out}")
 
 
 if __name__ == "__main__":

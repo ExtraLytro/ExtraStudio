@@ -54,10 +54,15 @@ def download_path(cam, cam_path: str, out_path: str) -> int:
 
 
 def download_calibration(cam, out_path: str) -> int:
-    """Pull the camera's calibration blob (LOAD_CALIBRATION 0xC2/0x06).
+    r"""DISABLED. LOAD_CALIBRATION (0xC2/0x06) crashes the F01 on fw 1.0a208.
 
-    Needed by the decoder for accurate microlens-grid geometry.
+    The firmware tries to create a file on C:\ for this request, asserts ("File
+    Create on C:\ drive is not allowed", RfiCoachFile.c:126) and reboots. The
+    per-unit calibration is backed up by copying its files instead
+    (camops.backup_system).
     """
+    raise RuntimeError("LOAD_CALIBRATION crashes the F01 (fw 1.0a208); "
+                       "camops.backup_system copies the calibration files instead")
     with cam._lock:
         cam._send(P.load_calibration())
         cam._recv()

@@ -1,0 +1,164 @@
+"""Offline tests for the USB client, against a fake SCSI backend that behaves like
+the F01 did on hardware (2026-12-06): console replies trail the command, `dir`
+lines end in "<DIR>", and Lua output arrives after the monitor prompt.
+
+    python tests/test_usb.py
+"""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from extralytro import usb as U, camops, sha1_hex  # noqa: E402
+
+SERIAL = "A100000000"
+
+
+class FakeBackend:
+    """Answers the vendor CDBs the way the camera does."""
+
+    def __init__(self, files=None, lag=2):
+        self.files = files or {}
+        self.stream = b""
+        self.uart = []            # queued console chunks
+        self.lag = lag            # empty reads before a reply shows up
+        self.sent = []
+        self.unlocked = False
+
+    def _info(self):
+        b = bytearray(644)
+        b[0:11] = b"Lytro, Inc."
+        b[256:256 + len(SERIAL)] = SERIAL.encode()
+        b[384:391] = b"1.0a208"
+        b[512:518] = b"v1.2.2"
+        return bytes(b)
+
+    def _queue(self, *chunks):
+        self.uart += [b""] * self.lag + [c.encode() for c in chunks]
+
+    def scsi(self, c, direction, data=b"", length=0):
+        cls, sub, n = c[0], c[2], c[5]
+        if (cls, sub) == (0xC2, 0x00):
+            self.stream = self._info()
+            return b""
+        if (cls, sub) == (0xC2, 0x01):
+            self.stream = self.files.get(data.rstrip(b"\0").decode(), b"")
+            return b""
+        if (cls, sub) == (0xC6, 0x00):
+            assert length == 4
+            return struct.pack("<I", len(self.stream))
+        if (cls, sub) == (0xC4, 0x01):
+            if not self.stream:
+                return b"\x00"           # what the camera sends for a missing file
+            return self.stream[n * U.CHUNK:(n + 1) * U.CHUNK]
+        if (cls, sub) == (0xC0, 0xFF):
+            cmd = data.rstrip(b"\0").decode()
+            self.sent.append(cmd)
+            if cmd == sha1_hex(SERIAL + " please"):
+                self.unlocked = True
+                self._queue("boot log line\r\nMON> ")
+            elif cmd.startswith("dir"):
+                self._queue("\r\n.      (-)   <DIR>\r\n100PHOTO   (-)   <DIR>\r\n",
+                            "IMG_0001.RAW   (-)   16137600\r\n"
+                            "IMG_0001.TXT   (-)   12766\r\n\\DCIM\\100PHOTO>")
+            elif cmd.startswith("rfilua3"):
+                self._queue("MON> ", "Lua 5.1\r\n>")
+            else:
+                self._queue("ok\r\nMON> ")
+            return b""
+        if (cls, sub) == (0xC6, 0x02):
+            return self.uart.pop(0) if self.uart else b""
+        raise AssertionError(f"unexpected CDB {c.hex()}")
+
+    def close(self):
+        pass
+
+
+def _cam(**kw):
+    be = FakeBackend(**kw)
+    cam = U.LytroUSBClient(be).connect()
+    return cam, be
+
+
+def test_info_and_unlock_drains_boot_log():
+    cam, be = _cam()
+    assert cam.info()["serial"] == SERIAL
+    cam.unlock()
+    assert be.unlocked
+    assert "boot log" not in cam.shell("rfibat")
+
+
+def test_download_is_exact_across_chunks():
+    blob = os.urandom(3 * U.CHUNK + 123)
+    cam, _ = _cam(files={r"I:\X.BIN": blob})
+    assert cam.download_file(r"I:\X.BIN") == blob
+
+
+def test_missing_file_is_empty_not_a_stray_byte():
+    cam, _ = _cam()
+    assert cam.download_file(r"C:\NOPE.TXT") == b""
+
+
+def test_backup_system_keeps_present_files_and_skips_missing():
+    import tempfile
+    calib = os.urandom(5000)
+    cam, _ = _cam(files={r"C:\T1CALIB\MLACALIBRATION.TXT": calib,
+                         r"B:\ASERIAL.TXT": b"A100000000\n"})
+    with tempfile.TemporaryDirectory() as d:
+        res = camops.backup_system(cam, d)
+        assert res[r"C:\T1CALIB\MLACALIBRATION.TXT"] == "ok"
+        assert res[r"A:\AGC.BIN"] == "missing"
+        p = camops.system_local_path(d, r"C:\T1CALIB\MLACALIBRATION.TXT")
+        assert open(p, "rb").read() == calib
+        assert not os.path.exists(camops.system_local_path(d, r"A:\AGC.BIN"))
+        kept = sum(len(f) for _, _, f in os.walk(os.path.join(d, "system")))
+        assert kept == 2, kept
+        again = camops.backup_system(cam, d)          # resumable
+        assert again[r"C:\T1CALIB\MLACALIBRATION.TXT"] == "skip"
+
+
+def test_download_refuses_files_past_chunk_index_limit():
+    cam, be = _cam()
+    be.stream = b""
+    be.files[r"I:\BIG.BIN"] = b"\0" * (U.MAX_CHUNKS * U.CHUNK + 1)
+    try:
+        cam.download_file(r"I:\BIG.BIN")
+    except IOError:
+        return
+    raise AssertionError("should refuse files the 1-byte chunk index can't reach")
+
+
+def test_dir_reads_past_DIR_lines_to_the_prompt():
+    cam, _ = _cam()
+    out = cam.shell(r"dir I:\DCIM\100PHOTO")
+    assert "IMG_0001.TXT" in out, out
+
+
+def test_list_folder_over_usb():
+    cam, _ = _cam()
+    names = dict(camops.list_folder(cam, "100PHOTO"))
+    assert names == {"IMG_0001.RAW": 16137600, "IMG_0001.TXT": 12766}
+
+
+def test_lua_output_after_prompt():
+    cam, _ = _cam()
+    assert "Lua 5.1" in cam.lua("print(_VERSION)")
+
+
+def test_safety_applies_over_usb():
+    cam, be = _cam()
+    try:
+        cam.shell("rfical")
+    except Exception:
+        assert "rfical" not in be.sent
+        return
+    raise AssertionError("rfical must be blocked")
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print("PASS", fn.__name__)
+    print("\nall", len(fns), "tests passed")

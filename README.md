@@ -37,7 +37,10 @@ in use is shown at the bottom right of the window.
 - **Keeps the camera awake** while connected (pauses its idle power-off, which
   also drops Wi-Fi), and restores it when you disconnect.
 - Import selected / import all new, byte-for-byte verified and resumable.
-- **Back up everything** (all photos, logs, the per-unit calibration).
+- **Back up everything**: all photos, every log and crash file, and the camera's
+  internal system files. Those include this camera's own calibration (white
+  image, microlens calibration, hot pixels, device configs), kept under
+  `system\A`, `system\B` and `system\C` in the backup folder.
 - **Delete from camera** — only photos that are verified in your library.
 - Take a picture remotely (tethered), auto-import it.
 - Live view (experimental, Wi-Fi).

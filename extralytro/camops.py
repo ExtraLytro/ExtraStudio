@@ -6,7 +6,8 @@ client API (shell, download_file, battery, info) is used.
     folders(cam)                  -> ['100PHOTO', ...]
     list_captures(cam)            -> [Capture(folder, stem, files={ext: size})]
     pull(cam, cap, dst_dir, exts) -> resumable, size-verified download
-    backup_all(cam, dst, progress)-> everything (captures, logs, calibration)
+    backup_all(cam, dst, progress)-> everything: captures, I: root files, and the
+                                     A:/B:/C: system files incl. per-unit calibration
     delete_capture(cam, cap, verified_dir) -> deletes on the camera ONLY when every
                                      file is present locally with the right size
 """
@@ -95,6 +96,40 @@ def list_captures(cam):
     return [caps[k] for k in sorted(caps)]
 
 
+# Every A:/B:/C: path the stock firmware names (the research repo's
+# re/system_paths.txt, 2026-12-06); 47 exist on <serial>. They include the
+# per-unit calibration: the T1CALIB white image + MLA calibration, the T2CALIB
+# hot pixels, L50CALIB and the C:\DEVICES configs. Copying these files IS the
+# calibration backup. The LOAD_CALIBRATION "calibration.bin" request is never
+# used: it crashes the camera (see capture.download_calibration). Reading these
+# files is a plain download, verified on hardware 2026-12-06.
+SYSTEM_PATHS = (
+    r'A:\FIRMWARE.TXT', r'A:\MODELS\MODEL.TXT', r'A:\AE.BIN', r'A:\AF.BIN',
+    r'A:\AGC.BIN', r'A:\AGC1.BIN', r'A:\AGCCFG.BIN', r'A:\AWBCFG.BIN',
+    r'A:\AWBSETTINGS.BIN', r'A:\DLUT.BIN', r'A:\Eps_GCPN.BIN', r'A:\Eps_XSCL.BIN',
+    r'A:\GAMMADDE1.BIN', r'A:\MEDIAFORMAT.BIN', r'A:\Main.sort.adr',
+    r'A:\Main.sort.oft', r'A:\Main.sort.str', r'A:\Main.sort.txt', r'A:\StrEng.bst',
+    r'A:\TG.BIN', r'A:\TG1.BIN', r'A:\TGCFG.BIN', r'A:\UsbDevDesc.BIN',
+    r'A:\UsbMSInqStr.BIN', r'A:\UsbModeDesc.BIN', r'A:\UsbStrings.BIN', r'A:\YLUT.BIN',
+    r'A:\freetype2.ttf', r'B:\ASERIAL.TXT', r'B:\BIPOS.TXT', r'B:\CALREFSHA1.TXT',
+    r'B:\CLEANBOOT.MRK', r'B:\FSCK.LOG', r'B:\FSCORRUPTED.MRK', r'B:\HWSERIAL.TXT',
+    r'B:\LENSODOMETER.TXT', r'B:\LENSSTATE.TXT', r'B:\MALFUNCTION.MRK',
+    r'B:\ONEMETERFOCUS.TXT', r'B:\SENSOR_CONFIG.TXT', r'B:\SETTINGS.TXT',
+    r'B:\STATE.TXT', r'B:\T2CALIB\BIPOS.BIN', r'B:\USBISNOTCD.MRK', r'B:\USER.TXT',
+    r'C:\B1CALIB\TIMESTAMP.TXT', r'C:\CALIB\HISTORY.TXT', r'C:\CALIB\SERIAL.TXT',
+    r'C:\D1CALIB\SERIAL.TXT', r'C:\DEVICES\ACCELEROMETER.TXT',
+    r'C:\DEVICES\BOARDS.TXT', r'C:\DEVICES\CAPSLIDER.TXT', r'C:\DEVICES\COLOR.TXT',
+    r'C:\DEVICES\EMMC.TXT', r'C:\DEVICES\GASGAUGE.TXT', r'C:\DEVICES\LENS.TXT',
+    r'C:\DEVICES\MLA.TXT', r'C:\DEVICES\SENSOR.TXT', r'C:\DEVICES\THERMISTORS.TXT',
+    r'C:\DEVICES\TOUCHPANEL.TXT', r'C:\DEVICES\WIFI.TXT',
+    r'C:\L50CALIB\MLACALIBRATION.TXT', r'C:\T1CALIB\MLACALIBRATION.TXT',
+    r'C:\T1CALIB\MOD_0002.RAW', r'C:\T2CALIB\BIPOS.TXT', r'C:\T2CALIB\HOTPIXEL.BIN',
+    r'C:\T2CALIB\HOTPIXEL.RAW', r'C:\T2CALIB\HOTPIXEL.TXT', r'C:\CSHLUT0.BIN',
+    r'C:\LSCLUT.BIN', r'A:\media\default.bin', r'A:\media\glycerin.bin',
+    r'B:\wifi\settings.txt',
+)
+
+
 def fetch(cam, cam_path, dst, expect=None, retries=3):
     """Download one file, skipping it if already present at the expected size."""
     if expect is not None and os.path.exists(dst) and os.path.getsize(dst) == expect:
@@ -151,8 +186,48 @@ def delete_capture(cam, cap: Capture, verified_dir):
     return "".join(out)
 
 
-def backup_all(cam, dst, progress=None, calib=True):
-    """Full, resumable camera backup into `dst` (one subfolder per DCIM folder)."""
+def list_dir(cam, path, passes=2):
+    """[(name, size)] of the files (not folders) in an absolute camera path."""
+    seen = {}
+    for _ in range(max(1, passes)):
+        txt = clean_listing(cam.shell(f"dir {path}"))
+        if "can't change" in txt.lower():
+            raise RuntimeError(f"camera could not open {path}")
+        for m in DIR_RE.finditer(txt):
+            seen[m.group(1)] = max(seen.get(m.group(1), 0), int(m.group(2)))
+    return sorted(seen.items())
+
+
+def system_local_path(dst, cam_path):
+    """Where a system file is kept in a backup: dst/system/<DRIVE>/<path>."""
+    drive, rest = cam_path.split(":", 1)
+    return os.path.join(dst, "system", drive.upper(), *rest.strip("\\").split("\\"))
+
+
+def backup_system(cam, dst, progress=None):
+    """Copy the A:/B:/C: system files, including this camera's calibration, into
+    dst/system/. Files already saved are skipped. A file this unit doesn't have
+    comes back empty and is not kept ("missing"). Returns {cam_path: status}."""
+    out = {}
+    for i, cam_path in enumerate(SYSTEM_PATHS):
+        local = system_local_path(dst, cam_path)
+        if os.path.exists(local):
+            out[cam_path] = "skip"
+        else:
+            status, n = fetch(cam, cam_path, local, retries=1)
+            if status.startswith("ok") and n == 0:
+                os.remove(local)
+                status = "missing"
+            out[cam_path] = status
+        if progress:
+            progress(i + 1, len(SYSTEM_PATHS), cam_path, out[cam_path])
+    return out
+
+
+def backup_all(cam, dst, progress=None, system=True, system_progress=None):
+    """Full, resumable camera backup into `dst`: one subfolder per DCIM folder,
+    every file in the I: root (logs, crash dumps), and, with `system`, the
+    A:/B:/C: system files including this camera's calibration."""
     os.makedirs(dst, exist_ok=True)
     total = 0
     caps = list_captures(cam)
@@ -161,19 +236,18 @@ def backup_all(cam, dst, progress=None, calib=True):
         total += sum(n for s, n in res.values() if s.startswith("ok"))
         if progress:
             progress(i + 1, len(caps), cap, res)
-    for name in ("RTCERROR.LOG", "CRASH000.LOG"):
-        fetch(cam, f"I:\\{name}", os.path.join(dst, name))
-    cpath = os.path.join(dst, "calibration.bin")
-    if calib and hasattr(cam, "_send") and not os.path.exists(cpath):   # Wi-Fi only
-        from . import capture as capmod
-        for _ in range(3):                           # best-effort; .TXTs carry calib
-            try:
-                capmod.download_calibration(cam, cpath)
-                break
-            except Exception:                        # noqa: BLE001
-                time.sleep(0.5)
+    try:
+        root = list_dir(cam, "I:\\")
+    except RuntimeError:
+        root = [("RTCERROR.LOG", None), ("CRASH000.LOG", None)]
+    for name, size in root:
+        s, n = fetch(cam, f"I:\\{name}", os.path.join(dst, name), expect=size)
+        total += n if s.startswith("ok") else 0
+    if system:
+        for cam_path, s in backup_system(cam, dst, system_progress).items():
+            if s.startswith("ok"):
+                total += os.path.getsize(system_local_path(dst, cam_path))
     return caps, total
-
 
 _BAT = {
     "percent": re.compile(r"State of Charge:\s*(-?[\d.]+)\s*%"),

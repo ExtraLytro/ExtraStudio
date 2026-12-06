@@ -1,6 +1,6 @@
 # ExtraLytro Studio — roadmap and handoff notes
 
-_Last updated 2026-11-21._ This is where the work stands and what to do next. See
+_Last updated 2026-12-06._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
 hardware notes. The research repo `F:\ExtraLytro` has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
@@ -24,16 +24,43 @@ upscaling were verified on real captures.
 
 `extralytro/client.py` now reads 1 MB at a time and never asks for more than 4 MB
 (`READ_CHUNK_MAX`). If a big read comes back empty or times out, it drops to 64 KB
-for the rest of that connection. USB still uses 64 KB (SCSI). The companion app
-should adopt the same 1 MB / 4 MB limits.
+for the rest of that connection. The companion app uses the same limits
+(its commit 6ca6eb1).
+
+**USB works (2026-12-06), with no driver and no admin.** Windows shows the camera
+as a CD drive ("Lytro 8GB Camera", J: here). The camera's vendor SCSI commands go
+through that drive with ordinary SCSI pass-through, as a normal user. Verified:
+info, unlock, console commands (`rfibat`, `dir`, clock, free space), Lua, the full
+photo list (58), thumbnails, and downloads. One 16 MB RAW took **2.2 s
+(7.3 MB/s)**, about 5x Wi-Fi, byte-identical to the Wi-Fi copy. `extralytro/usb.py`
+now looks only at CD drives (never physical disks), waits for the console prompt
+(replies arrive late), reads Lua output after the prompt, and treats a length-0
+reply as a missing file (the camera sends one stray 0x00 byte otherwise). Limits:
+the chunk index is one byte, so a single USB download stops at 16 MiB. A RAW is
+15.4 MiB. "Auto" connect tries USB first, then Wi-Fi.
+
+**Backup now includes the per-unit calibration (2026-12-06).** "Back up
+everything" copies the 73 A:/B:/C: system files the firmware names into
+`system\<drive>\` (45 exist on <serial>). That covers the T1CALIB white image +
+MLA calibration, the T2CALIB hot pixels, L50CALIB and the C:\DEVICES configs.
+Verified over USB: all 41 calibration and config files match the research repo's
+2026-12-06 backup byte for byte. The 4 that differ are files the camera rewrites
+as it's used (FSCK.LOG, LENSODOMETER, STATE, USER). The old LOAD_CALIBRATION
+`calibration.bin` request is disabled: it crashes and reboots the camera.
+
+**Safety list** synced with the research repo (2026-12-06): about 50 more
+commands are blocked or flagged, e.g. `rfical`, `lsccal`, `rfimcusetserno`,
+`gpioset`, `shmoo`, the erase commands, and `cmdex` / `!script`, which would run
+commands later without the safety check. Studio's console can't override a block.
 
 Still to verify on the camera:
 - **Auto-rotate for portrait shots.** No sideways photo exists yet. Take one held
   sideways and open it; if it comes out upside down, swap the 90/270 in
   `extralytro/lfp_meta.py: rotation_from_accel`.
 - **New photos dated correctly** after the clock sync (Info tab should show today).
-- **USB.** Untested. The CDBs follow martin-pr/lyli; Windows needs the app run as
-  admin for SCSI pass-through.
+- **USB inside the app.** The transport is verified (above), but not yet through
+  Studio's Camera tab: connect with "USB", then import, back up and shoot.
+- **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
 - **Live view.** Untested (UDP multicast H.264 via ffmpeg).
 
 ## Next: manual shooting (the user's chosen next group)
@@ -97,9 +124,13 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 
-Also left over from the research repo: re-run **Back up everything** once to get
-the 7 small files and `calibration.bin` / `settings.bin` that the first backup
-missed (listed in `F:\ExtraLytro\STATUS.md`).
+The research repo's backup is complete (2026-12-06), and Studio's "Back up
+everything" now does the same, including the system files (see Status).
+
+USB opens up a research gate too: OPEN_FIRMWARE.md lists a **raw eMMC image**
+as still missing, because it needs "a USB transport". The transport now works,
+but the vendor commands found so far read files, not raw blocks. A raw image
+still needs a block-level read command found in the firmware.
 
 ## Platforms and license
 
