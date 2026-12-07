@@ -17,6 +17,7 @@ adds what the app needs:
 Everything here is numpy only; heavy steps run in worker threads in the UI.
 """
 from __future__ import annotations
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -692,7 +693,10 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
             return focusmerge.load(side, cache_dir)
     cache = os.path.join(cache_dir, cache_name) if cache_dir else None
     views = os.path.join(cache_dir, cache_name.replace("lightfield", "views")) if cache_dir else None
-    if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(raw_path):
+    from extralytro import darkframe
+    dark = None if pipeline.is_hdr(raw_path) else darkframe.path_for(raw_path)
+    newest = max(os.path.getmtime(raw_path), os.path.getmtime(dark) if dark else 0)
+    if cache and os.path.exists(cache) and os.path.getmtime(cache) >= newest:
         try:
             if views and os.path.exists(views) and os.path.getmtime(views) < os.path.getmtime(cache):
                 os.remove(views)           # from an older decode
@@ -709,7 +713,7 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
                  grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
                                 g.rotation, float(g.hexgrid), g.row_pitch or 0.0]),
                  version=np.array(pipeline.DECODE_VERSION), hot=np.array(cap.hot),
-                 despeckled=np.array(1))
+                 despeckled=np.array(1), dark=np.array(json.dumps(cap.dark) if cap.dark else ""))
         if os.path.exists(views):
             os.remove(views)
     return LightField(cap, views_cache=views, despeckled=True)
@@ -736,6 +740,10 @@ def _load_cache(cache, raw_path, txt_path, views=None):
         hot = pipeline.auto_hot_pixels(txt)
         if int(z["hot"]) != (0 if hot is None else len(hot)):
             raise ValueError("decoded with a different hot-pixel map")   # e.g. map fetched since
+        from extralytro import darkframe
+        had = str(z["dark"]) if "dark" in z.files else ""
+        if bool(had) != bool(darkframe.path_for(raw_path)):
+            raise ValueError("dark frame added or removed since decoding")
     p = z["grid"]
     grid = GridSpec(pitch=p[0], oy=p[1], ox=p[2], ny=int(p[3]), nx=int(p[4]),
                     samples=int(p[5]), rotation=p[6], hexgrid=bool(p[7]),
@@ -744,6 +752,7 @@ def _load_cache(cache, raw_path, txt_path, views=None):
     cc = lfp_meta.parse_color(txt)
     L = z["L"].astype(np.float32)
     hot_n = int(z["hot"]) if "hot" in z.files else 0
+    dark_info = json.loads(str(z["dark"])) if "dark" in z.files and str(z["dark"]) else None
     if "despeckled" not in z.files:        # cache from before 2026-12-07: convert once
         data = {k: z[k] for k in z.files}
         z.close()
@@ -755,5 +764,5 @@ def _load_cache(cache, raw_path, txt_path, views=None):
         os.replace(tmp, cache)
         os.utime(cache, (st.st_atime, st.st_mtime))   # same decode: views cache stays valid
     cap = pipeline.Capture(L=L, grid=grid, calib=calib, color=cc,
-                           hdr=pipeline.is_hdr(raw_path), hot=hot_n)
+                           hdr=pipeline.is_hdr(raw_path), hot=hot_n, dark=dark_info)
     return LightField(cap, views_cache=views, despeckled=True)

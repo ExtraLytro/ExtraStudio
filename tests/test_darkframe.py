@@ -1,0 +1,164 @@
+"""Live dark frame tests (no hardware; numbers modelled on the F01's darks).
+
+    .venv/Scripts/python tests/test_darkframe.py
+"""
+import json
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from extralytro import darkframe as DF  # noqa: E402
+
+H = W = 512
+CH = {(0, 0): 128.0, (0, 1): 142.0, (1, 0): 130.0, (1, 1): 125.0}   # 2 s ISO 3200
+
+
+def _dark(seed=0, noise=42.0, hot=()):
+    rng = np.random.default_rng(seed)
+    d = np.empty((H, W), np.float32)
+    ramp = np.linspace(0, 4, H, dtype=np.float32)[:, None]          # rows read later
+    for (i, j), v in CH.items():
+        d[i::2, j::2] = v + ramp[i::2]
+    d += rng.normal(0, noise, d.shape).astype(np.float32)
+    for f in hot:
+        d.ravel()[f] += 900
+    return d
+
+
+def test_level_map_recovers_channels_and_shading():
+    lv = DF.level_map(_dark(), block=64)
+    for (i, j), v in CH.items():
+        ch = lv[i::2, j::2]
+        assert abs(float(np.median(ch)) - (v + 2)) < 1.5, (i, j, np.median(ch))
+        assert float(ch[-8:].mean() - ch[:8].mean()) > 1.0        # the gradient survives
+    assert float(np.abs(np.diff(lv[0::2, 0::2], axis=1)).max()) < 2.0   # smooth: no noise
+
+
+def test_correct_moves_black_to_nominal():
+    d = _dark(seed=1)
+    out = DF.correct(d, DF.level_map(d, block=64), 168.0)
+    for i in (0, 1):
+        for j in (0, 1):
+            assert abs(float(np.median(out[i::2, j::2])) - 168.0) < 2.0
+    assert abs(float(out.std()) - float(d.std())) < 3.0         # no added noise
+
+
+def test_hot_pixels_found_without_false_alarms():
+    rng = np.random.default_rng(2)
+    hot = rng.choice(H * W, 60, replace=False)
+    found = DF.hot_pixels(_dark(seed=3, hot=hot))
+    assert set(hot.tolist()) <= set(found.tolist())
+    assert len(found) <= 61                                     # pure noise stays below 8 sigma
+
+
+def test_dark_txt_and_exposure_match():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "a.TXT")
+        open(p, "w").write('{"x": {"darkFrame": true, "modulationFrame": false}}')
+        assert DF.is_dark_txt(p)
+        open(p, "w").write('{"x": {"darkFrame": false}}')
+        assert not DF.is_dark_txt(p)
+        assert not DF.is_dark_txt(os.path.join(d, "missing.TXT"))
+    a = {"shutter_s": 0.5, "iso": 400}
+    assert DF.exposure_matches(a, {"shutter_s": 0.5, "iso": 400})
+    assert not DF.exposure_matches(a, {"shutter_s": 0.25, "iso": 400})
+    assert not DF.exposure_matches(a, {"shutter_s": 0.5, "iso": 800})
+    assert not DF.exposure_matches(a, {})
+
+
+def _txt(path, dark, shutter=0.5, iso=400):
+    md = {"devices": {"clock": {"zuluTime": "2026-12-07T21:42:49.000Z"},
+                      "shutter": {"frameExposureDuration": shutter},
+                      "sensor": {"iso": iso}},
+          "image": {"darkFrame": dark}, "camera": {"model": "F01"}}
+    txt = {"master": {"picture": {"frameArray": [{"frame": {
+        "metadata": md, "privateMetadata": {"camera": {"serialNumber": "A1"}}}}]}}}
+    json.dump(txt, open(path, "w"))
+
+
+def _capture(lib, stem, dark, **kw):
+    d = lib.item_dir("A1", "103PHOTO", stem)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, f"{stem}.RAW"), "wb").write(stem.encode() * 4)
+    _txt(os.path.join(d, f"{stem}.TXT"), dark, **kw)
+    return lib.finalize(d, stem, "A1", "103PHOTO")
+
+
+def test_library_pairs_photo_and_dark_either_order():
+    from studio.library import Library
+    for dark_first in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            lib = Library(root)
+            if dark_first:
+                dk = _capture(lib, "IMG_0020", True)
+                assert lib.link_dark(dk) is None                # no photo yet
+                ph = _capture(lib, "IMG_0019", False)
+                got = lib.link_dark(ph)
+            else:
+                ph = _capture(lib, "IMG_0019", False)
+                assert lib.link_dark(ph) is None                # no dark yet
+                dk = _capture(lib, "IMG_0020", True)
+                got = lib.link_dark(dk)
+            assert got is not None and got.stem == "IMG_0019"
+            raw = os.path.join(ph.path, "IMG_0019.DARK.RAW")
+            assert open(raw, "rb").read() == b"IMG_0020" * 4
+            assert os.path.exists(os.path.join(ph.path, "IMG_0019.DARK.TXT"))
+            assert DF.path_for(os.path.join(ph.path, "IMG_0019.RAW")) == raw
+            names = [i.stem for i in lib.items()]
+            assert names == ["IMG_0019"]                         # the dark item is hidden
+            assert len(lib.items(hidden=True)) == 2
+            photo = lib.find("A1", "103PHOTO", "IMG_0019")
+            assert photo.meta["dark_frame"] == "IMG_0020"
+            lib.delete(photo)
+            assert lib.items(hidden=True) == []                  # its dark frame goes too
+
+
+def test_library_refuses_mismatched_dark():
+    from studio.library import Library
+    with tempfile.TemporaryDirectory() as root:
+        lib = Library(root)
+        _capture(lib, "IMG_0019", False, shutter=0.5)
+        dk = _capture(lib, "IMG_0020", True, shutter=2.0)
+        assert lib.link_dark(dk) is None
+        assert dk.meta.get("dark") and not dk.meta.get("dark_for")
+        assert {i.stem for i in lib.items()} == {"IMG_0019", "IMG_0020"}   # left visible
+        _capture(lib, "IMG_0021", False)
+        assert lib.link_dark(lib.find("A1", "103PHOTO", "IMG_0021")) is None   # 0022 absent
+
+
+class FakeCam:
+    transport = "wifi"
+
+    def __init__(self, fail=False):
+        self.cmds, self.fail = [], fail
+
+    def shell(self, cmd, timeout=None, **_):
+        self.cmds.append(cmd)
+        if cmd == "rficapture" and self.fail:
+            raise IOError("link lost")
+        return "[CAPTURE POOL] x\nCapture Done in 2000ms\n"
+
+
+def test_dark_flag_always_cleared():
+    from extralytro import capture
+    cam = FakeCam()
+    capture.dark_frame(cam, None, settle=0)
+    assert cam.cmds[0] == "rfidarkframe 1" and cam.cmds[-1] == "rfidarkframe 0"
+    cam = FakeCam(fail=True)
+    try:
+        capture.dark_frame(cam, None, settle=0)
+    except IOError:
+        pass
+    assert cam.cmds[-1] == "rfidarkframe 0"
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print("ok", fn.__name__)
+    print(f"all {len(fns)} darkframe tests passed")

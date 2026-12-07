@@ -14,7 +14,7 @@ import os
 
 import numpy as np
 
-from . import rawfmt, decode, lfp_meta, calib_refine, hotpixel
+from . import rawfmt, decode, lfp_meta, calib_refine, hotpixel, darkframe
 from . import color as _color
 
 # Bump when decoding changes what a capture decodes to, so cached light fields
@@ -41,7 +41,8 @@ class Capture:
     color: object            # ColorCalib or None
     _exposure: float = None  # shared auto-exposure, computed lazily
     hdr: bool = False        # merged bracket: linear values may exceed 1.0
-    hot: int = 0             # hot pixels repaired (0: no map for this camera)
+    hot: int = 0             # factory hot pixels repaired (0: no map for this camera)
+    dark: dict = None        # live dark frame used (darkframe.summary + extra hot pixels)
 
     @property
     def has_color(self):
@@ -63,7 +64,8 @@ class Capture:
 
 
 def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
-                     develop_color=True, drop_ring=1, order="msb", hot_pixels="auto") -> Capture:
+                     develop_color=True, drop_ring=1, order="msb", hot_pixels="auto",
+                     dark="auto") -> Capture:
     """Decode a .RAW into a Capture. Needs the .TXT for calibration/colour.
 
     Without a .TXT it cannot know the grid, so it raises; pass one explicitly or
@@ -71,6 +73,10 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     `hot_pixels`: the camera's hot-pixel map (extralytro.hotpixel), repaired
     before anything else reads the raw. "auto" (default) looks the capture's
     serial up in the registered maps; None skips the repair.
+    `dark`: a live dark frame's RAW path (extralytro.darkframe). "auto" uses
+    <stem>.DARK.RAW beside the raw if there is one; None ignores it. Its
+    smoothed level replaces the nominal black level and its hot pixels are
+    repaired with the factory ones.
     """
     txt_path = txt_path or find_txt(raw_path)
     if not txt_path:
@@ -79,6 +85,9 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     calib = lfp_meta.parse(txt_path)
     cc = lfp_meta.parse_color(txt_path) if develop_color else None
     hdr = is_hdr(raw_path)
+    dark_info = None
+    if hdr:
+        dark = None
     if isinstance(hot_pixels, str):
         hot_pixels = auto_hot_pixels(txt_path) if hot_pixels == "auto" else None
 
@@ -94,10 +103,22 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
         data = open(raw_path, "rb").read()[:need]
         bayer = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
         bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
-        if hot_pixels is not None and len(hot_pixels):
-            bayer = hotpixel.repair(bayer, hot_pixels)
-        else:
+        if hot_pixels is not None and not len(hot_pixels):
             hot_pixels = None
+        if dark == "auto":
+            dark = darkframe.path_for(raw_path)
+        if dark:
+            dk = _read_bayer(dark, order)
+            level = darkframe.level_map(dk)
+            live = darkframe.hot_pixels(dk, level)
+            bayer = darkframe.correct(bayer, level, cc.black if cc is not None else 168.0)
+            extra = live if hot_pixels is None else np.setdiff1d(live, hot_pixels)
+            dark_info = dict(darkframe.summary(level), hot=int(len(extra)), path=os.path.basename(dark))
+            repair = extra if hot_pixels is None else np.union1d(hot_pixels, extra)
+        else:
+            repair = hot_pixels
+        if repair is not None and len(repair):
+            bayer = hotpixel.repair(bayer, repair.astype(np.uint32))
 
     grid = calib.to_gridspec(samples=samples)
     fixed = hdr_grid(raw_path) if hdr else None
@@ -122,7 +143,14 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     if drop_ring:
         L = L[drop_ring:-drop_ring, drop_ring:-drop_ring]
     return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr,
-                   hot=0 if hdr or hot_pixels is None else len(hot_pixels))
+                   hot=0 if hdr or hot_pixels is None else len(hot_pixels), dark=dark_info)
+
+
+def _read_bayer(raw_path, order="msb"):
+    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
+    data = open(raw_path, "rb").read()[:need]
+    b = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
+    return b.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
 
 
 def auto_hot_pixels(txt_path):

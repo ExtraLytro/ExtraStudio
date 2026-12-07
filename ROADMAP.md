@@ -423,8 +423,36 @@ Planned features, in order:
    size, so photos decoded before the map existed are redone. Visible effect:
    isolated coloured/white specks gone from single views of high-ISO shots; the
    random ISO 3200 grain stays. `HOTPIXEL.BIN` (75 KB, starts with a count of
-   18824?) is probably the camera's own list; not decoded. `rfidarkframe`
-   (a live dark frame per shot) is still untested.
+   18824?) is probably the camera's own list; not decoded.
+   **Live dark frames done 2026-12-07** (`extralytro/darkframe.py`). Firmware RE:
+   `rfidarkframe N` stores N in a RAM-only RfiCapture field; SdiModeStill reads
+   it and powers the lens driver off for the exposure, so the mechanical shutter
+   stays shut (no lens cap needed), and the .TXT says `darkFrame: true`. The flag
+   stays set until `rfidarkframe 0`. Verified on the F01: scene correlation
+   0.03 with the lens uncovered, factory hot pixels present, lens position and
+   `HOTPIXEL.RAW` (SHA-1) unchanged. Measurements:
+   - The black level is not the metadata's 168. Per channel it was 167..172 at
+     1/16 s ISO 3200, 162..166 at 1/2 s ISO 400, 125..142 at 2 s ISO 3200, and
+     192..207 in the factory frame (1/4 s ISO 793), with a top-to-bottom
+     gradient of up to 12 levels. Two identical darks differ by ~6 levels
+     overall, so a per-shot dark is good to a few levels.
+   - Per-pixel subtraction makes shadows noisier: one frame's random noise
+     (26 / 42 at 1/16 s / 2 s) exceeds the fixed pattern it removes (17 / 36).
+     So decode subtracts a smoothed per-channel level map (128-px block
+     medians, bilinear), which adds no noise, and repairs the dark frame's own
+     hot pixels (> 8 robust sigma over neighbours) with the factory ones: about
+     1,000-4,000 extra, 85% repeatable between two 2 s darks.
+   Studio: Camera tab → Exposure → "Dark frame after each picture" (single
+   pictures). After the photo it reads the photo's shutter/ISO from its .TXT
+   and shoots the dark frame at that manual exposure; the flag is cleared in a
+   `finally` and again on every connect. Import pairs a dark frame with the
+   previous IMG number when shutter and ISO match, links it into the photo's
+   folder as `<stem>.DARK.RAW/.TXT` and hides its own item (kept, so the
+   camera copy still counts as imported for delete). The decode cache records
+   whether a dark frame was used. First decode +2.5 s. Verified end to end on
+   hardware (auto and manual 1 s ISO 200 pairs). Not done: dark frames for
+   brackets / time-lapses / focus brackets, and a master dark averaged over
+   many frames (would be needed for per-pixel subtraction to pay off).
 
 Nice to have:
 - ~~A read-only settings browser.~~ **Done 2026-12-07**: Camera tab →
@@ -454,7 +482,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
-| 8. Dark-frame / flat-field pipeline into decode and SR | Item 6 of the plan above. It also needs decode/SR support for dark-frame and flat-field correction. |
+| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures (item 6 above): smoothed black level + live hot pixels in decode. Flat-field not started. |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 

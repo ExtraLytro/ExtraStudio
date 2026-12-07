@@ -28,7 +28,7 @@ import numpy as np
 
 from PIL import Image
 
-from extralytro import formats, hotpixel, lfp_meta
+from extralytro import darkframe, formats, hotpixel, lfp_meta
 
 THUMB = 256
 
@@ -118,10 +118,14 @@ class Library:
         """Per-camera calibration Studio keeps (hot-pixel maps): <root>/_calibration."""
         return os.path.join(self._root, "_calibration")
 
-    def items(self):
+    def items(self, hidden=False):
+        """Library items, newest first. Dark frames attached to a photo are
+        hidden (`hidden=True` lists them too)."""
         out = []
         for p in glob.glob(os.path.join(self.root, "*", "*", "item.json")):
             it = Item(os.path.dirname(p))
+            if it.meta.get("dark_for") and not hidden:
+                continue
             if it.meta.get("thumb_v", 1) < THUMB_VERSION:   # older honeycomb thumbs
                 make_thumb(it)
             out.append(it)
@@ -230,6 +234,58 @@ class Library:
 
     def delete(self, item: Item):
         shutil.rmtree(item.path)
+        dk = item.meta.get("dark_frame")
+        if dk:                      # its dark frame lives on only as a hidden item
+            d = self.item_dir(item.meta.get("serial"), item.meta.get("cam_folder"), dk)
+            if os.path.exists(d) and Item(d).meta.get("dark_for") == item.stem:
+                shutil.rmtree(d)
+
+    # -- dark frames ---------------------------------------------------------
+    def link_dark(self, item: Item):
+        """Pair a just-imported capture with its live dark frame.
+
+        A dark frame (darkFrame: true in its .TXT, see extralytro.darkframe) is
+        shot right after its photo, so it is the next IMG number in the same
+        camera folder, with the same shutter time and ISO. Whichever of the two
+        arrives second makes the pair: the dark frame's RAW/TXT are linked into
+        the photo's folder as <stem>.DARK.RAW/.TXT (decode picks them up there),
+        and the dark frame's own item is hidden but kept, so the camera copy
+        still counts as imported. Returns the photo item if a pair was made."""
+        if not item.txt or item.meta.get("kind") != "raw":
+            return None
+        serial, folder = item.meta.get("serial"), item.meta.get("cam_folder")
+        try:
+            num = int(item.stem.split("_")[-1])
+        except ValueError:
+            return None
+        if darkframe.is_dark_txt(item.txt):
+            item.meta.setdefault("title", f"Dark frame ({item.stem})")
+            item.meta["dark"] = True
+            item.save_meta()
+            photo, dark = self.find(serial, folder, f"IMG_{num - 1:04d}"), item
+        else:
+            photo, dark = item, self.find(serial, folder, f"IMG_{num + 1:04d}")
+        if photo is None or dark is None or not dark.meta.get("dark") or dark.meta.get("dark_for"):
+            return None
+        if photo.meta.get("dark") or not photo.txt or photo.meta.get("kind") != "raw":
+            return None
+        if not darkframe.exposure_matches(lfp_meta.capture_info(photo.txt),
+                                          lfp_meta.capture_info(dark.txt)):
+            return None
+        for ext in ("RAW", "TXT"):
+            src = dark.file(ext)
+            dst = os.path.join(photo.path, f"{photo.stem}{darkframe.SUFFIX}.{ext}")
+            if os.path.exists(dst):
+                os.remove(dst)
+            try:
+                os.link(src, dst)             # same volume: no second 16 MB copy
+            except OSError:
+                shutil.copy2(src, dst)
+        photo.meta["dark_frame"] = dark.stem
+        photo.save_meta()
+        dark.meta["dark_for"] = photo.stem
+        dark.save_meta()
+        return photo
 
     # -- time-lapse ----------------------------------------------------------
     def timelapse_set(self, items):

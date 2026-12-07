@@ -65,6 +65,29 @@ def capture(cam, settle=2.0, exposure=None, journal=None) -> str:
     return out
 
 
+
+DARK_ON, DARK_OFF = "rfidarkframe 1", "rfidarkframe 0"
+
+
+def dark_frame(cam, exposure, journal=None, settle=2.0) -> str:
+    """Shoot a live dark frame: a normal capture with the shutter kept closed.
+
+    `rfidarkframe 1` sets a RAM-only flag that makes every following capture
+    power the lens driver off (fw 1.0a208, verified 2026-12-07; see
+    extralytro.darkframe). It is cleared here whatever happens, and Studio
+    clears it again on every connect in case a session dies mid-shot.
+    `exposure` should be the photo's exact shutter/ISO (manual)."""
+    try:
+        cam.shell(DARK_ON, timeout=5)
+        return capture(cam, settle=settle, exposure=exposure, journal=journal)
+    finally:
+        cam.shell(DARK_OFF, timeout=5)
+
+
+def clear_dark_flag(cam):
+    """Make sure the next shot is a normal photo (harmless if never set)."""
+    cam.shell(DARK_OFF, timeout=5)
+
 # Console markers (fw 1.0a208). A real shot logs "[CAPTURE POOL] getting
 # semaphore for [reserve capture buffer]" right after the injected press and
 # ends with "[MAIN] RfiMain Capture Done in 2160ms". A press that only wakes

@@ -107,6 +107,8 @@ class LibraryTab(QWidget):
                 n = tlm.get("index", 0) + 1
                 what = f"Time-lapse {n}/{tlm['count']}" if tlm.get("count") \
                     else f"Time-lapse frame {n}"
+            if it.meta.get("dark_frame"):
+                what += " · dark frame"
             w = QListWidgetItem(icon, f"{star}{it.name}\n{it.date[:10]} · {what}")
             w.setData(Qt.UserRole, it)
             w.setToolTip(it.path + (f"\n{br.get('exposure', '')}" if br else ""))

@@ -67,6 +67,10 @@ def job_session_setup(cam, sync_clock, keep_awake, progress=None):
     before = after = None
     changed = False
     try:
+        capmod.clear_dark_flag(cam)       # a dark-frame shot cut short leaves it set
+    except Exception:                     # noqa: BLE001
+        pass
+    try:
         if sync_clock:
             before, after, changed = camops.sync_clock(cam)
         else:
@@ -215,6 +219,7 @@ def job_thumb(cam, cap, progress=None):
 def job_import(cam, caps, library, serial, meta=None, progress=None):
     """meta: optional {cap.key: {extra item.json fields}}, e.g. bracket info."""
     done = []
+    caps = sorted(caps, key=lambda c: c.key)     # a photo before its dark frame
     for i, cap in enumerate(caps):
         d = library.item_dir(serial, cap.folder, cap.stem)
         res = camops.pull(cam, cap, d,
@@ -223,6 +228,11 @@ def job_import(cam, caps, library, serial, meta=None, progress=None):
         if meta and cap.key in meta:
             item.meta.update(meta[cap.key])
             item.save_meta()
+        try:
+            if library.link_dark(item):
+                progress(f"{cap.stem}: dark frame paired with its photo")
+        except Exception as e:            # noqa: BLE001 - the import itself worked
+            progress(f"{cap.stem}: couldn't pair the dark frame ({e})")
         bad = [e for e, (s, _) in res.items() if s == "FAIL"]
         done.append((cap, bad))
         progress((i + 1) / len(caps))
@@ -252,11 +262,7 @@ def job_delete(cam, caps, library, serial, progress=None):
     return out
 
 
-def job_shoot(cam, exposure=None, journal=None, progress=None):
-    since = camops.folders(cam)[-1]      # new shots land here or in a later folder
-    before = {c.key for c in camops.list_captures(cam, since)}
-    progress(f"Shooting ({exposure.describe()})…" if exposure else "Shooting…")
-    capmod.capture(cam, settle=3.0, exposure=exposure, journal=journal)
+def _new_captures(cam, since, before):
     # the camera takes ~2.5 s to write a capture; poll a little if it's late
     for _ in range(4):
         new = [c for c in camops.list_captures(cam, since) if c.key not in before]
@@ -264,6 +270,43 @@ def job_shoot(cam, exposure=None, journal=None, progress=None):
             return new
         time.sleep(1.5)
     return new
+
+
+def dark_exposure(cam, cap):
+    """The photo's own shutter time and ISO, as a manual Exposure for its dark
+    frame, or (None, reason) if the camera can't repeat it manually."""
+    import tempfile
+    from extralytro import lfp_meta
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "photo.TXT")
+        with open(p, "wb") as f:
+            f.write(cam.download_file(cap.cam_path("TXT")))
+        info = lfp_meta.capture_info(p)
+    ex = S.Exposure(manual=True, shutter=float(info["shutter_s"]), iso=int(round(info["iso"])))
+    try:
+        return ex.validate(), None
+    except ValueError as e:
+        return None, str(e)
+
+
+def job_shoot(cam, exposure=None, journal=None, dark=False, progress=None):
+    """Take a picture; with `dark`, a live dark frame at the same exposure right
+    after it (extralytro.darkframe). Returns the new captures."""
+    since = camops.folders(cam)[-1]      # new shots land here or in a later folder
+    before = {c.key for c in camops.list_captures(cam, since)}
+    progress(f"Shooting ({exposure.describe()})…" if exposure else "Shooting…")
+    capmod.capture(cam, settle=3.0, exposure=exposure, journal=journal)
+    new = _new_captures(cam, since, before)
+    if not (dark and new and new[-1].is_lightfield):
+        return new
+    ex, why = dark_exposure(cam, new[-1])
+    if ex is None:
+        progress(f"No dark frame: {why}")
+        return new
+    progress(f"Shooting a dark frame ({ex.describe()}, shutter closed)…")
+    before |= {c.key for c in new}
+    capmod.dark_frame(cam, ex, journal=journal, settle=3.0)
+    return new + _new_captures(cam, camops.folders(cam)[-1], before)
 
 
 def job_bracket(cam, base, count, step, journal=None, progress=None):
@@ -502,6 +545,17 @@ class CameraTab(QWidget):
         ef.addRow("ND filter:", self.exp_nd)
         ef.addRow("Bracket:", self.exp_bracket)
         ef.addRow("Bracket step:", self.exp_step)
+        self.chk_dark = QCheckBox("Dark frame after each picture")
+        self.chk_dark.setToolTip(
+            "Right after the picture the camera takes a second one at the same shutter "
+            "and ISO with its shutter kept closed (no lens cap needed). Decoding then "
+            "uses the real black level of that exposure, per colour channel, and "
+            "repairs the extra hot pixels of long exposures. Worth it for long or "
+            "high-ISO shots in low light; doubles the shooting time. Single pictures only.")
+        self.chk_dark.setChecked(str(self.settings.value("shoot/dark", False)).lower()
+                                 in ("true", "1"))
+        self.chk_dark.toggled.connect(lambda on: self.settings.setValue("shoot/dark", on))
+        ef.addRow("", self.chk_dark)
         self._load_exposure()
         for w in (self.exp_mode, self.exp_shutter, self.exp_iso, self.exp_ev, self.exp_nd,
                   self.exp_bracket, self.exp_step):
@@ -1075,7 +1129,7 @@ class CameraTab(QWidget):
         # plain auto with nothing changed: leave the camera's settings alone entirely
         plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
         self.session.submit(job_shoot, None if plain else exp,
-                            exposure_journal(self.serial),
+                            exposure_journal(self.serial), self.chk_dark.isChecked(),
                             on_done=done, on_error=self._err, on_progress=self._prog)
 
     def _shoot_bracket(self, exp, count, step):
