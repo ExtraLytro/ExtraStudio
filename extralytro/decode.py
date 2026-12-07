@@ -31,11 +31,13 @@ _BAYER = {
 }
 
 
-def demosaic(bayer: np.ndarray, pattern: str = "grbg") -> np.ndarray:
+def demosaic(bayer: np.ndarray, pattern: str = "grbg", normalize: bool = True) -> np.ndarray:
     """Bilinear demosaic of a Bayer image -> (H,W,3) float32 in ~[0,1].
 
     `pattern` names the colour of the top-left 2x2 tile (e.g. 'bggr' for the
     first-gen Lytro F01). Simple and fast; good enough for sub-aperture work.
+    `normalize` divides by the frame maximum (~1.0 for a normal linearised RAW);
+    pass False for an HDR merge, whose values above 1.0 must keep their scale.
     """
     img = bayer.astype(np.float32)
     layout = _BAYER[pattern.lower()]
@@ -58,6 +60,8 @@ def demosaic(bayer: np.ndarray, pattern: str = "grbg") -> np.ndarray:
 
     R, G, B = fill(R), fill(G), fill(B)
     rgb = np.stack([R, G, B], axis=-1)
+    if not normalize:
+        return rgb.astype(np.float32)
     mx = float(rgb.max()) or 1.0
     return (rgb / mx).astype(np.float32)
 

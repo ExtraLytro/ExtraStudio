@@ -282,8 +282,13 @@ class LightField:
         self.W = int(np.ceil((self.cx.max() - self.cx.min()) / self.pitch)) + 1
         self.y0, self.x0 = self.cy.min(), self.cx.min()
         self._rectify()
-        self.exposure = _color.exposure_for(self.center_linear(), cap.color) \
-            if cap.color is not None else 1.0
+        self.white = None          # HDR: highlight level to roll off to 1.0
+        if cap.color is not None and getattr(cap, "hdr", False):
+            self.exposure, self.white = _color.hdr_exposure(self.center_linear(), cap.color)
+        elif cap.color is not None:
+            self.exposure = _color.exposure_for(self.center_linear(), cap.color)
+        else:
+            self.exposure = 1.0
         self.depth = None          # (depth, confidence) cache
         self.depth_source = "light field"
         self.stack = None          # (slopes, frames) cache
@@ -380,7 +385,8 @@ class LightField:
         e = edits or Edits()
         lin = apply_edits_linear(lin, e)
         if self.cap.color is not None:
-            out = _color.develop(lin, self.cap.color, exposure=self.exposure)
+            out = _color.develop(lin, self.cap.color, exposure=self.exposure,
+                                 white=self.white)
         else:
             out = np.clip(lin * self.exposure, 0, 1) ** (1 / 2.2)
         return self._finish_display(out, e, seed)
@@ -538,6 +544,7 @@ class EnhancedLightField(LightField):
         self.pitch = base.pitch / scale
         self.gain = np.ones((self.S, self.S), np.float32)
         self.exposure = 1.0
+        self.white = None
         self.depth = None
         self.depth_source = "light field"
         self.stack = None
@@ -575,7 +582,8 @@ def enhance(lf: LightField, scale=2, prefer="auto", cache_dir=None, progress=Non
     if cache and os.path.exists(cache):
         return EnhancedLightField(lf, np.load(cache).astype(np.float32), scale)
     # develop every view with the shared exposure -> sRGB light field (net domain)
-    dev = np.stack([[np.clip(_color.develop(lf.R[a, b], lf.cap.color, exposure=lf.exposure)
+    dev = np.stack([[np.clip(_color.develop(lf.R[a, b], lf.cap.color, exposure=lf.exposure,
+                                            white=lf.white)
                              if lf.cap.color is not None else lf.R[a, b], 0, 1)
                      for b in range(lf.S)] for a in range(lf.S)])
     device = get_device(prefer)
@@ -637,5 +645,6 @@ def _load_cache(cache, raw_path, txt_path):
     txt = txt_path or pipeline.find_txt(raw_path)
     calib = lfp_meta.parse(txt)
     cc = lfp_meta.parse_color(txt)
-    cap = pipeline.Capture(L=z["L"].astype(np.float32), grid=grid, calib=calib, color=cc)
+    cap = pipeline.Capture(L=z["L"].astype(np.float32), grid=grid, calib=calib, color=cc,
+                           hdr=pipeline.is_hdr(raw_path))
     return LightField(cap)

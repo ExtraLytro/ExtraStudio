@@ -45,7 +45,8 @@ in use is shown at the bottom right of the window.
 - Take a picture remotely (tethered, over Wi-Fi or USB), auto-import it. Optional manual
   shutter (1/250–8 s) and ISO (80–3200), EV compensation and ND filter, using the camera's
   own manual mode for that shot only. Exposure bracketing (3 or 5 shots, 1/3–2 EV
-  steps, a few seconds apart), labelled as a set in the library.
+  steps, a few seconds apart), labelled as a set in the library; **Merge to HDR**
+  turns a bracket into one refocusable high-dynamic-range light field.
 - Live view (experimental, Wi-Fi).
 - Console tab: camera shell and Lua (dangerous commands always blocked).
 

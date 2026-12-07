@@ -34,6 +34,7 @@ class Capture:
     calib: object            # CameraCalib or None
     color: object            # ColorCalib or None
     _exposure: float = None  # shared auto-exposure, computed lazily
+    hdr: bool = False        # merged bracket: linear values may exceed 1.0
 
     @property
     def has_color(self):
@@ -67,17 +68,33 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
             f"no .TXT calibration beside {raw_path}; pass txt_path=")
     calib = lfp_meta.parse(txt_path)
     cc = lfp_meta.parse_color(txt_path) if develop_color else None
+    hdr = is_hdr(raw_path)
 
-    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
-    data = open(raw_path, "rb").read()[:need]
-    bayer = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
-    bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+    if hdr:
+        # merged bracket (extralytro.hdr): already linear, black 0, white 1.0
+        lin = np.load(raw_path).astype(np.float32)
+        # sensor-like values (black level included) for the grid refinement, which
+        # otherwise lands on a different microlens origin and darkens every view
+        blk, wht = (cc.black, cc.white) if cc is not None else (168.0, 4095.0)
+        bayer = np.minimum(lin, 1.0) * (wht - blk) + blk
+    else:
+        need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
+        data = open(raw_path, "rb").read()[:need]
+        bayer = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
+        bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
 
     grid = calib.to_gridspec(samples=samples)
-    if refine:
+    fixed = hdr_grid(raw_path) if hdr else None
+    if fixed:
+        # decode the merge exactly like its reference frame (see hdr.reference_grid)
+        import dataclasses
+        grid = dataclasses.replace(grid, oy=fixed["oy"], ox=fixed["ox"])
+    elif refine:
         grid = calib_refine.refine_origin(bayer, grid)
 
-    if cc is not None:
+    if hdr:
+        rgb = decode.demosaic(lin, calib.bayer, normalize=False)
+    elif cc is not None:
         rgb = decode.demosaic(_color.linearize(bayer, cc), calib.bayer)
     else:
         rgb = decode.demosaic(bayer, calib.bayer)
@@ -85,4 +102,20 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     L = decode.extract_subapertures(rgb, grid)
     if drop_ring:
         L = L[drop_ring:-drop_ring, drop_ring:-drop_ring]
-    return Capture(L=L, grid=grid, calib=calib, color=cc)
+    return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr)
+
+
+def hdr_grid(npy_path):
+    """The reference frame's grid origin saved beside a merged HDR, or None."""
+    import json
+    p = os.path.splitext(npy_path)[0] + ".GRID.json"
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def is_hdr(path) -> bool:
+    """A merged HDR frame (extralytro.hdr) instead of a camera .RAW."""
+    return str(path).lower().endswith(".npy")

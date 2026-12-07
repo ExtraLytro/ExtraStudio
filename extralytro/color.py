@@ -43,18 +43,56 @@ def exposure_for(rgb_linear: np.ndarray, cc, target_pct: float = 99.0,
 
 
 def develop(rgb_linear: np.ndarray, cc, exposure: float | None = None,
-            target_pct: float = 99.0, target_level: float = 0.9) -> np.ndarray:
+            target_pct: float = 99.0, target_level: float = 0.9,
+            white: float | None = None) -> np.ndarray:
     """WB -> colour matrix -> exposure -> gamma. Returns float RGB in [0,1].
 
     `exposure` multiplies the linear signal before gamma; if None it is chosen so
     the `target_pct` percentile of luma maps to `target_level` (auto-exposure).
+    `white` (HDR): the exposed luma level to fit under 1.0 with a highlight
+    roll-off instead of clipping (see hdr_exposure).
     """
     c = _wb_ccm(rgb_linear, cc)
     if exposure is None:
         luma = c @ np.array([0.2126, 0.7152, 0.0722])
         exposure = target_level / max(float(np.percentile(luma, target_pct)), 1e-6)
-    c = np.clip(c * exposure, 0, 1)
+    c = c * exposure
+    if white is not None:
+        c = rolloff(c, white)
+    c = np.clip(c, 0, 1)
     return (c ** cc.gamma).astype(np.float32)
+
+
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+
+def hdr_exposure(rgb_linear: np.ndarray, cc, white_pct: float = 99.95):
+    """(exposure, white) for a merged HDR view.
+
+    Mid-tones get the exposure the reference frame alone would get (auto
+    exposure on the view with highlights clipped at the reference's white), so
+    an HDR looks like the normal photo; `white` is where its brightest real
+    highlights land after that exposure, for rolloff() to fit under 1.0.
+    """
+    exposure = exposure_for(np.minimum(rgb_linear, 1.0), cc)
+    luma = _wb_ccm(rgb_linear, cc) @ LUMA
+    white = float(np.percentile(luma, white_pct)) * exposure
+    return exposure, max(white, 1.0)
+
+
+def rolloff(c: np.ndarray, white: float, knee: float = 0.6) -> np.ndarray:
+    """Compress luma above `knee` so `white` maps to 1.0, with slope 1 at the
+    knee (no visible kink). Hue is kept by scaling RGB together. No-op when
+    white <= 1."""
+    if white <= 1.0:
+        return c
+    luma = c @ LUMA
+    d, r = white - knee, 1.0 - knee
+    a = d * r / (d - r)
+    over = np.maximum(luma - knee, 0)
+    new = np.where(luma > knee, knee + over / (1 + over / a), luma)
+    scale = new / np.maximum(luma, 1e-9)
+    return c * scale[..., None]
 
 
 def denoise_chroma(rgb: np.ndarray, k: int = 5) -> np.ndarray:

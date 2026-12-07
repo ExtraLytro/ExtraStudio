@@ -9,14 +9,19 @@
 
 Kinds: "raw" (full light field: refocus/depth/super-res), "stack" (a focal
 stack only, e.g. old processed .lfp files), "image" (flat image only).
+An HDR merge of a bracket is a "raw" item whose sensor frame is <stem>.NPY
+(float, see extralytro.hdr) instead of <stem>.RAW; item.json has "hdr".
 """
 from __future__ import annotations
 import datetime as dt
 import glob
 import io
 import json
+import math
 import os
 import shutil
+
+import numpy as np
 
 from PIL import Image
 
@@ -54,7 +59,12 @@ class Item:
 
     @property
     def raw(self):
-        return self.file("RAW")
+        """The sensor frame: the camera .RAW, or an HDR merge's .NPY."""
+        return self.file("RAW") or self.file("NPY")
+
+    @property
+    def is_hdr(self):
+        return bool(self.meta.get("hdr")) and self.file("NPY") is not None
 
     @property
     def txt(self):
@@ -203,6 +213,79 @@ class Library:
 
     def delete(self, item: Item):
         shutil.rmtree(item.path)
+
+    # -- HDR ---------------------------------------------------------------
+    def bracket_set(self, items):
+        """The light fields to merge for a selection: every frame of the
+        bracket(s) the selected items belong to, plus any other selected light
+        fields. Sorted with the reference (bracket 0 EV frame) first."""
+        ids = {(it.meta.get("serial"), it.meta["bracket"].get("id"))
+               for it in items if it.meta.get("bracket")}
+        out = {it.path: it for it in items if it.kind == "raw" and not it.is_hdr
+               and it.raw}
+        if ids:
+            for it in self.items():
+                b = it.meta.get("bracket")
+                if b and (it.meta.get("serial"), b.get("id")) in ids and it.raw \
+                        and not it.is_hdr:
+                    out[it.path] = it
+
+        def key(it):
+            b = it.meta.get("bracket") or {}
+            return (abs(b.get("ev", 0.0)) if b else 99, b.get("index", 0), it.path)
+        return sorted(out.values(), key=key)
+
+    def merge_hdr(self, items, progress=None):
+        """Merge light fields (an exposure bracket) into a new HDR item."""
+        from extralytro import hdr
+        say = progress or (lambda *_: None)
+        if len(items) < 2:
+            raise ValueError("Select at least two light fields (e.g. one photo of a "
+                             "bracket: the whole bracket is used).")
+        ref = items[0]
+        say(f"Loading {len(items)} frames…")
+        frames = [hdr.load_bayer(it.raw, it.txt) for it in items]
+        rad, ratios, how = hdr.merge(frames, progress=say)
+        if min(ratios) > 0.84 and max(ratios) < 1.19:
+            raise ValueError("These photos have (nearly) the same exposure, so there's "
+                             "nothing to merge. Bracket with a bigger step.")
+        serial = ref.meta.get("serial") or "Imported"
+        folder = ref.meta.get("cam_folder") or "LOCAL"
+        stem = f"{ref.stem}_HDR"
+        d = self.item_dir(serial, folder, stem)
+        if os.path.exists(d):
+            shutil.rmtree(d)
+        say("Finding the reference frame's microlens grid…")
+        grid = hdr.reference_grid(ref.raw, ref.txt)
+        hdr.write_item(d, stem, rad, ref.txt, grid=grid)
+        item = self.finalize(d, stem, serial, folder, source="hdr merge")
+        m = item.meta
+        m["kind"] = "raw"
+        m["captured"] = ref.meta.get("captured") or m.get("captured")
+        stops = hdr.dynamic_range_gain(ratios)
+        m["title"] = f"{ref.stem} HDR ({len(items)} frames, +{stops:.1f} stops)"
+        m["hdr"] = {"sources": [os.path.basename(it.path) for it in items],
+                    "ev": [round(math.log2(r), 3) for r in ratios],
+                    "ratio_source": how, "added_stops": round(stops, 2)}
+        item.save_meta()
+        say("Decoding the merged light field for the thumbnail…")
+        self._hdr_thumb(item)
+        return Item(d)
+
+    def _hdr_thumb(self, item):
+        """Thumbnail from the merged light field itself (also fills the decode
+        cache, so the first open in the editor is fast)."""
+        try:
+            from . import engine
+            lf = engine.load(item.raw, item.txt, cache_dir=item.cache_dir)
+            img = lf.render(engine.View(), engine.Edits())
+            im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
+            im.thumbnail((THUMB, THUMB), Image.LANCZOS)
+            im.save(os.path.join(item.path, "thumb.jpg"), quality=90)
+            item.meta["thumb_v"] = THUMB_VERSION
+            item.save_meta()
+        except Exception:          # noqa: BLE001 - a missing thumbnail isn't fatal
+            pass
 
 
 def _guess_serial(path):

@@ -195,12 +195,37 @@ flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
   stops with a clear message after the first frame if it isn't there); a scene
   bright enough for auto to use the ND filter.
 
+**Done: HDR light fields from a bracket (2026-12-07).** Library → right-click
+any frame of a bracket → "Merge to HDR" (the whole set is used, 0 EV frame as
+reference). The result is a new Library item that refocuses like any photo.
+- Merge is on the **Bayer data before demosaic** (`extralytro/hdr.py`): frames
+  normalised to 0–1 (black 168, white 4095), each frame's exposure ratio
+  **measured from the data** (pixels well exposed in the reference, unclipped in
+  the other; ratio of sums), falling back to the `.TXT` shutter/ISO/ND only when
+  nothing is measurable. Weighted average with a hat weight × ratio; pixels
+  clipped in every frame take the darkest frame.
+- Stored as `<stem>_HDR.NPY` (float16 linear sensor data), a copy of the
+  reference `.TXT`, and `.GRID.json` with the reference RAW's refined lenslet
+  grid origin. `item.json` → `hdr: {sources, ev, ratio_source, added_stops}`.
+- Display: exposure from the reference's auto exposure (on values clipped to
+  1), and highlights above 1 compressed with a smooth roll-off (`color.rolloff`)
+  instead of clipped.
+- **Verified:** 102PHOTO/IMG_0016–0018 → "IMG_0016 HDR (3 frames, +2.0 stops)",
+  measured −0.99 / +1.00 EV; opens in the editor, refocus and all-in-focus work,
+  mid-tones match the reference (exposure 1.35 vs 1.36), the lamp keeps its
+  gradient instead of clipping.
+- Two bugs found on the way, both fixed: `demosaic` divided by the frame maximum
+  (made the HDR ~0.5× dark — now `normalize=False` for HDR); and the lenslet grid
+  refinement landed up to 2 px apart on different frames of the same dim scene,
+  so the HDR now reuses the reference frame's grid.
+- **Follow-up:** that grid instability suggests `calib_refine.refine_origin` is
+  unreliable on dim scenes (the refined origins scored *lower* on a
+  centre/ring-contrast check than the unrefined one). Not changed; worth a look.
+- HDR items can't be saved as `.lfp` (no RAW); packages include the `.NPY`.
+
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
-2. ~~Exposure bracketing~~ (done, above), then **merge into a refocusable HDR light
-   field** (merge the RAWs before refocus; the frames share calibration and
-   framing, and `item.json` `bracket` + the `.TXT` shutter/gain give the exact
-   exposure ratios).
+2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
 4. Remote zoom slider (`rfitamron az` or the existing `protocol.set_zoom`).
 5. Time-lapse: interval capture plus auto-import, driven from Studio.

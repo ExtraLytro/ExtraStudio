@@ -248,6 +248,9 @@ def living_picture(lf, edits, path, title="Living picture", n=12, up=None, progr
 
 def save_lfp(item, path):
     from extralytro import formats
+    if item.file("RAW") is None:
+        raise ValueError("This is an HDR merge, which has no camera RAW to put in a .lfp. "
+                         "Export images, or a package (which includes the HDR frame).")
     raw = open(item.raw, "rb").read()
     txt = json.load(open(item.txt, encoding="utf-8", errors="replace"))
     formats.write_lfp(path, raw, txt)
@@ -257,7 +260,7 @@ def save_lfp(item, path):
 def save_package(lf, item, edits, view, path, progress=None):
     """Zip with everything needed to re-render or analyse the light field."""
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for ext in ("RAW", "TXT", "JPG", "STK", "INF"):
+        for ext in ("RAW", "NPY", "GRID.json", "TXT", "JPG", "STK", "INF"):
             p = item.file(ext) if item else None
             if p:
                 z.write(p, "original/" + os.path.basename(p))

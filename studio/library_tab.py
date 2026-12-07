@@ -87,7 +87,9 @@ class LibraryTab(QWidget):
             icon = QIcon(it.thumb) if it.thumb else QIcon(ph)
             star = "★ " if it.meta.get("liked") else ""
             what = KIND_LABEL.get(it.kind, it.kind)
-            if br:
+            if it.meta.get("hdr"):
+                what = f"HDR light field · +{it.meta['hdr'].get('added_stops', 0):.1f} stops"
+            elif br:
                 ev = br.get("ev", 0)
                 what = (f"Bracket {br.get('index', 0) + 1}/{br.get('count', '?')} · "
                         + ("0 EV" if not ev else f"{ev:+.2g} EV"))
@@ -111,6 +113,9 @@ class LibraryTab(QWidget):
         a_rename = m.addAction("Rename…")
         a_show = m.addAction("Show in Explorer")
         a_cache = m.addAction("Clear decoded cache")
+        a_hdr = m.addAction("Merge to HDR")
+        a_hdr.setToolTip("Merge an exposure bracket into one HDR light field "
+                         "(select any photo of the bracket)")
         m.addSeparator()
         a_del = m.addAction("Remove from library…")
         a = m.exec(self.grid.mapToGlobal(pos))
@@ -129,6 +134,8 @@ class LibraryTab(QWidget):
                 self.refresh()
         elif a == a_show:
             os.startfile(items[0].path) if hasattr(os, "startfile") else None
+        elif a == a_hdr:
+            self.merge_hdr(items)
         elif a == a_cache:
             import shutil
             for it in items:
@@ -142,6 +149,35 @@ class LibraryTab(QWidget):
                 for it in items:
                     self.library.delete(it)
                 self.refresh()
+
+    def merge_hdr(self, items):
+        frames = self.library.bracket_set(items)
+        if len(frames) < 2:
+            QMessageBox.information(self, "Merge to HDR", "Select a photo from an exposure "
+                                    "bracket (Camera tab → Exposure → Bracket), or two or "
+                                    "more light fields of the same scene shot at different "
+                                    "exposures.")
+            return
+        names = ", ".join(f.stem for f in frames)
+        self.status.emit(f"Merging {len(frames)} frames to HDR: {names}")
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+
+        def done(item):
+            self.progress.setVisible(False)
+            self.progress.setRange(0, 100)
+            h = item.meta.get("hdr", {})
+            self.status.emit(f"HDR ready: {item.name} (frames at "
+                             + ", ".join(f"{e:+.2f}" for e in h.get("ev", [])) + " EV)")
+            self.refresh()
+
+        def err(msg):
+            self.progress.setVisible(False)
+            self.progress.setRange(0, 100)
+            QMessageBox.warning(self, "Merge to HDR", msg)
+
+        run_task(self.library.merge_hdr, frames, on_done=done, on_error=err,
+                 on_progress=lambda p: self.status.emit(str(p)))
 
     # -- import -----------------------------------------------------------
     def _import(self, paths):
