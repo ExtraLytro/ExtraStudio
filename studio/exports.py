@@ -208,7 +208,7 @@ flex-direction:column;align-items:center;min-height:100vh;justify-content:center
 #w img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .25s}
 #w img.on{opacity:1}#w:before{content:"";display:block;padding-top:%AR%%}
 p{opacity:.6}</style></head><body><div id="w">%IMGS%</div>
-<p>Click to refocus &middot; made with ExtraLytro Studio</p><script>
+<p>Click to refocus &middot; made with ExtraStudio</p><script>
 const M=%MAP%,MW=%MW%,MH=%MH%,imgs=[...document.querySelectorAll('#w img')];let cur=%START%;
 function show(k){imgs[cur].classList.remove('on');cur=k;imgs[k].classList.add('on')}
 function go(t){const s=t>cur?1:-1;const step=()=>{if(cur!==t){show(cur+s);setTimeout(step,40)}};step()}

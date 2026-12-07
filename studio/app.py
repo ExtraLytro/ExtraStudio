@@ -1,9 +1,10 @@
-"""ExtraLytro Studio — main window."""
+"""ExtraStudio — main window."""
 from __future__ import annotations
+import os
 import sys
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QAction, QPalette, QColor, QFont
+from PySide6.QtGui import QAction, QPalette, QColor, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                                QHBoxLayout, QLineEdit, QPushButton, QPlainTextEdit, QLabel,
                                QComboBox, QMessageBox)
@@ -13,7 +14,9 @@ from .library_tab import LibraryTab
 from .camera_tab import CameraTab
 from .editor import Editor
 
-APP_NAME = "ExtraLytro Studio"
+APP_NAME = "ExtraStudio"
+BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
+AMBER = QColor(0xE9, 0xA2, 0x3B)        # brand accent (assets/brand/BRAND.md)
 VERSION = "0.1.0"
 
 
@@ -164,7 +167,7 @@ def _dark(app):
     for role, c in ((QPalette.Window, base), (QPalette.WindowText, text),
                     (QPalette.Base, QColor(24, 25, 27)), (QPalette.AlternateBase, base),
                     (QPalette.Text, text), (QPalette.Button, QColor(45, 46, 50)),
-                    (QPalette.ButtonText, text), (QPalette.Highlight, QColor(230, 130, 40)),
+                    (QPalette.ButtonText, text), (QPalette.Highlight, AMBER),
                     (QPalette.HighlightedText, Qt.black), (QPalette.ToolTipBase, base),
                     (QPalette.ToolTipText, text)):
         p.setColor(role, c)
@@ -173,11 +176,34 @@ def _dark(app):
     app.setPalette(p)
 
 
+def app_icon():
+    """The ExtraStudio icon at every size Qt may ask for."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        path = os.path.join(BRAND_DIR, "png", f"icon-{size}.png")
+        if os.path.exists(path):
+            icon.addFile(path)
+    return icon
+
+
+def _set_windows_app_id():
+    """Give the taskbar our own icon and grouping instead of python.exe's."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ExtraLytro.ExtraStudio")
+    except (AttributeError, OSError):
+        pass
+
+
 def main():
     from PIL import ImageFile
     ImageFile.LOAD_TRUNCATED_IMAGES = True      # some camera JPGs end early
+    _set_windows_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setWindowIcon(app_icon())
     _dark(app)
     w = MainWindow()
     w.show()

@@ -29,3 +29,6 @@ extralytro-studio = "studio.app:main"
 
 [tool.setuptools]
 packages = ["studio", "extralytro"]
+
+[tool.setuptools.package-data]
+studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg"]
