@@ -43,6 +43,17 @@ CHUNK = 65536
 MAX_CHUNKS = 256           # the chunk index is one CDB byte: files up to 16 MiB
 READ_RETRIES = 2           # retries for a read that times out (errno 121)
 READ_RETRY_PAUSE = 1.0
+# Windows errors meaning our handle no longer reaches the camera: 55 "device no
+# longer available" (seen 2026-12-07: the camera re-enumerated on USB, about once
+# in ~20 viewfinder round-trips, during a lens move), 1167 "device not
+# connected", 6 "invalid handle".
+GONE_ERRNOS = (55, 1167, 6)
+REOPEN_TIMEOUT = 10.0      # s to wait for the camera to come back
+
+
+class DeviceReset(ConnectionError):
+    """The camera's USB connection reset and was reopened. The command that hit
+    the reset may or may not have run; repeat it only if that is harmless."""
 # The console prompt is "MON>" / "MON >" or the shell's folder, e.g. "\DCIM>".
 # A listing line ends in "<DIR>", so the prompt must be a whole line of its own.
 PROMPT_RE = re.compile(r"(?:^|[\r\n])(?:MON ?|[A-Za-z]?:?\\[^\r\n<>]*)>\s*$")
@@ -238,9 +249,11 @@ class LytroUSBClient:
 
     def __init__(self, backend=None, **_ignored):
         self._backend = backend
+        self._own_backend = backend is None      # we opened it, so we can reopen it
         self._lock = threading.RLock()
         self._serial = None
         self._unlocked = False
+        self._reopening = False
 
     def connect(self):
         if self._backend is None:
@@ -268,10 +281,40 @@ class LytroUSBClient:
             try:
                 return self._backend.scsi(c, direction, *a, **k)
             except OSError as e:
+                if e.errno in GONE_ERRNOS and self._own_backend and not self._reopening:
+                    self._reopen()
+                    raise DeviceReset("the camera's USB connection reset; reconnected, "
+                                      "but the last command may not have run") from e
                 if direction != DATA_IN or e.errno != 121 or attempt == READ_RETRIES:
                     raise
                 log.warning("usb read timed out (camera busy?); retrying")
                 time.sleep(READ_RETRY_PAUSE)
+
+    def _reopen(self):
+        """Open the camera afresh (and unlock it again if it was unlocked)."""
+        log.warning("usb handle lost (camera re-enumerated?); reopening")
+        self._reopening = True
+        try:
+            try:
+                self._backend.close()
+            except Exception:             # noqa: BLE001
+                pass
+            self._backend = None
+            end = time.monotonic() + REOPEN_TIMEOUT
+            while True:
+                time.sleep(1.0)
+                try:
+                    self._backend = open_backend()
+                    break
+                except Exception:         # noqa: BLE001
+                    if time.monotonic() > end:
+                        raise ConnectionError("the camera's USB connection reset and it "
+                                              "did not come back; reconnect it") from None
+            if self._unlocked:
+                self._serial = None
+                self.unlock()
+        finally:
+            self._reopening = False
 
     def _read_stream(self) -> bytes:
         with self._lock:

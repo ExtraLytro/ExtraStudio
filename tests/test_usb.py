@@ -250,6 +250,56 @@ def test_command_send_timeout_is_not_retried():
     raise AssertionError("a failed command send must surface, not be resent")
 
 
+class _Vanishing(FakeBackend):
+    """The handle dies (errno 55) on the next command, like a USB re-enumeration."""
+    dead = False
+
+    def scsi(self, c, direction, data=b"", length=0):
+        if self.dead:
+            raise OSError(55, "SCSI pass-through failed")
+        return super().scsi(c, direction, data, length)
+
+
+def test_lost_handle_reopens_unlocks_and_reports_reset():
+    old_be = _Vanishing()
+    new_be = FakeBackend()
+    cam = U.LytroUSBClient()                         # opened its own backend: Studio's case
+    cam._backend = old_be
+    cam.unlock()
+    old_be.dead = True
+    real_open = U.open_backend
+    U.open_backend = lambda: new_be
+    sleep = U.time.sleep
+    U.time.sleep = lambda s: None
+    try:
+        try:
+            cam.shell("rfitamron af 900")
+            raise AssertionError("expected DeviceReset")
+        except U.DeviceReset:
+            pass
+        assert new_be.unlocked                       # reopened and unlocked again
+        assert "rfitamron af 900" not in new_be.sent # the command itself is not resent
+        cam.shell("rfibat")                          # and the client works again
+        assert new_be.sent[-1] == "rfibat"
+    finally:
+        U.open_backend = real_open
+        U.time.sleep = sleep
+
+
+def test_lost_handle_on_injected_backend_just_raises():
+    be = _Vanishing()
+    cam = U.LytroUSBClient(be).connect()
+    be.dead = True
+    try:
+        cam.shell("rfibat")
+    except U.DeviceReset:
+        raise AssertionError("an injected backend can't be reopened")
+    except OSError as e:
+        assert e.errno == 55
+        return
+    raise AssertionError("expected the OSError")
+
+
 def test_safety_applies_over_usb():
     cam, be = _cam()
     try:

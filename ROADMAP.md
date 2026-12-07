@@ -298,7 +298,28 @@ Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
 2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
-4. Remote zoom slider (`rfitamron az` or the existing `protocol.set_zoom`).
+4. ~~Remote zoom slider~~ **Done 2026-12-07, verified on the camera over USB**
+   (`extralytro/lens.py`; Camera tab → Lens: Zoom wide↔tele, Focus far↔near).
+   `rfitamron az|af <step>` moves the motors (929→860 in < 1.5 s; full 982→100
+   fine) but only in the viewfinder: on the USB screen the lens driver is
+   unpowered, so moves are wrapped in `rfiusb 0`/`rfiusb 1` like a capture.
+   Lower zoom steps are tele (100 ≈ 8×), 982 is wide. **Zoom alone blurs the
+   shot**: the camera keeps focus on an infinity curve tied to zoom, which is the
+   first focus entry per zoom in the factory `C:\T1CALIB\MLACALIBRATION.TXT`
+   (860→706, 982→595; matches the library's photos with infinity lambda ~5).
+   Zoom 860 with focus left at 608: infinity lambda −21, blurred at every
+   refocus; with focus 706: 4.5, sharp. So zoom moves focus to the interpolated
+   infinity focus; the Focus slider then spans the calibrated focus positions at
+   that zoom. Studio fetches the calibration file once per camera (21 KB) into
+   `<library>/_calibration/<serial>/`. At 8× the refocus range is narrow: a
+   shelf ~2 m away was sharp at focus 830 (far) and blurred at 1034. The capture
+   itself nudges focus by ~5–20 steps (706→701, 830→848), as it always does.
+   **USB reset seen once**: during a Studio focus move the camera re-enumerated
+   on USB (Windows errno 55, new LastArrivalDate) and the handle died; 5 scripted
+   moves and ~20 viewfinder round-trips didn't reproduce it. The USB client now
+   reopens and unlocks the camera on errno 55/1167/6 and raises `DeviceReset`;
+   lens moves (absolute, so harmless to repeat) run once more, nothing else is
+   repeated. Not tried over Wi-Fi (`protocol.set_zoom` is the app's Wi-Fi zoom).
 5. ~~Time-lapse: interval capture plus auto-import, driven from Studio.~~ Built
    and **run on the camera 2026-12-07** over USB. Camera tab → Time-lapse: every
    30 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot

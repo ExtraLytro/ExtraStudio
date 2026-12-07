@@ -11,9 +11,10 @@ from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
-                               QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox)
+                               QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox,
+                               QScrollArea)
 
-from extralytro import camops, formats, hotpixel, protocol as P
+from extralytro import camops, formats, hotpixel, lens, protocol as P
 from extralytro import capture as capmod
 from extralytro import shooting as S
 from . import timelapse as TL
@@ -106,6 +107,27 @@ def job_hot_pixels(cam, calib_dir, serial, progress=None):
             os.remove(tmp)
         except OSError:
             pass
+
+
+def job_lens(cam, calib_dir, serial, progress=None):
+    """The camera's lens table (fetching C:\\T1CALIB\\MLACALIBRATION.TXT, 21 KB,
+    once) and the current (zoom, focus). Table None: the camera has no file."""
+    path = os.path.join(calib_dir, serial, "MLACALIBRATION.TXT")
+    table = lens.load_table(path)
+    if table is None:
+        status, n = camops.fetch(cam, lens.CALIB_PATH, path)
+        if status == "FAIL":
+            raise RuntimeError("could not download the lens calibration")
+        table = lens.load_table(path) if n else None
+    return table, lens.state(cam)
+
+
+def job_set_zoom(cam, table, zoom, progress=None):
+    return lens.set_zoom(cam, table, zoom, progress=progress)
+
+
+def job_set_focus(cam, table, focus, zoom, progress=None):
+    return zoom, lens.set_focus(cam, table, focus, zoom=zoom)
 
 
 BATTERY_POLL_MS = 120_000       # battery check while connected (keep-awake guard)
@@ -478,6 +500,35 @@ class CameraTab(QWidget):
         self._tl_tick.setInterval(1000)
         self._tl_tick.timeout.connect(self._timelapse_tick)
 
+        lensbox = QGroupBox("Lens")
+        lf = QFormLayout(lensbox)
+        self.zoom = QSlider(Qt.Horizontal)
+        self.zoom.setEnabled(False)
+        self.zoom.setToolTip(
+            "Optical zoom: wide on the left, telephoto on the right. The camera refocuses "
+            "to its usual range for the new zoom (light fields are refocused later).")
+        self.zoom_label = QLabel("–")
+        self.focus = QSlider(Qt.Horizontal)
+        self.focus.setEnabled(False)
+        self.focus.setToolTip(
+            "Where the refocus range sits: far (the camera's default, from infinity) "
+            "on the left, near on the right. At long zoom, move it right for subjects "
+            "a few metres away. Resets to far when you zoom.")
+        lf.addRow("Zoom:", self.zoom)
+        lf.addRow("Focus:", self.focus)
+        lf.addRow("", self.zoom_label)
+        self.lens_table = None
+        self._zoom_busy = False
+        self._zoom_apply = QTimer(self)
+        self._zoom_apply.setSingleShot(True)
+        self._zoom_apply.setInterval(400)
+        self._zoom_apply.timeout.connect(self._apply_zoom)
+        self.zoom.valueChanged.connect(self._zoom_moved)
+        self.zoom.sliderReleased.connect(self._zoom_apply.start)
+        self.lens_pos = (None, None)
+        self.focus.valueChanged.connect(self._focus_moved)
+        self.focus.sliderReleased.connect(self._zoom_apply.start)
+
         actions = QGroupBox("Actions")
         av = QVBoxLayout(actions)
         self.btn_refresh = QPushButton("Refresh list")
@@ -509,6 +560,7 @@ class CameraTab(QWidget):
         lv.addWidget(info_box)
         lv.addWidget(expo)
         lv.addWidget(tlbox)
+        lv.addWidget(lensbox)
         lv.addWidget(actions)
         self.live_label = QLabel()
         self.live_label.setMinimumHeight(0)
@@ -525,8 +577,13 @@ class CameraTab(QWidget):
         self.grid.itemDoubleClicked.connect(self.preview)
         self.grid.setToolTip("Double-click a photo for a larger preview")
 
+        scroll = QScrollArea()            # the controls outgrow small windows
+        scroll.setWidget(left)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         split = QSplitter()
-        split.addWidget(left)
+        split.addWidget(scroll)
         split.addWidget(self.grid)
         split.setStretchFactor(1, 1)
         split.setSizes([280, 900])
@@ -551,6 +608,9 @@ class CameraTab(QWidget):
                   self.btn_delete, self.btn_shoot, self.btn_live):
             b.setEnabled(on and not busy)
         self.btn_tl.setEnabled(on)
+        lens_ok = on and not busy and self.lens_table is not None and not self._zoom_busy
+        self.zoom.setEnabled(lens_ok)
+        self.focus.setEnabled(lens_ok and self.lens_pos[0] is not None)
 
     def say(self, msg):
         self.log.appendPlainText(str(msg))
@@ -649,6 +709,10 @@ class CameraTab(QWidget):
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
             self.refresh()
             serial = info.get("serial", "")
+            if serial:
+                self.session.submit(job_lens, self.library.calibration_dir, serial,
+                                    on_done=self._show_lens,
+                                    on_error=lambda m: self.say("Lens: " + m))
             if serial and hotpixel.for_serial(serial) is None:
                 self.session.submit(job_hot_pixels, self.library.calibration_dir, serial,
                                     on_done=self._show_hot_pixels, on_progress=self._prog,
@@ -661,6 +725,103 @@ class CameraTab(QWidget):
 
         self.session.submit(job_connect, self.mode.currentText(), self.host.text().strip(),
                             on_done=done, on_error=err, on_progress=self._prog)
+
+    # -- lens ----------------------------------------------------------
+    def _show_lens(self, res):
+        table, (z, f) = res
+        self.lens_table = table
+        if table is None:
+            self.zoom_label.setText("no lens calibration on this camera")
+            self._set_enabled(True)
+            return
+        lo, hi = table.zoom_range
+        self.zoom.blockSignals(True)
+        self.zoom.setRange(lo, hi)
+        self.zoom.setSingleStep(5)
+        self.zoom.setPageStep(50)
+        if z is not None:
+            self.zoom.setValue(self._zoom_to_slider(z))
+        self.zoom.blockSignals(False)
+        self._set_lens_pos(z, f)
+        self._set_enabled(True)
+
+    def _zoom_to_slider(self, z):      # wide (high step) on the left
+        lo, hi = self.lens_table.zoom_range
+        return lo + hi - int(z)
+
+    def _set_lens_pos(self, z, f):
+        """The lens reached (zoom, focus): labels and the focus slider's range."""
+        self.lens_pos = (z, f)
+        if z is not None and self.lens_table is not None:
+            lo, hi = self.lens_table.focus_range(z)
+            self.focus.blockSignals(True)
+            self.focus.setRange(lo, hi)
+            self.focus.setSingleStep(5)
+            self.focus.setPageStep(max(5, (hi - lo) // 8))
+            if f is not None:
+                self.focus.setValue(int(f))
+            self.focus.blockSignals(False)
+        self._show_zoom(z, f)
+
+    def _show_zoom(self, z, f=None, pending=False):
+        if z is None:
+            self.zoom_label.setText("position unknown")
+            return
+        lo, hi = self.lens_table.zoom_range
+        end = " (wide end)" if z >= hi else " (telephoto end)" if z <= lo else ""
+        txt = f"step {z}{end}" + (f", focus {f}" if f is not None else "")
+        if f is not None and self.lens_table is not None:
+            inf = self.lens_table.infinity_focus(z)
+            near = self.lens_table.focus_range(z)[1]
+            txt += " (far)" if abs(f - inf) <= 3 else " (near)" if f >= near - 3 else ""
+        self.zoom_label.setText(txt + (" …" if pending else ""))
+
+    def _zoom_moved(self, v):
+        if self.lens_table is None:
+            return
+        self._show_zoom(self._zoom_to_slider(v), pending=True)
+        if not self.zoom.isSliderDown():
+            self._zoom_apply.start()      # keyboard / click: apply after a pause
+
+    def _focus_moved(self, v):
+        if self.lens_table is None or self.lens_pos[0] is None:
+            return
+        self._show_zoom(self.lens_pos[0], v, pending=True)
+        if not self.focus.isSliderDown():
+            self._zoom_apply.start()
+
+    def _apply_zoom(self):
+        """Move the lens to what the sliders say: zoom first (which resets focus to
+        far), otherwise focus."""
+        if self.lens_table is None or self._zoom_busy or self.session.cam is None:
+            return
+        target = self._zoom_to_slider(self.zoom.value())
+        if target == self.lens_pos[0]:
+            if self.focus.value() == self.lens_pos[1]:
+                return
+            job = (job_set_focus, self.lens_table, self.focus.value(), target)
+        else:
+            job = (job_set_zoom, self.lens_table, target)
+        self._zoom_busy = True
+        self._set_enabled(True)
+
+        def done(res):
+            self._zoom_busy = False
+            z, f = res
+            zoomed = z != self.lens_pos[0]
+            self._set_lens_pos(z, f)
+            self.say(f"Zoomed to step {z} (focus {f})." if zoomed else f"Focus at step {f}.")
+            self._set_enabled(True)
+            if self._zoom_to_slider(self.zoom.value()) != z or (
+                    not zoomed and self.focus.value() != f):     # moved again meanwhile
+                self._zoom_apply.start()
+
+        def failed(msg):
+            self._zoom_busy = False
+            self.say("Zoom: " + msg)
+            self._set_enabled(True)
+
+        self.session.submit(*job, on_done=done, on_error=failed, on_progress=self._prog)
 
     def _show_hot_pixels(self, n):
         if n is None:
