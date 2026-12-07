@@ -427,7 +427,17 @@ Planned features, in order:
    (a live dark frame per shot) is still untested.
 
 Nice to have:
-- A read-only settings browser.
+- ~~A read-only settings browser.~~ **Done 2026-12-07**: Camera tab →
+  "Camera settings…" (`extralytro/settingsdb.py`, `studio/settings_dialog.py`).
+  It sends only `rfisettings` and downloads `B:\SETTINGS.TXT`, `USER.TXT` and
+  `STATE.TXT`; each live value is shown with the file it is saved in, a meaning
+  where known, and notes for anything odd: changed in RAM but not saved yet, in
+  a file but not in RAM, in RAM only, or duplicated. Filter, "only entries with
+  notes", JSON export; `ShareModePassphrase` and `ManualAuthToken` are masked
+  unless "Show secrets" is ticked (also in the export). Verified on the F01: 42
+  settings (23 SETTINGS, 11 USER, 7 STATE). The one flag is a stray RAM-only
+  duplicate `EnableManualControls: 0` (an int; the real entry is the bool in
+  USER.TXT). The files are clean, so it should go at the next reboot.
 - A status message on the camera's screen via Lua `rfi.layer.*`.
 - Remote button presses via `rfi.input.btn`.
 
@@ -443,7 +453,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |
-| 7. Map the settings DB | The read-only settings browser above is its first step |
+| 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
 | 8. Dark-frame / flat-field pipeline into decode and SR | Item 6 of the plan above. It also needs decode/SR support for dark-frame and flat-field correction. |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |

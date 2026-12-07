@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox,
                                QScrollArea)
 
-from extralytro import camops, formats, hotpixel, lens, protocol as P
+from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as P
 from extralytro import capture as capmod
 from extralytro import shooting as S
 from . import timelapse as TL
@@ -154,6 +154,11 @@ def job_status(cam, progress=None):
     except Exception:                     # noqa: BLE001
         st["free"] = None
     return st
+
+
+def job_settings(cam, progress=None):
+    """The settings DB and its files, read-only (extralytro.settingsdb)."""
+    return settingsdb.read(cam)[0]
 
 
 def job_list(cam, progress=None):
@@ -591,10 +596,13 @@ class CameraTab(QWidget):
         self.btn_delete = QPushButton("Delete selected from camera…")
         self.btn_shoot = QPushButton("Take a picture")
         self.btn_live = QPushButton("Live view (experimental)")
+        self.btn_settings = QPushButton("Camera settings…")
+        self.btn_settings.setToolTip("Browse the camera's settings database (read-only)")
         self.chk_autoimport = QCheckBox("Import after shooting")
         self.chk_autoimport.setChecked(True)
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
-                  self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live):
+                  self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live,
+                  self.btn_settings):
             av.addWidget(b)
         av.addStretch(1)
         self.btn_refresh.clicked.connect(self.refresh)
@@ -606,6 +614,8 @@ class CameraTab(QWidget):
         self.btn_shoot.clicked.connect(self.shoot)
         self._exposure_changed()
         self.btn_live.clicked.connect(self.toggle_live)
+        self.btn_settings.clicked.connect(self.show_settings)
+        self.settings_dialog = None
 
         left = QWidget()
         lv = QVBoxLayout(left)
@@ -658,7 +668,7 @@ class CameraTab(QWidget):
     def _set_enabled(self, on):
         busy = self.tl is not None and not self.tl.stopped    # a time-lapse owns the camera
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
-                  self.btn_delete, self.btn_shoot, self.btn_live):
+                  self.btn_delete, self.btn_shoot, self.btn_live, self.btn_settings):
             b.setEnabled(on and not busy)
         self.btn_tl.setEnabled(on)
         lens_ok = on and not busy and self.lens_table is not None and not self._zoom_busy
@@ -1242,6 +1252,23 @@ class CameraTab(QWidget):
                 self._err(f"Could not start ffmpeg: {e}")
 
         self.session.submit(job_liveview, True, on_done=started, on_error=self._err)
+
+    def show_settings(self):
+        from .settings_dialog import SettingsDialog
+        if self.settings_dialog is None:
+            self.settings_dialog = SettingsDialog(refresh=self._read_settings, parent=self)
+        self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self._read_settings()
+
+    def _read_settings(self):
+        dlg = self.settings_dialog
+
+        def done(settings):
+            dlg.show_settings(settings)
+            self.say(f"Read {len(settings)} camera settings")
+
+        self.session.submit(job_settings, on_done=done, on_error=dlg.show_error)
 
     def run_on_camera(self, fn, *a, **k):
         """Used by the console tab."""
