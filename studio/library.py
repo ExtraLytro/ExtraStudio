@@ -262,9 +262,15 @@ class Library:
             item.meta.setdefault("title", f"Dark frame ({item.stem})")
             item.meta["dark"] = True
             item.save_meta()
-            photo, dark = self.find(serial, folder, f"IMG_{num - 1:04d}"), item
+            # a bracket's dark frames come after the whole bracket, maybe in a new
+            # camera folder: they say whose they are ("folder/stem")
+            of = item.meta.get("dark_of") or f"{folder}/IMG_{num - 1:04d}"
+            pfolder, _, pstem = of.rpartition("/")
+            photo, dark = self.find(serial, pfolder or folder, pstem), item
         else:
             photo, dark = item, self.find(serial, folder, f"IMG_{num + 1:04d}")
+            if dark is not None and dark.meta.get("dark_of") not in (None, f"{folder}/{item.stem}"):
+                dark = None
         if photo is None or dark is None or not dark.meta.get("dark") or dark.meta.get("dark_for"):
             return None
         if photo.meta.get("dark") or not photo.txt or photo.meta.get("kind") != "raw":

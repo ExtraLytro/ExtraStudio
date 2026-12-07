@@ -107,18 +107,8 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
             hot_pixels = None
         if dark == "auto":
             dark = darkframe.path_for(raw_path)
-        if dark:
-            dk = _read_bayer(dark, order)
-            level = darkframe.level_map(dk)
-            live = darkframe.hot_pixels(dk, level)
-            bayer = darkframe.correct(bayer, level, cc.black if cc is not None else 168.0)
-            extra = live if hot_pixels is None else np.setdiff1d(live, hot_pixels)
-            dark_info = dict(darkframe.summary(level), hot=int(len(extra)), path=os.path.basename(dark))
-            repair = extra if hot_pixels is None else np.union1d(hot_pixels, extra)
-        else:
-            repair = hot_pixels
-        if repair is not None and len(repair):
-            bayer = hotpixel.repair(bayer, repair.astype(np.uint32))
+        bayer, dark_info = darkframe.prepare(bayer, cc.black if cc is not None else 168.0,
+                                             hot_pixels, dark, order)
 
     grid = calib.to_gridspec(samples=samples)
     fixed = hdr_grid(raw_path) if hdr else None
@@ -145,12 +135,6 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr,
                    hot=0 if hdr or hot_pixels is None else len(hot_pixels), dark=dark_info)
 
-
-def _read_bayer(raw_path, order="msb"):
-    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
-    data = open(raw_path, "rb").read()[:need]
-    b = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
-    return b.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
 
 
 def auto_hot_pixels(txt_path):

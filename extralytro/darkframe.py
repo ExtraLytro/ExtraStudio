@@ -124,6 +124,40 @@ def correct(bayer: np.ndarray, level: np.ndarray, black: float) -> np.ndarray:
     return np.asarray(bayer, np.float32) - level + np.float32(black)
 
 
+def read_bayer(raw_path, order="msb") -> np.ndarray:
+    """A camera .RAW as a (H, W) float32 Bayer frame."""
+    from . import rawfmt
+    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
+    with open(raw_path, "rb") as f:
+        data = f.read()[:need]
+    b = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
+    return b.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+
+
+def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb"):
+    """The cleanup every decoder applies to a sensor frame before anything else:
+    with a dark frame, its smoothed level replaces the nominal `black` and its
+    own hot pixels are repaired too; the factory hot pixels always are.
+    Returns (bayer float32, info dict or None)."""
+    from . import hotpixel
+    bayer = np.asarray(bayer, np.float32)
+    if factory_hot is not None and not len(factory_hot):
+        factory_hot = None
+    info = None
+    repair = factory_hot
+    if dark_path:
+        dk = read_bayer(dark_path, order)
+        level = level_map(dk)
+        live = hot_pixels(dk, level)
+        bayer = correct(bayer, level, black)
+        extra = live if factory_hot is None else np.setdiff1d(live, factory_hot)
+        info = dict(summary(level), hot=int(len(extra)), path=os.path.basename(dark_path))
+        repair = extra if factory_hot is None else np.union1d(factory_hot, extra)
+    if repair is not None and len(repair):
+        bayer = hotpixel.repair(bayer, np.asarray(repair, np.uint32))
+    return bayer, info
+
+
 def summary(level: np.ndarray) -> dict:
     """Per-channel medians and the spread of the level map, for the UI/logs."""
     ch = [float(np.median(level[i::2, j::2])) for i in (0, 1) for j in (0, 1)]

@@ -299,18 +299,13 @@ def job_shoot(cam, exposure=None, journal=None, dark=False, progress=None):
     new = _new_captures(cam, since, before)
     if not (dark and new and new[-1].is_lightfield):
         return new
-    ex, why = dark_exposure(cam, new[-1])
-    if ex is None:
-        progress(f"No dark frame: {why}")
-        return new
-    progress(f"Shooting a dark frame ({ex.describe()}, shutter closed)…")
-    before |= {c.key for c in new}
-    capmod.dark_frame(cam, ex, journal=journal, settle=3.0)
-    return new + _new_captures(cam, camops.folders(cam)[-1], before)
+    return new + [d for d, _ in shoot_darks(cam, new[-1:], journal, progress)]
 
 
-def job_bracket(cam, base, count, step, journal=None, progress=None):
-    """Shoot a bracket; returns (new captures in shooting order, frame info)."""
+def job_bracket(cam, base, count, step, journal=None, dark=False, progress=None):
+    """Shoot a bracket; returns (new captures in shooting order, frame info,
+    dark frames as [(capture, photo stem)]). With `dark`, a dark frame per
+    photo is shot after the whole bracket, each at its photo's exposure."""
     since = camops.folders(cam)[-1]
     before = {c.key for c in camops.list_captures(cam, since)}
     offsets = S.bracket_offsets(count, step)
@@ -322,7 +317,54 @@ def job_bracket(cam, base, count, step, journal=None, progress=None):
         if len(new) >= len(frames) and all(c.is_lightfield for c in new):
             break
         time.sleep(1.5)
-    return new, frames
+    return new, frames, (shoot_darks(cam, new, journal, progress) if dark else [])
+
+
+def shoot_darks(cam, photos, journal=None, progress=None):
+    """A dark frame for each photo, at its own shutter and ISO (read from its
+    .TXT). Returns [(dark capture, photo key "folder/stem")]; a photo the camera
+    can't repeat manually gets none. A failure (e.g. a USB reset) ends the dark
+    frames but keeps what was shot."""
+    progress = progress or (lambda *_: None)
+    out = []
+    try:
+        return _shoot_darks(cam, photos, journal, progress, out)
+    except Exception as e:                # noqa: BLE001
+        _clear_flag_quietly(cam)
+        progress(f"Dark frames stopped: {e}")
+        return out
+
+
+def _clear_flag_quietly(cam):
+    try:
+        capmod.clear_dark_flag(cam)
+    except Exception:                     # noqa: BLE001 - cleared again on connect
+        pass
+
+
+def _shoot_darks(cam, photos, journal, progress, out):
+    for i, ph in enumerate(sorted(photos, key=lambda c: c.key)):
+        if not ph.is_lightfield:
+            continue
+        ex, why = dark_exposure(cam, ph)
+        if ex is None:
+            progress(f"{ph.stem}: no dark frame ({why})")
+            continue
+        progress(f"Dark frame {i + 1}/{len(photos)} for {ph.stem} ({ex.describe()})…")
+        try:
+            since = camops.folders(cam)[-1]
+            before = {c.key for c in camops.list_captures(cam, since)}
+            capmod.dark_frame(cam, ex, journal=journal, settle=3.0)
+            got = _new_captures(cam, since, before)
+        except Exception as e:            # noqa: BLE001 - the photos are safe; stop here
+            _clear_flag_quietly(cam)
+            progress(f"Dark frames stopped at {ph.stem}: {e}")
+            break
+        if len(got) == 1:
+            out.append((got[0], ph.key))
+        else:
+            progress(f"{ph.stem}: expected one dark frame, found {[c.stem for c in got]}")
+    return out
 
 
 def bracket_meta(new, frames, when):
@@ -545,13 +587,14 @@ class CameraTab(QWidget):
         ef.addRow("ND filter:", self.exp_nd)
         ef.addRow("Bracket:", self.exp_bracket)
         ef.addRow("Bracket step:", self.exp_step)
-        self.chk_dark = QCheckBox("Dark frame after each picture")
+        self.chk_dark = QCheckBox("Dark frames (shutter closed, same exposure)")
         self.chk_dark.setToolTip(
             "Right after the picture the camera takes a second one at the same shutter "
             "and ISO with its shutter kept closed (no lens cap needed). Decoding then "
             "uses the real black level of that exposure, per colour channel, and "
             "repairs the extra hot pixels of long exposures. Worth it for long or "
-            "high-ISO shots in low light; doubles the shooting time. Single pictures only.")
+            "high-ISO shots in low light; doubles the shooting time. Exposure brackets "
+            "get one per frame, shot after the bracket (the HDR merge uses them).")
         self.chk_dark.setChecked(str(self.settings.value("shoot/dark", False)).lower()
                                  in ("true", "1"))
         self.chk_dark.toggled.connect(lambda on: self.settings.setValue("shoot/dark", on))
@@ -1136,7 +1179,7 @@ class CameraTab(QWidget):
         when = time.strftime("%Y-%m-%dT%H:%M:%S")
 
         def done(res):
-            new, frames = res
+            new, frames, darks = res
             evs = ", ".join(f"{f['ev']:+.2g}" for f in frames)
             self.say(f"Bracket: {len(frames)} frames ({evs} EV) → "
                      f"{[c.stem for c in new] or 'no new photos found'}")
@@ -1147,12 +1190,16 @@ class CameraTab(QWidget):
             if new and not meta:
                 self.say("Couldn't match the new photos to the bracket frames one-to-one, "
                          "so they're imported without bracket labels.")
+            if darks:
+                self.say(f"  dark frames: {[d.stem for d, _ in darks]}")
+            for d, stem in darks:
+                meta[d.key] = {"dark_of": stem}       # "folder/stem"
             if new and self.chk_autoimport.isChecked():
-                self.import_caps(new, meta=meta)
+                self.import_caps(new + [d for d, _ in darks], meta=meta)
             self.refresh()
 
         self.session.submit(job_bracket, exp, count, step, exposure_journal(self.serial),
-                            on_done=done, on_error=self._err, on_progress=self._prog)
+                            self.chk_dark.isChecked(), on_done=done, on_error=self._err, on_progress=self._prog)
 
     def shoot_focus_bracket(self):
         if self.lens_table is None:

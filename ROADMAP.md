@@ -450,9 +450,19 @@ Planned features, in order:
    folder as `<stem>.DARK.RAW/.TXT` and hides its own item (kept, so the
    camera copy still counts as imported for delete). The decode cache records
    whether a dark frame was used. First decode +2.5 s. Verified end to end on
-   hardware (auto and manual 1 s ISO 200 pairs). Not done: dark frames for
-   brackets / time-lapses / focus brackets, and a master dark averaged over
-   many frames (would be needed for per-pixel subtraction to pay off).
+   hardware (auto and manual 1 s ISO 200 pairs).
+   **Exposure brackets too** (same checkbox): after the whole bracket, one dark
+   frame per frame at that frame's shutter/ISO; each dark records its photo as
+   `dark_of: "folder/stem"` (the camera may start a new folder mid-session:
+   it did, 103PHOTO → 104PHOTO). The HDR merge (`hdr.load_bayer`) uses each
+   frame's dark frame through the same `darkframe.prepare` as decode. Verified
+   on a 3-frame ISO 800 bracket (1/16, 1/4, 1 s): black shifts of -2..+5
+   levels on the short frames and +7..+15 on the 1 s frame, whose shadows the
+   HDR uses. A USB reset hit mid-run once (camera did not reboot: uptime
+   continuous); dark frames now stop on an error, clear the flag and keep the
+   photos. Not done: dark frames for time-lapses and focus brackets, and a
+   master dark averaged over many frames (needed for per-pixel subtraction to
+   pay off).
 
 Nice to have:
 - ~~A read-only settings browser.~~ **Done 2026-12-07**: Camera tab →
@@ -482,7 +492,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
-| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures (item 6 above): smoothed black level + live hot pixels in decode. Flat-field not started. |
+| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. Flat-field not started. |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 

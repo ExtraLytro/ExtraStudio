@@ -130,6 +130,49 @@ def test_library_refuses_mismatched_dark():
         assert lib.link_dark(lib.find("A1", "103PHOTO", "IMG_0021")) is None   # 0022 absent
 
 
+def test_library_pairs_bracket_darks_by_name():
+    from studio.library import Library
+    with tempfile.TemporaryDirectory() as root:
+        lib = Library(root)
+        for n, sh in ((30, 0.25), (31, 0.5), (32, 1.0)):
+            _capture(lib, f"IMG_00{n}", False, shutter=sh)
+        assert lib.link_dark(lib.find("A1", "103PHOTO", "IMG_0032")) is None
+        for n, (stem, sh) in zip((33, 34, 35), (("IMG_0030", 0.25), ("IMG_0031", 0.5),
+                                               ("IMG_0032", 1.0))):
+            dk = _capture(lib, f"IMG_00{n}", True, shutter=sh)
+            dk.meta["dark_of"] = f"103PHOTO/{stem}"
+            dk.save_meta()
+            got = lib.link_dark(dk)
+            assert got is not None and got.stem == stem
+        assert sorted(i.stem for i in lib.items()) == ["IMG_0030", "IMG_0031", "IMG_0032"]
+        assert lib.find("A1", "103PHOTO", "IMG_0032").meta["dark_frame"] == "IMG_0035"
+
+
+def test_hdr_frames_use_their_dark_frame():
+    from extralytro import hdr, rawfmt
+    with tempfile.TemporaryDirectory() as d:
+        img = np.full((rawfmt.HEIGHT, rawfmt.WIDTH), 300, np.uint16)
+        dark = np.full_like(img, 140)
+        dark[0::2, 1::2] = 150
+        for name, a in (("IMG_0001.RAW", img), ("IMG_0001.DARK.RAW", dark)):
+            open(os.path.join(d, name), "wb").write(rawfmt.pack12(a))
+        txt = os.path.join(d, "IMG_0001.TXT")
+        _txt(txt, False)
+        j = json.load(open(txt))
+        md = j["master"]["picture"]["frameArray"][0]["frame"]["metadata"]
+        md["image"].update({"rawDetails": {"pixelFormat": {"black": {"r": 168, "gr": 168, "gb": 168, "b": 168},
+                                                          "white": {"r": 4095, "gr": 4095, "gb": 4095, "b": 4095}}},
+                            "color": {"whiteBalanceGain": {"r": 1, "gr": 1, "gb": 1, "b": 1},
+                                      "ccmRgbToSrgbArray": [1, 0, 0, 0, 1, 0, 0, 0, 1]}})
+        json.dump(j, open(txt, "w"))
+        b = hdr.load_bayer(os.path.join(d, "IMG_0001.RAW"), txt)
+        assert abs(float(np.median(b[0::2, 0::2])) * (4095 - 168) - 160) < 1    # 300 - 140
+        assert abs(float(np.median(b[0::2, 1::2])) * (4095 - 168) - 150) < 1    # 300 - 150
+        os.remove(os.path.join(d, "IMG_0001.DARK.RAW"))
+        b = hdr.load_bayer(os.path.join(d, "IMG_0001.RAW"), txt)
+        assert abs(float(np.median(b)) * (4095 - 168) - 132) < 1                # 300 - 168
+
+
 class FakeCam:
     transport = "wifi"
 
@@ -154,6 +197,31 @@ def test_dark_flag_always_cleared():
     except IOError:
         pass
     assert cam.cmds[-1] == "rfidarkframe 0"
+
+
+def test_dark_frame_failure_keeps_photos():
+    from studio import camera_tab as CT
+    from extralytro import camops, shooting as S
+    cam = FakeCam()
+    photos = [camops.Capture("103PHOTO", f"IMG_00{n}", {"RAW": 1, "TXT": 1}) for n in (29, 30)]
+    calls = []
+
+    def boom(cam_, ex, journal=None, settle=0):
+        calls.append(ex)
+        raise IOError("the camera's USB connection reset")
+    saved = (CT.dark_exposure, CT.capmod.dark_frame, CT.camops.folders, CT.camops.list_captures)
+    CT.dark_exposure = lambda cam_, cap: (S.Exposure(manual=True, shutter=0.25, iso=800), None)
+    CT.capmod.dark_frame = boom
+    CT.camops.folders = lambda cam_: ["103PHOTO"]
+    CT.camops.list_captures = lambda cam_, since=None: []
+    msgs = []
+    try:
+        out = CT.shoot_darks(cam, photos, progress=msgs.append)
+    finally:
+        CT.dark_exposure, CT.capmod.dark_frame, CT.camops.folders, CT.camops.list_captures = saved
+    assert out == [] and len(calls) == 1                 # stopped after the first failure
+    assert cam.cmds == ["rfidarkframe 0"]                 # flag cleared anyway
+    assert any("stopped" in m for m in msgs)
 
 
 if __name__ == "__main__":

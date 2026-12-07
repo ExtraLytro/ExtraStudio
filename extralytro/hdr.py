@@ -29,7 +29,7 @@ import shutil
 
 import numpy as np
 
-from . import hotpixel, lfp_meta, rawfmt
+from . import darkframe, hotpixel, lfp_meta, rawfmt
 
 CLIP = 0.92          # normalised level treated as (near) clipped
 DARK = 0.015         # below this a value is mostly noise
@@ -37,13 +37,20 @@ GRID_METHOD = "fold"  # calib_refine method behind a .GRID.json sidecar
 
 
 def load_bayer(raw_path, txt_path):
-    """(H, W) float32 linear Bayer in 0..1 (black subtracted, white = 1)."""
+    """(H, W) float32 linear Bayer in 0..1 (black subtracted, white = 1).
+    A frame's live dark frame (<stem>.DARK.RAW, extralytro.darkframe) sets its
+    black level and adds its hot pixels, as in the normal decoder."""
     cc = lfp_meta.parse_color(txt_path)
-    need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
-    data = open(raw_path, "rb").read()[:need]
-    px = rawfmt.unpack12(data)[:rawfmt.WIDTH * rawfmt.HEIGHT]
-    b = _repaired(px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32), txt_path)
+    b, _ = darkframe.prepare(darkframe.read_bayer(raw_path), cc.black,
+                             _factory_hot(txt_path), darkframe.path_for(raw_path))
     return (b - cc.black) / (cc.white - cc.black)
+
+
+def _factory_hot(txt_path):
+    try:
+        return hotpixel.for_serial(lfp_meta.capture_info(txt_path).get("serial"))
+    except Exception:                    # noqa: BLE001
+        return None
 
 
 def _repaired(b, txt_path):
