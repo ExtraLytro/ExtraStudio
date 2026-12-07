@@ -245,8 +245,14 @@ ambiguous.
   and are rebuilt on next open; cached AI upscales of the old decode are deleted
   then (re-run "Upscale" if you used it). HDR `.GRID.json` sidecars now record
   `"method": "fold"`; older ones are ignored.
-- Not done: fitting pitch/scale and rotation too (the small dx tilt), and
-  checking other cameras' metadata offsets (only one camera in the library).
+- Residual across the frame, fitted per photo from 3×3 folds (64 photos):
+  x scale +0.20 px per 1000 px (std 0.09), y scale ≈ 0 (std 0.13), rotation
+  ≈ 0.08 mrad — at most ~0.3 px at the frame edge. The per-photo estimate is as
+  noisy as the effect, so it is **not** corrected; a per-camera fit from many
+  photos (or the camera's own white image in the backup) could do it later.
+- Not checked: other cameras' metadata offsets (only one camera in the library).
+- HDR thumbnails are now rotated like the editor shows them (they were sideways
+  for photos held in portrait).
 
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).

@@ -277,8 +277,13 @@ class Library:
         cache, so the first open in the editor is fast)."""
         try:
             from . import engine
+            from extralytro import lfp_meta
             lf = engine.load(item.raw, item.txt, cache_dir=item.cache_dir)
-            img = lf.render(engine.View(), engine.Edits())
+            try:            # held sideways: rotate like the editor does on first open
+                rot = int(lfp_meta.capture_info(item.txt).get("rotation") or 0)
+            except Exception:      # noqa: BLE001
+                rot = 0
+            img = lf.render(engine.View(), engine.Edits(rotate=rot))
             im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
             im.thumbnail((THUMB, THUMB), Image.LANCZOS)
             im.save(os.path.join(item.path, "thumb.jpg"), quality=90)
