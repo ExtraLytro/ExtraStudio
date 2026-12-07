@@ -309,9 +309,42 @@ Planned features, in order:
    run at wide (982): asked 595/620/645, recorded 590/615/640, infinity lambda
    4.4/12.2/20.1, all 1/60 s ISO 794; the sharp plane moved from refocus slope
    −0.4 to −1.0 to past −1.5. The camera had started a new folder (103PHOTO)
-   and the newest-folder listing found the frames. **Not built: merging a focus
-   bracket** into one light field with a longer refocus range (a research job:
-   registration across focus changes, per-depth blending).
+   and the newest-folder listing found the frames.
+   **Merge done 2026-12-07, verified on hardware brackets** (`studio/focusmerge.py`;
+   Library → right-click any frame → "Merge focus bracket"). The frames are not
+   merged pixel by pixel (each focus is a differently sheared light field): the
+   new item keeps a copy of every frame (`<stem>.RAW` = farthest focus,
+   `<stem>_F<i>.RAW`) plus `<stem>.FOCUS.json`, and puts them on one refocus
+   axis, global slope = local slope + offset_i. A render uses the frame whose
+   local slope is nearest 0, cross-fading over the middle 30 % between two.
+   Click-to-focus takes the sharpest frame; auto-focus, focal stacks,
+   all-in-focus, depth, sweep exports and the editor slider use the combined
+   range (`LightField.slope_range`). AI upscaling and `.lfp` export are off for
+   merges.
+   - **Alignment:** centre views registered (scale about the centre + phase-
+     correlation shift). Breathing measured: wide 0.1–0.55 %, ~4× zoom 1.25–1.85 %
+     (so the scale search is ±3 %). Below correlation 0.5 (a blank wall gave 0.11)
+     no warp is applied.
+   - **Offsets:** per-pixel depth-from-focus with an exact Fourier refocus (the
+     interactive bilinear renderer makes integer slopes look sharpest, which
+     pulled the first estimates to 0); mode of the adjacent frames' difference,
+     leaving out pixels sharp near 0 in both (fixed sensor/lenslet pattern). A
+     measurement needs 5 % of the frame; otherwise the camera's infinity lambda
+     is used (0.089 slope per lambda at wide, 0.076 at ~4×; later predictions are
+     rescaled by what earlier frames measured), marked "metadata".
+   - **Hardware results:** 3 shots at wide: offsets 0.69 / 1.39 (lambda predicted
+     0.70 / 1.40). 5 shots at step 880 with a figurine ~30 cm in front of the
+     shelf: 0.33 / 0.71 / 1.05 / 1.37, all measured, lambda within 0.05; range
+     −1.5…+2.87 instead of ±1.5. On the figurine the merge has **2.8× the fine
+     detail** of frame 1 refocused to the same depth (1.9× in all-in-focus; the
+     far shelf the same). In the editor: click-to-focus lands on the figurine,
+     all-in-focus has figurine and shelf sharp. 3 shots at ~4× on a bookshelf:
+     frame 2 measured 1.67 (lambda 1.97); frame 3 was focused nearer than
+     anything in the scene, so its offset is metadata (3.96), unverified.
+   - Not verified: an object nearer than the last frame's own focus plane (the
+     extra range beyond each frame's ±1.5 was not exercised by these scenes).
+     Opening is slow: every frame is prepared (~90 s for 5 frames).
+   - The editor's focus slider label was backwards; it now reads "far ↔ near".
 4. ~~Remote zoom slider~~ **Done 2026-12-07, verified on the camera over USB**
    (`extralytro/lens.py`; Camera tab → Lens: Zoom wide↔tele, Focus far↔near).
    `rfitamron az|af <step>` moves the motors (929→860 in < 1.5 s; full 982→100

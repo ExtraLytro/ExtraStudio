@@ -170,7 +170,7 @@ class Editor(QWidget):
         self.s_aperture.valueChanged.connect(lambda v: self._set_view(aperture=v / 20))
         self.s_u.valueChanged.connect(lambda v: self._set_view(u=-v / 20))
         self.s_v.valueChanged.connect(lambda v: self._set_view(v=v / 20))
-        f.addRow("Focus (near ↔ far)", self.s_focus)
+        f.addRow("Focus (far ↔ near)", self.s_focus)   # higher slope = nearer
         f.addRow("Aperture (deep ↔ shallow)", self.s_aperture)
         f.addRow("Viewpoint ↕", self.s_u)
         f.addRow("Viewpoint ↔", self.s_v)
@@ -352,7 +352,7 @@ class Editor(QWidget):
             if not _view_is_users(saved):
                 lf.auto_slope = lf.autofocus()
             want = int(saved.get("enhance", 1))
-            if want > 1 and os.path.exists(os.path.join(item.cache_dir, f"enhanced_x{want}.npy")):
+            if want > 1 and getattr(lf, "members", None) is None and os.path.exists(os.path.join(item.cache_dir, f"enhanced_x{want}.npy")):
                 en = engine.enhance(lf, want, cache_dir=item.cache_dir)
                 en.auto_slope = getattr(lf, "auto_slope", None)
                 lf = en
@@ -380,7 +380,12 @@ class Editor(QWidget):
         self._sync_controls()
         self._enable(True)
         lf_only = self._is_lf()
-        self.cmb_enhance.setEnabled(lf_only)
+        lo, hi = getattr(lf, "slope_range", engine.SLOPE_RANGE)
+        self.s_focus.blockSignals(True)
+        self.s_focus.setRange(int(round(lo * 200)), int(round(hi * 200)))
+        self.s_focus.blockSignals(False)
+        merged = getattr(lf, "members", None) is not None
+        self.cmb_enhance.setEnabled(lf_only and not merged)
         self.chk_match.setEnabled(lf_only and getattr(lf, "ref", None) is not None)
         self.cmb_enhance.setCurrentIndex({1: 0, 2: 1, 4: 2}.get(getattr(lf, "enhanced_scale", 1), 0))
         for wdg in (self.s_aperture, self.s_u, self.s_v, self.b_aif, self.b_hq,
@@ -393,7 +398,7 @@ class Editor(QWidget):
                          + ("light field ready — click anything to focus on it" if lf_only
                             else "focal stack / flat image (limited editing)"))
         self._render()
-        if lf_only and getattr(lf, "enhanced_scale", 1) == 1 and self._auto_enhance_wanted():
+        if lf_only and not merged and getattr(lf, "enhanced_scale", 1) == 1                 and self._auto_enhance_wanted():
             self.cmb_enhance.setCurrentIndex(1)
             self.set_enhance(1)
 

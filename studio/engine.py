@@ -263,6 +263,8 @@ SLOPE_RANGE = (-1.5, 1.5)
 class LightField:
     """A decoded capture ready for interactive rendering."""
 
+    slope_range = SLOPE_RANGE      # refocus range (wider for a focus-bracket merge)
+
     def __init__(self, cap, rect_up=1):
         self.cap = cap
         L = cap.L.astype(np.float32)                       # (S,S,ny,nx,3) linear
@@ -404,6 +406,10 @@ class LightField:
     # -- focus tools ---------------------------------------------------
     def focus_at(self, y, x, win=None, steps=33):
         """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest."""
+        return self.focus_search(y, x, win, steps)[0]
+
+    def focus_search(self, y, x, win=None, steps=33):
+        """focus_at's (slope, sharpness there) over SLOPE_RANGE."""
         win = win or max(12, self.H // 14)
         pad = int(np.ceil(abs(SLOPE_RANGE[1]) * self.c * self.px)) + 2
         y0, y1 = int(max(0, y - win - pad)), int(min(self.H, y + win + pad))
@@ -427,8 +433,8 @@ class LightField:
             c0, c1, c2 = scores[k - 1:k + 2]
             den = c0 - 2 * c1 + c2
             d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
-            return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
-        return float(slopes[k])
+            return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0])), float(scores[k])
+        return float(slopes[k]), float(scores[k])
 
     def autofocus(self, steps=25):
         """Default focus for a photo: the slope whose open-aperture render has the
@@ -438,7 +444,9 @@ class LightField:
         H, W = self.H, self.W
         yy, xx = np.mgrid[0:H, 0:W]
         wgt = np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
-        slopes = np.linspace(*SLOPE_RANGE, steps)
+        lo, hi = self.slope_range
+        steps = int(round(steps * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0])))
+        slopes = np.linspace(lo, hi, steps)
         sc = []
         for s in slopes:
             g = self.render_linear(View(slope=float(s), aperture=99.0)).mean(-1)
@@ -454,7 +462,7 @@ class LightField:
         return float(slopes[k])
 
     def focal_stack(self, n=12, aperture=99.0, progress=None):
-        slopes = np.linspace(*SLOPE_RANGE, n)
+        slopes = np.linspace(*self.slope_range, n)
         frames = []
         for i, s in enumerate(slopes):
             frames.append(self.render_linear(View(slope=float(s), aperture=aperture)))
@@ -464,6 +472,8 @@ class LightField:
         return self.stack
 
     def all_in_focus_linear(self, n=17, progress=None):
+        lo, hi = self.slope_range        # same density over a wider range
+        n = max(n, int(round(n * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))))
         slopes, frames = self.focal_stack(n, progress=progress)
         sh = np.stack([_box(_box(_sharpness(f), 5), 5) for f in frames])
         best = np.argmax(sh, 0)
@@ -616,9 +626,17 @@ def _auto_mono():
 # ---------------------------------------------------------------------------
 # loading / caching
 
-def load(raw_path, txt_path=None, cache_dir=None) -> LightField:
-    """Decode a capture (cached as a compact .npz next to the library item)."""
-    cache = os.path.join(cache_dir, "lightfield.npz") if cache_dir else None
+def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
+         _plain=False) -> LightField:
+    """Decode a capture (cached as a compact .npz next to the library item).
+    A merged focus bracket (a <stem>.FOCUS.json beside the RAW) loads all its
+    frames as one studio.focusmerge.FocusMergeLightField."""
+    if not _plain:
+        from . import focusmerge
+        side = focusmerge.sidecar_for(raw_path)
+        if side:
+            return focusmerge.load(side, cache_dir)
+    cache = os.path.join(cache_dir, cache_name) if cache_dir else None
     if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(raw_path):
         try:
             return _load_cache(cache, raw_path, txt_path)

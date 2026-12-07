@@ -11,6 +11,9 @@ Kinds: "raw" (full light field: refocus/depth/super-res), "stack" (a focal
 stack only, e.g. old processed .lfp files), "image" (flat image only).
 An HDR merge of a bracket is a "raw" item whose sensor frame is <stem>.NPY
 (float, see extralytro.hdr) instead of <stem>.RAW; item.json has "hdr".
+A merged focus bracket is a "raw" item holding copies of every frame (<stem>.RAW
+is the farthest-focused one, <stem>_F<i>.RAW the others) and <stem>.FOCUS.json
+(alignment + refocus offsets, see studio.focusmerge); item.json has "focus_merge".
 """
 from __future__ import annotations
 import datetime as dt
@@ -263,6 +266,77 @@ class Library:
             return (abs(b.get("ev", 0.0)) if b else 99, b.get("index", 0), it.path)
         return sorted(out.values(), key=key)
 
+    # -- focus brackets ------------------------------------------------------
+    def focus_set(self, items):
+        """Every frame of the focus bracket(s) the selected items belong to,
+        farthest focus first."""
+        ids = {(it.meta.get("serial"), it.meta["focus_bracket"].get("id"))
+               for it in items if it.meta.get("focus_bracket")}
+        out = {}
+        for it in self.items() if ids else []:
+            fb = it.meta.get("focus_bracket")
+            if fb and (it.meta.get("serial"), fb.get("id")) in ids and it.raw                     and not it.is_hdr:
+                out[it.path] = it
+        return sorted(out.values(), key=lambda it: (it.meta["focus_bracket"].get("index", 0),
+                                                   it.path))
+
+    def merge_focus(self, items, progress=None):
+        """Merge a focus bracket into one light field with a longer refocus
+        range (studio.focusmerge): a new item with copies of every frame."""
+        from . import engine, focusmerge
+        say = progress or (lambda *_: None)
+        if len(items) < 2:
+            raise ValueError("Select a photo of a focus bracket (Camera tab → Lens → "
+                             "Take a focus bracket): the whole bracket is used.")
+        ref = items[0]
+        say(f"Loading {len(items)} frames…")
+        lfs = [engine.load(it.raw, it.txt, cache_dir=it.cache_dir) for it in items]
+        lams = []
+        for it in items:
+            try:
+                lams.append(lfp_meta.capture_info(it.txt).get("infinity_lambda"))
+            except Exception:      # noqa: BLE001
+                lams.append(None)
+        frames = focusmerge.measure(lfs, lams, progress=say)
+        del lfs
+        serial = ref.meta.get("serial") or "Imported"
+        folder = ref.meta.get("cam_folder") or "LOCAL"
+        stem = f"{ref.stem}_FOCUS"
+        d = self.item_dir(serial, folder, stem)
+        if os.path.exists(d):
+            shutil.rmtree(d)
+        os.makedirs(os.path.join(d, "cache"))
+        say("Copying the frames…")
+        files = []
+        for i, it in enumerate(items):
+            if i == 0:          # the reference keeps all its originals (INF, STK, ...)
+                for f in glob.glob(os.path.join(it.path, f"{it.stem}.*")):
+                    shutil.copy2(f, os.path.join(d, stem + os.path.basename(f)[len(it.stem):]))
+                name = stem
+            else:
+                name = f"{stem}_F{i}"
+                for ext in ("RAW", "TXT"):
+                    shutil.copy2(it.file(ext), os.path.join(d, f"{name}.{ext}"))
+            files.append((f"{name}.RAW", f"{name}.TXT"))
+            cache = os.path.join(it.cache_dir, "lightfield.npz")
+            if os.path.exists(cache):       # decoded already: saves ~10 s per frame on open
+                shutil.copy2(cache, os.path.join(d, "cache", f"lightfield_f{i}.npz"))
+        focusmerge.write_sidecar(os.path.join(d, stem + focusmerge.SIDECAR), frames, files)
+        item = self.finalize(d, stem, serial, folder, source="focus merge")
+        m = item.meta
+        m["kind"] = "raw"
+        m["captured"] = ref.meta.get("captured") or m.get("captured")
+        offs = [f["offset"] for f in frames]
+        lo, hi = focusmerge.SLOPE_RANGE
+        m["title"] = f"{ref.stem} focus merge ({len(items)} frames)"
+        m["focus_merge"] = {"sources": [os.path.basename(it.path) for it in items],
+                            "offsets": offs, "how": [f["how"] for f in frames],
+                            "slope_range": [lo + min(offs), hi + max(offs)]}
+        item.save_meta()
+        say("Rendering the thumbnail…")
+        self._render_thumb(item)
+        return Item(d)
+
     def merge_hdr(self, items, progress=None):
         """Merge light fields (an exposure bracket) into a new HDR item."""
         from extralytro import hdr
@@ -297,10 +371,10 @@ class Library:
                     "ratio_source": how, "added_stops": round(stops, 2)}
         item.save_meta()
         say("Decoding the merged light field for the thumbnail…")
-        self._hdr_thumb(item)
+        self._render_thumb(item)
         return Item(d)
 
-    def _hdr_thumb(self, item):
+    def _render_thumb(self, item):
         """Thumbnail from the merged light field itself (also fills the decode
         cache, so the first open in the editor is fast)."""
         try:
@@ -311,7 +385,8 @@ class Library:
                 rot = int(lfp_meta.capture_info(item.txt).get("rotation") or 0)
             except Exception:      # noqa: BLE001
                 rot = 0
-            img = lf.render(engine.View(), engine.Edits(rotate=rot))
+            view = engine.View(slope=lf.autofocus()) if getattr(lf, "members", None)                 else engine.View()
+            img = lf.render(view, engine.Edits(rotate=rot))
             im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
             im.thumbnail((THUMB, THUMB), Image.LANCZOS)
             im.save(os.path.join(item.path, "thumb.jpg"), quality=90)

@@ -143,7 +143,7 @@ def _finish(lf, lin, edits, up):
 
 
 def focus_sweep_frames(lf, edits, n=24, aperture=99.0, up=None, progress=None):
-    lo, hi = engine.SLOPE_RANGE
+    lo, hi = getattr(lf, "slope_range", engine.SLOPE_RANGE)
     slopes = np.concatenate([np.linspace(lo, hi, n // 2), np.linspace(hi, lo, n - n // 2)])
     out = []
     for i, s in enumerate(slopes):
@@ -330,6 +330,9 @@ def living_picture(lf, edits, path, title="Living picture", n=12, up=None, progr
 
 def save_lfp(item, path):
     from extralytro import formats
+    if item.meta.get("focus_merge"):
+        raise ValueError("This is a focus merge of several photos; a .lfp holds one. "
+                         "Export images, or a package, or the original frames.")
     if item.file("RAW") is None:
         raise ValueError("This is an HDR merge, which has no camera RAW to put in a .lfp. "
                          "Export images, or a package (which includes the HDR frame).")
@@ -342,7 +345,7 @@ def save_lfp(item, path):
 def save_package(lf, item, edits, view, path, progress=None):
     """Zip with everything needed to re-render or analyse the light field."""
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for ext in ("RAW", "NPY", "GRID.json", "TXT", "JPG", "STK", "INF"):
+        for ext in ("RAW", "NPY", "GRID.json", "FOCUS.json", "TXT", "JPG", "STK", "INF"):
             p = item.file(ext) if item else None
             if p:
                 z.write(p, "original/" + os.path.basename(p))
@@ -376,7 +379,7 @@ def save_package(lf, item, edits, view, path, progress=None):
             "grid": {"pitch": g.pitch, "oy": g.oy, "ox": g.ox, "ny": g.ny, "nx": g.nx,
                      "rotation": g.rotation, "hexgrid": g.hexgrid, "row_pitch": g.row_pitch},
             "views": {"S": S, "layout": "view_<row>_<col>, centre = (S-1)/2"},
-            "slope_range": engine.SLOPE_RANGE}, indent=2))
+            "slope_range": list(getattr(lf, "slope_range", engine.SLOPE_RANGE))}, indent=2))
         z.writestr("README.txt", (
             "ExtraLytro light-field package\n\n"
             "original/      untouched camera files (RAW = 3280x3280 12-bit packed, TXT = metadata)\n"

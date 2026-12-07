@@ -93,6 +93,9 @@ class LibraryTab(QWidget):
             what = KIND_LABEL.get(it.kind, it.kind)
             if it.meta.get("hdr"):
                 what = f"HDR light field · +{it.meta['hdr'].get('added_stops', 0):.1f} stops"
+            elif it.meta.get("focus_merge"):
+                lo, hi = it.meta["focus_merge"].get("slope_range", (-1.5, 1.5))
+                what = f"Focus merge · refocus range {hi - lo:.1f} (one photo: 3.0)"
             elif br:
                 ev = br.get("ev", 0)
                 what = (f"Bracket {br.get('index', 0) + 1}/{br.get('count', '?')} · "
@@ -127,6 +130,9 @@ class LibraryTab(QWidget):
         a_hdr = m.addAction("Merge to HDR")
         a_hdr.setToolTip("Merge an exposure bracket into one HDR light field "
                          "(select any photo of the bracket)")
+        a_fm = m.addAction("Merge focus bracket")
+        a_fm.setToolTip("Merge a focus bracket into one light field that refocuses over "
+                        "all its frames' ranges (select any photo of the bracket)")
         a_tl = m.addAction("Make time-lapse video…")
         a_tl.setToolTip("An MP4 of a time-lapse (select any frame of it) or of the "
                         "selected photos, all with one focus and a steady exposure")
@@ -150,6 +156,8 @@ class LibraryTab(QWidget):
             os.startfile(items[0].path) if hasattr(os, "startfile") else None
         elif a == a_hdr:
             self.merge_hdr(items)
+        elif a == a_fm:
+            self.merge_focus(items)
         elif a == a_tl:
             self.timelapse_video(items)
         elif a == a_cache:
@@ -193,6 +201,36 @@ class LibraryTab(QWidget):
             QMessageBox.warning(self, "Merge to HDR", msg)
 
         run_task(self.library.merge_hdr, frames, on_done=done, on_error=err,
+                 on_progress=lambda p: self.status.emit(str(p)))
+
+    def merge_focus(self, items):
+        frames = self.library.focus_set(items)
+        if len(frames) < 2:
+            QMessageBox.information(self, "Merge focus bracket", "Select a photo from a focus "
+                                    "bracket (Camera tab → Lens → Take a focus bracket).")
+            return
+        self.status.emit(f"Merging a focus bracket of {len(frames)} frames: "
+                         + ", ".join(f.stem for f in frames))
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+
+        def done(item):
+            self.progress.setVisible(False)
+            self.progress.setRange(0, 100)
+            fm = item.meta.get("focus_merge", {})
+            lo, hi = fm.get("slope_range", (-1.5, 1.5))
+            how = fm.get("how", [])
+            note = "" if "metadata" not in how else                 " (some offsets from the camera's metadata: too little detail to measure)"
+            self.status.emit(f"Focus merge ready: {item.name}, refocus range {lo:+.1f} to "
+                             f"{hi:+.1f}{note}")
+            self.refresh()
+
+        def err(msg):
+            self.progress.setVisible(False)
+            self.progress.setRange(0, 100)
+            QMessageBox.warning(self, "Merge focus bracket", msg)
+
+        run_task(self.library.merge_focus, frames, on_done=done, on_error=err,
                  on_progress=lambda p: self.status.emit(str(p)))
 
     def timelapse_video(self, items):
