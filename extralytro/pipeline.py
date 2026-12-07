@@ -19,7 +19,8 @@ from . import color as _color
 
 # Bump when decoding changes what a capture decodes to, so cached light fields
 # (studio engine) are rebuilt. 2: grid origin from calib_refine's folding method.
-DECODE_VERSION = 2
+# 3: clipped highlights neutralised before slicing (no magenta lamps/windows).
+DECODE_VERSION = 3
 
 
 def find_txt(raw_path: str):
@@ -100,7 +101,9 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     if hdr:
         rgb = decode.demosaic(lin, calib.bayer, normalize=False)
     elif cc is not None:
+        # every real frame reaches raw 4095 somewhere, so 1.0 here is saturation
         rgb = decode.demosaic(_color.linearize(bayer, cc), calib.bayer)
+        rgb = _color.neutralize_clipped(rgb, cc.wb)
     else:
         rgb = decode.demosaic(bayer, calib.bayer)
 

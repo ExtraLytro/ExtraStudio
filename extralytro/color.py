@@ -20,6 +20,26 @@ def linearize(bayer: np.ndarray, cc) -> np.ndarray:
                    0, None)
 
 
+def neutralize_clipped(rgb: np.ndarray, wb, lo: float = 0.9, hi: float = 1.0) -> np.ndarray:
+    """Make clipped highlights neutral instead of pink.
+
+    `rgb` is demosaiced sensor-linear data where 1.0 is saturation. A pixel
+    clipped in every channel is (1, 1, 1) on the sensor, which white balance
+    turns into the WB gains themselves, and the colour matrix then into a magenta
+    cast (seen on lamps and windows). From `lo` to `hi` (of the brightest
+    channel) each pixel is blended toward grey at its brightest white-balanced
+    level, so blown areas come out white with a smooth edge. Returned in sensor
+    units again (WB divided back out), so the rest of the pipeline is unchanged.
+    """
+    w = np.asarray(wb, dtype=np.float32)
+    t = np.clip((rgb.max(axis=-1, keepdims=True) - lo) / (hi - lo), 0, 1)
+    if not t.any():
+        return rgb
+    bal = rgb * w
+    grey = bal.max(axis=-1, keepdims=True)
+    return ((bal + t * (grey - bal)) / w).astype(np.float32)
+
+
 def _wb_ccm(rgb_linear: np.ndarray, cc) -> np.ndarray:
     c = np.asarray(rgb_linear, dtype=np.float64).copy()
     r, g, b = cc.wb

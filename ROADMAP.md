@@ -254,6 +254,34 @@ ambiguous.
 - HDR thumbnails are now rotated like the editor shows them (they were sideways
   for photos held in portrait).
 
+**Factory calibration files (2026-12-07), from the backup's `C:\T1CALIB` /
+`C:\T2CALIB`:**
+- `MOD_0002.RAW` is a white image (12-bit packed like a photo, mean ~880, channels
+  nearly equal). Folded like a photo it puts the lenslet centres at **dy +2.71,
+  dx −0.10 px** from the metadata origin, an independent check of the fold result
+  (+2.67 / −0.14 from photos).
+- `T1CALIB\MLACALIBRATION.TXT` has the factory grid per zoom/focus position (disc
+  origin, step vectors, rotation, scale). x step is 9.9996–10.008 px depending on
+  focus, which matches the small x-scale residual above; a per-photo lookup could
+  correct it later.
+- **Flat-fielding with the white image does NOT work** for these photos: its lenslet
+  discs fall off much faster than the photos' (only one white image is on the
+  camera, presumably for one zoom/focus), so dividing by it made the outer views
+  ~2.2× brighter than the centre view instead of ~0.7×, doubled the colour spread
+  between views and washed out refocused images. Not used.
+- `T2CALIB\HOTPIXEL.RAW` is a dark frame (mean 216, ~15,000 pixels above 1000). Not
+  used yet: at the ISOs in the library, sensor noise dominates.
+
+**Fixed: magenta highlights (2026-12-07).** Pixels clipped on the sensor (raw 4095,
+which every library photo reaches) came out pink: white balance turns (1, 1, 1)
+into the WB gains and the colour matrix amplifies that. `color.neutralize_clipped`
+now blends pixels above 90% of saturation toward neutral (in white-balanced terms)
+right after demosaic, before the views are sliced, so refocused images don't
+mix pink and true-colour views. Measured on 4 library photos with blown lamps and
+skies: the pink excess in near-white areas went from +0.06–0.13 to 0.00–0.02,
+the rest of the image is unchanged. `DECODE_VERSION = 3` (caches rebuild once).
+Not applied to HDR merges, whose highlights are real values above 1.
+
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
 2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).

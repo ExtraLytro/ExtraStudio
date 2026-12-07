@@ -39,6 +39,28 @@ def test_load_light_field_real_capture():
     print("real-capture pipeline OK", cap.L.shape)
 
 
+def test_clipped_highlights_are_neutral():
+    """A pixel clipped on the sensor must develop to grey, not the WB-gain pink;
+    unclipped pixels must be left exactly as they were."""
+    import types
+    import numpy as np
+    from extralytro import color
+    cc = types.SimpleNamespace(wb=(1.13, 1.0, 1.23), gamma=1 / 2.2,
+                               ccm=[1.6, -0.4, -0.2, -0.3, 1.5, -0.2, 0.0, -0.5, 1.5])
+    rgb = np.array([[[1.0, 1.0, 1.0],          # fully clipped
+                     [1.0, 0.95, 0.9],         # mostly clipped
+                     [0.4, 0.5, 0.3]]],        # ordinary pixel
+                   dtype=np.float32)
+    before = color.develop(rgb, cc, exposure=1.0)
+    assert before[0, 0, 0] - before[0, 0, 1] > 0.02          # the old pink cast
+    fixed = color.neutralize_clipped(rgb, cc.wb)
+    after = color.develop(fixed, cc, exposure=1.0)
+    assert np.ptp(after[0, 0]) < 1e-3 and np.ptp(after[0, 1]) < 1e-3
+    assert np.array_equal(fixed[0, 2], rgb[0, 2])
+    plain = np.full((2, 2, 3), 0.5, np.float32)
+    assert color.neutralize_clipped(plain, cc.wb) is plain   # no clipping: untouched
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
