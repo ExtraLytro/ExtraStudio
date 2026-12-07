@@ -78,16 +78,22 @@ class LibraryTab(QWidget):
         ph = QPixmap(200, 200)
         ph.fill(QColor(50, 50, 50))
         for it in items:
-            if q and q not in (it.name + it.date).lower():
+            br = it.meta.get("bracket")
+            if q and q not in (it.name + it.date + (" bracket" if br else "")).lower():
                 continue
             if k == 1 and it.kind != "raw" or k == 2 and it.kind != "stack" or \
                     k == 3 and not it.meta.get("liked"):
                 continue
             icon = QIcon(it.thumb) if it.thumb else QIcon(ph)
             star = "★ " if it.meta.get("liked") else ""
-            w = QListWidgetItem(icon, f"{star}{it.name}\n{it.date[:10]} · {KIND_LABEL.get(it.kind, it.kind)}")
+            what = KIND_LABEL.get(it.kind, it.kind)
+            if br:
+                ev = br.get("ev", 0)
+                what = (f"Bracket {br.get('index', 0) + 1}/{br.get('count', '?')} · "
+                        + ("0 EV" if not ev else f"{ev:+.2g} EV"))
+            w = QListWidgetItem(icon, f"{star}{it.name}\n{it.date[:10]} · {what}")
             w.setData(Qt.UserRole, it)
-            w.setToolTip(it.path)
+            w.setToolTip(it.path + (f"\n{br.get('exposure', '')}" if br else ""))
             self.grid.addItem(w)
             shown += 1
         self.info.setText(f"{shown} of {len(items)} photos · {self.library.root}")

@@ -139,8 +139,9 @@ that writes settings and allowlists these 6 keys):
   never reached flash (USER.TXT checked).
 - Settings reach flash on UI mode changes (`rfiusb 0/1`), not on each write;
   `rfiresetsetting` doesn't trigger a save.
-- Turning manual mode on while the viewfinder is up made the camera ignore the
-  shutter, so the settings go in before `rfiusb 0`.
+- Manual mode CAN be switched on (and shutter/ISO changed) inside the viewfinder:
+  verified 2026-12-07 (auto shot → manual on → manual shot, 4.7 s apart). The
+  earlier "ignored press" after switching was the idle-wake press below.
 - An idle camera spends the first injected press waking the viewfinder (logs
   `BOOT: Entering main view mode`, no capture). A real shot logs `[CAPTURE POOL]`
   right away. `capture()` checks for that, presses once more if needed, and
@@ -158,10 +159,9 @@ Verified in the app over USB: Manual 1/30 s ISO 800 → imported 102PHOTO/IMG_00
 with `.TXT` 1/30 s, ISO 800, manual/manual; afterwards `EnableManualControls : 0`,
 no journal left. Script-verified: 1/125 s ISO 400, auto +1 EV with ND in, and
 flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
-- Not verified: **over Wi-Fi** (same code, but it can't leave and re-enter the
-  viewfinder, so the "manual on while viewfinder up" problem may hit it; the
-  shot-started check and re-press are USB-only because the capture log is only
-  verified there, and Wi-Fi waits a fixed 5 s before restoring);
+- Not verified: **over Wi-Fi** (same code; the shot-started check and re-press
+  are USB-only because the capture log is only verified there, and Wi-Fi waits
+  up to 5 s for the capture to finish before restoring);
   **EV compensation's effect**: the -1 EV test was in a dark room where auto
   exposure was already at its limit (1/16 s, ISO 3200), and where the `.TXT`
   records the bias is unknown.
@@ -170,10 +170,37 @@ flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
   "Refresh list" worked straight after. USB reads now retry twice on errno 121;
   commands that send data are never retried, so nothing can run twice.
 
+**Done: exposure bracketing (2026-12-07).** Camera tab → Exposure → Bracket
+(Off / 3 / 5 shots) and Bracket step (1/3, 2/3, 1, 2 EV); the button becomes
+"Take a bracket (N shots)". All frames are shot in one viewfinder session, about
+4–5 s apart (3 frames in ~19 s), order 0, −, +, −2, +2.
+- **Manual:** frames shift the chosen shutter. When the shutter hits 1/250 s or
+  8 s, the rest of the step goes into ISO (clamped 50–3200; the achieved EV is
+  recorded).
+- **Auto:** frame 1 is an auto shot (with any EV compensation / ND chosen) that
+  meters the scene. Its shutter and **sensor gain** come from the console log
+  (`GRS Exposure duration … us`, `Target Gain`), the ND state from
+  `rfitamron ?`, and the other frames are manual shifts of that, with ND forced
+  to match. The auto `.TXT` ISO is NOT used: it reads ~3× higher than 50 × gain
+  (gain 15.88 → `.TXT` ISO 2430), which would have been ~1.6 stops off.
+- **Verified on hardware:** script bracket 3 × 1 EV, RAW per-pixel ratios
+  (black 168 subtracted, unclipped pixels) vs the metered auto frame:
+  **−1.00 EV and +0.94 EV**. In the app: Auto, 3 shots, 1 EV → imported
+  102PHOTO/IMG_0016–0018 (`.TXT`: auto 1/60 s; manual 1/120 s ISO 794; manual
+  1/30 s ISO 794). The Library labels them "Bracket 1/3 · 0 EV" etc.
+  (`item.json` → `bracket: {id, index, count, ev, exposure}`); settings restored.
+- Library thumbnails are auto-levelled, so bracket frames look alike there; the
+  RAWs differ as measured.
+- Not verified: auto bracketing over Wi-Fi (needs the console metering log;
+  stops with a clear message after the first frame if it isn't there); a scene
+  bright enough for auto to use the ND filter.
+
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
-2. Exposure bracketing, then merge into a refocusable HDR light field (merge the
-   views before refocus).
+2. ~~Exposure bracketing~~ (done, above), then **merge into a refocusable HDR light
+   field** (merge the RAWs before refocus; the frames share calibration and
+   framing, and `item.json` `bracket` + the `.TXT` shutter/gain give the exact
+   exposure ratios).
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
 4. Remote zoom slider (`rfitamron az` or the existing `protocol.set_zoom`).
 5. Time-lapse: interval capture plus auto-import, driven from Studio.

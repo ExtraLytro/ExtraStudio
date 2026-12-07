@@ -176,6 +176,118 @@ def test_wifi_shot_presses_once_and_restores():
     assert cam.be.settings == ORIGINAL
 
 
+def test_bracket_offsets_order():
+    assert S.bracket_offsets(3, 1) == [0, -1, 1]
+    assert S.bracket_offsets(5, 2 / 3) == [0, -2 / 3, 2 / 3, -4 / 3, 4 / 3]
+    try:
+        S.bracket_offsets(4, 1)
+    except ValueError:
+        return
+    raise AssertionError("even counts have no middle frame")
+
+
+def test_shift_uses_shutter_then_iso_and_reports_clamping():
+    base = S.Exposure(manual=True, shutter=1 / 60, iso=400)
+    e, got = S.shift(base, -1)
+    assert abs(e.shutter - 1 / 120) < 1e-12 and e.iso == 400 and got == -1
+    fast = S.Exposure(manual=True, shutter=1 / 250, iso=400)
+    e, got = S.shift(fast, -1)                    # shutter at its limit: ISO halves
+    assert e.shutter == S.SHUTTER_MIN and e.iso == 200 and got == -1
+    e, got = S.shift(S.Exposure(manual=True, shutter=1 / 250, iso=50), -2)
+    assert e.iso == 50 and got == 0                # nothing left to give
+    e, got = S.shift(S.Exposure(manual=True, shutter=8, iso=3200), 1)
+    assert got == 0
+
+
+def test_metering_parse_and_base():
+    log = ("\tGRS Exposure duration: 16607.660156 us Actual: 16605.33 us\r\n"
+           "\tTarget Gain: 15.88 Analog Gain: 15.88 Digital Gain:  1.0\r\n")
+    t, g = S.parse_metering(log)
+    assert abs(t - 0.01660766) < 1e-9 and g == 15.88
+    b = S.metered_base(t, g, nd=True)
+    assert b.manual and b.iso == 794 and b.nd == S.ND_IN
+    assert S.parse_metering("no capture here") is None
+
+
+def _bracket(base, offsets, be_kw=None, **kw):
+    cam, be = _cam(**(be_kw or {}))
+    t = _fast()
+    w, capmod.BETWEEN_FRAMES = capmod.BETWEEN_FRAMES, 0
+    try:
+        frames = capmod.bracket(cam, base, offsets, **kw)
+    finally:
+        capmod.BETWEEN_FRAMES = w
+        _restore_timing(t)
+    return frames, be
+
+
+def test_manual_bracket_one_session():
+    base = S.Exposure(manual=True, shutter=1 / 60, iso=400)
+    frames, be = _bracket(base, S.bracket_offsets(3, 1))
+    assert [f["ev"] for f in frames] == [0, -1, 1]
+    assert be.sent.count("rfiusb 0") == 1 and be.sent.count("rfiusb 1") == 1
+    shutters = [round(s["ExposureManualValue"], 6) for s in be.shots]
+    assert shutters == [round(1 / 60, 6), round(1 / 120, 6), round(1 / 30, 6)], shutters
+    assert be.settings == ORIGINAL and be.flash == ORIGINAL
+
+
+def test_auto_bracket_meters_from_first_frame():
+    frames, be = _bracket(S.Exposure(), S.bracket_offsets(3, 1))
+    assert len(be.shots) == 3
+    assert be.shots[0]["EnableManualControls"] is False          # metering frame
+    m = frames[0]["metered"]
+    assert m.iso == 794 and abs(m.shutter - 0.01660766) < 1e-9
+    dark, bright = be.shots[1], be.shots[2]
+    assert dark["EnableManualControls"] and bright["EnableManualControls"]
+    assert abs(dark["ExposureManualValue"] - 0.01660766 / 2) < 1e-6
+    assert abs(bright["ExposureManualValue"] - 0.01660766 * 2) < 1e-6
+    assert dark["SensorGainManualValue"] == 794 / 50
+    # ND reported out by the lens driver -> forced out for the manual frames
+    assert dark["NDFilterManualOverrideEnabled"] and not dark["NDFilterManualEngaged"]
+    assert be.settings == ORIGINAL and be.flash == ORIGINAL
+
+
+def test_auto_bracket_keeps_nd_in_when_metering_used_it():
+    cam, be = _cam()
+    be.auto_nd = True                               # lens driver: "ND filter is in"
+    t = _fast()
+    w, capmod.BETWEEN_FRAMES = capmod.BETWEEN_FRAMES, 0
+    try:
+        frames = capmod.bracket(cam, S.Exposure(), [0, -1, 1])
+    finally:
+        capmod.BETWEEN_FRAMES = w
+        _restore_timing(t)
+    assert frames[0]["metered"].nd == S.ND_IN
+    assert be.shots[1]["NDFilterManualEngaged"] is True
+    assert be.settings == ORIGINAL
+
+
+def test_bracket_error_still_restores():
+    cam, be = _cam()
+    be.auto_meter = (16607.66, 15.88)
+    orig = capmod._shoot_once
+    calls = []
+
+    def flaky(c, usb, wait=True):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("camera ignored the press")
+        return orig(c, usb, wait)
+    capmod._shoot_once = flaky
+    t = _fast()
+    try:
+        capmod.bracket(cam, S.Exposure(manual=True), [0, -1, 1])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("expected the error to surface")
+    finally:
+        capmod._shoot_once = orig
+        _restore_timing(t)
+    assert be.settings == ORIGINAL and be.flash == ORIGINAL
+    assert be.sent[-1] == "rfiusb 1"
+
+
 def test_journal_recovers_an_interrupted_shot():
     cam, be = _cam()
     with tempfile.TemporaryDirectory() as d:

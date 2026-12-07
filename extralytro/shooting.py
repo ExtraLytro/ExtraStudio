@@ -30,15 +30,18 @@ menu may not offer a way back out of manual mode).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
 
 ISO_PER_GAIN = 50.0
 
-# The original Lytro's manual-mode limits: 1/250 s to 8 s, ISO 80 to 3200.
+# The original Lytro's manual-mode limits: 1/250 s to 8 s, ISO 80 to 3200 (the
+# menus offer ISO_STOPS). ISO 50 (gain 1.0, the sensor's base) is allowed too,
+# because auto exposure uses it in bright light and bracketing meters from it.
 SHUTTER_MIN, SHUTTER_MAX = 1 / 250, 8.0
-ISO_MIN, ISO_MAX = 80, 3200
+ISO_MIN, ISO_MAX = 50, 3200
 EV_MIN, EV_MAX = -2.0, 2.0
 
 SHUTTER_STOPS = [1 / 250, 1 / 200, 1 / 160, 1 / 125, 1 / 100, 1 / 80, 1 / 60, 1 / 50,
@@ -112,6 +115,69 @@ class Exposure:
         return f"auto{ev}{nd}"
 
 
+# -- bracketing ---------------------------------------------------------------
+
+BRACKET_COUNTS = (3, 5)
+BRACKET_STEPS = (1 / 3, 2 / 3, 1.0, 2.0)
+
+
+def bracket_offsets(count: int, step: float) -> list:
+    """EV offsets in shooting order: 0 first (it meters an auto bracket), then
+    -step, +step, -2 step, +2 step."""
+    if count < 1 or count % 2 == 0:
+        raise ValueError("a bracket needs an odd number of shots")
+    out = [0.0]
+    for k in range(1, count // 2 + 1):
+        out += [-k * step, k * step]
+    return out
+
+
+def shift(base: Exposure, ev: float):
+    """A manual exposure `ev` stops brighter than `base` (negative = darker).
+
+    The shutter takes the change first; whatever the shutter range can't absorb
+    goes into ISO. Returns (exposure, ev actually achieved): at the limits of
+    both the result is clamped and the achieved EV is smaller."""
+    if not base.manual:
+        raise ValueError("shift() needs a manual base exposure")
+    want = base.shutter * 2 ** ev
+    shutter = min(max(want, SHUTTER_MIN), SHUTTER_MAX)
+    rest = want / shutter                       # factor left for the ISO
+    iso = int(round(min(max(base.iso * rest, ISO_MIN), ISO_MAX)))
+    got = math.log2((shutter * iso) / (base.shutter * base.iso))
+    return Exposure(manual=True, shutter=shutter, iso=iso, nd=base.nd), round(got, 3)
+
+
+_GRS_RE = re.compile(r"GRS Exposure duration: ([\d.]+) us")
+_GAIN_RE = re.compile(r"Target Gain: ([\d.]+)")
+_ND_RE = re.compile(r"ND filter is (in|out)", re.I)
+
+
+def parse_metering(console: str):
+    """(shutter seconds, sensor gain) the camera used for a capture, from its
+    console log, or None. Verified: the shutter matches the .TXT exactly. The
+    gain is the RAW's real sensor gain; ISO = 50 x gain reproduces it in manual
+    mode. (An auto shot's .TXT `iso` is ~3x higher than 50 x gain: 15.88 gain
+    was recorded as ISO 2430, so the .TXT value is not used for metering.)"""
+    t, g = _GRS_RE.search(console), _GAIN_RE.search(console)
+    if not (t and g):
+        return None
+    return float(t.group(1)) / 1e6, float(g.group(1))
+
+
+def nd_engaged(cam):
+    """True/False from the lens driver (`rfitamron ?`), or None if unknown."""
+    m = _ND_RE.search(_sh(cam, "rfitamron ?"))
+    return None if not m else m.group(1).lower() == "in"
+
+
+def metered_base(shutter: float, gain: float, nd=None) -> Exposure:
+    iso = int(round(min(max(gain * ISO_PER_GAIN, ISO_MIN), ISO_MAX)))
+    shutter = min(max(shutter, SHUTTER_MIN), SHUTTER_MAX)
+    return Exposure(manual=True, shutter=shutter, iso=iso,
+                    nd=ND_AUTO if nd is None else (ND_IN if nd else ND_OUT))
+
+
 def _sh(cam, cmd: str) -> str:
     if getattr(cam, "transport", "") == "usb":
         return cam.shell(cmd, timeout=4)
@@ -178,14 +244,24 @@ class exposure_applied:
         self.changed = False
 
     def start(self):
-        if self.exposure is None:
-            return self
-        values = self.exposure.settings()
+        self.change(self.exposure)
+        return self
+
+    def change(self, exposure: Exposure | None):
+        """Switch to another exposure mid-session (e.g. the next bracket frame).
+        Originals are remembered the first time each key is touched, and only
+        keys whose value differs are written. Returns True if anything changed."""
+        if exposure is None:
+            return False
+        values = exposure.settings()
         current = read_settings(self.cam, list(values))
         diff = {k: v for k, v in values.items() if current[k] != v}
         if not diff:
-            return self                    # nothing to change, nothing to restore
-        self.saved = {k: current[k] for k in diff}
+            return False
+        saved = dict(self.saved or {})
+        for k in diff:
+            saved.setdefault(k, current[k])
+        self.saved = saved
         self.changed = True
         if self.journal:
             os.makedirs(os.path.dirname(os.path.abspath(self.journal)), exist_ok=True)
@@ -196,7 +272,7 @@ class exposure_applied:
         except Exception:
             self.restore()
             raise
-        return self
+        return True
 
     def restore(self):
         if self.saved is not None:
@@ -205,7 +281,8 @@ class exposure_applied:
             if self.journal and os.path.exists(self.journal):
                 os.remove(self.journal)
 
-    __enter__ = start
+    def __enter__(self):
+        return self.start()
 
     def __exit__(self, *exc):
         self.restore()

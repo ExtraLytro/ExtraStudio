@@ -35,6 +35,8 @@ class FakeBackend:
         self.flash_history = []
         self.asleep = asleep      # an idle viewfinder eats the first shutter press
         self.shots = []           # settings in force for each capture
+        self.auto_meter = (16607.66, 15.88)   # what auto exposure picks (us, gain)
+        self.auto_nd = False
 
     def _info(self):
         b = bytearray(644)
@@ -87,9 +89,19 @@ class FakeBackend:
                                 "BOOT: Entering main view mode\r\n")
                 else:
                     self.shots.append(dict(self.settings))
+                    st = self.settings
+                    if st["EnableManualControls"]:
+                        us, gain = st["ExposureManualValue"] * 1e6, st["SensorGainManualValue"]
+                    else:
+                        us, gain = self.auto_meter
                     self._queue("Initiating capture ...\r\n[CAPTURE POOL] getting "
-                                "semaphore\r\nMON> ", "GRS Exposure duration\r\n",
+                                "semaphore\r\nMON> ",
+                                f"\tGRS Exposure duration: {us:.6f} us Actual: {us:.6f} us\r\n"
+                                f"\tTarget Gain: {gain:.2f} Analog Gain: {gain:.2f}\r\n",
                                 "[MAIN] RfiMain Capture Done in 2160ms\r\n")
+            elif cmd == "rfitamron ?":
+                self._queue("Focus at 617...\r\nZoom at 973...\r\nShutter is open...\r\n"
+                            f"ND filter is {'in' if self.auto_nd else 'out'}...\r\nMON> ")
             else:
                 self._queue("ok\r\nMON> ")
             return b""

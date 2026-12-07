@@ -39,11 +39,11 @@ def capture(cam, settle=2.0, exposure=None, journal=None) -> str:
 
     `exposure` (a shooting.Exposure) switches the camera's own manual mode /
     EV / ND settings on for this shot only and restores them afterwards
-    (`journal`: see shooting.exposure_applied). Over USB the settings must be in
-    place BEFORE `rfiusb 0`: turning manual mode on while the viewfinder is up
-    made the camera ignore the shutter press (seen twice on hardware). The
-    camera saves settings to flash on UI mode changes, so the restore happens
-    before `rfiusb 1` and the last save holds the original values.
+    (`journal`: see shooting.exposure_applied). The camera saves settings to
+    flash on UI mode changes, so the restore happens before `rfiusb 1` and the
+    last save holds the original values. (Manual mode can also be switched on
+    inside the viewfinder: verified 2026-12-07. An earlier "ignored press" was
+    the idle-wake press handled below.)
     """
     from .shooting import exposure_applied
     usb = getattr(cam, "transport", "") == "usb"
@@ -54,27 +54,7 @@ def capture(cam, settle=2.0, exposure=None, journal=None) -> str:
             cam.shell("rfiusb 0", timeout=4)
         if usb or shot.changed:
             time.sleep((USB_VIEW_WAKE if usb else 0) + (SETTINGS_WAKE if shot.changed else 0))
-        if usb:
-            out = _press_shutter(cam)
-            if CAPTURE_STARTED not in out:
-                # an idle camera spends the first press waking the viewfinder
-                # ("BOOT: Entering main view mode", no capture); press once more
-                time.sleep(WAKE_RETRY)
-                out += _press_shutter(cam)
-            if CAPTURE_STARTED not in out:
-                raise RuntimeError("The camera did not take the picture (the shutter "
-                                   "press was ignored). Try again; if it keeps "
-                                   "happening, press any button on the camera to wake it.")
-            # wait for the camera to finish (~2-3 s) so a settings restore can't
-            # land mid-capture
-            out += wait_for(cam, CAPTURE_DONE, seen=out)
-        else:
-            # Wi-Fi: the console markers above are only verified over USB, so no
-            # re-press here (it could take two pictures); just give the capture
-            # time to finish before any restore.
-            out = cam.shell("rficapture")
-            if shot.changed:
-                time.sleep(WIFI_CAPTURE_TIME)
+        out = _shoot_once(cam, usb, wait=shot.changed)
         time.sleep(settle)
     finally:
         try:
@@ -103,6 +83,89 @@ def wait_for(cam, marker, timeout=12.0, poll=0.3, seen="") -> str:
         time.sleep(poll)
         out += cam.read_uart()
     return out
+
+
+def _shoot_once(cam, usb, wait=True) -> str:
+    """Press the shutter once and wait for the capture to finish."""
+    if usb:
+        out = _press_shutter(cam)
+        if CAPTURE_STARTED not in out:
+            # an idle camera spends the first press waking the viewfinder
+            # ("BOOT: Entering main view mode", no capture); press once more
+            time.sleep(WAKE_RETRY)
+            out += _press_shutter(cam)
+        if CAPTURE_STARTED not in out:
+            raise RuntimeError("The camera did not take the picture (the shutter "
+                               "press was ignored). Try again; if it keeps "
+                               "happening, press any button on the camera to wake it.")
+        # wait for the camera to finish (~2-3 s) so a settings change can't land
+        # mid-capture
+        return out + wait_for(cam, CAPTURE_DONE, seen=out)
+    # Wi-Fi: the console markers are only verified over USB, so no re-press
+    # here (it could take two pictures); give the capture time to finish.
+    out = cam.shell("rficapture")
+    if wait:
+        out += wait_for(cam, CAPTURE_DONE, timeout=WIFI_CAPTURE_TIME, seen=out)
+    return out
+
+
+BETWEEN_FRAMES = 1.0     # after changing settings in the viewfinder (verified: 1 s)
+
+
+def bracket(cam, base, offsets, journal=None, progress=None) -> list:
+    """Shoot an exposure bracket in one viewfinder session (~4 s per frame).
+
+    base: a shooting.Exposure. Manual: frames are shooting.shift(base, ev).
+    Auto: the first offset must be 0; that frame is shot in auto (with base's EV
+    and ND) and meters the rest. Its shutter and sensor gain come from the
+    console log, its ND state from the lens driver, and the other frames are
+    manual shifts of that. Returns one dict per frame, in shooting order:
+    {"ev": achieved offset, "exposure": Exposure or None (auto), "metered": ...}.
+    Settings are restored afterwards (journaled like capture()).
+    """
+    from . import shooting as S
+    usb = getattr(cam, "transport", "") == "usb"
+    frames = []
+    shot = S.exposure_applied(cam, None, journal=journal)
+    say = progress or (lambda *_: None)
+    try:
+        if usb:
+            cam.shell("rfiusb 0", timeout=4)
+            time.sleep(USB_VIEW_WAKE)
+        if base.manual:
+            plan = [S.shift(base, ev) for ev in offsets]
+        else:
+            if not offsets or offsets[0] != 0:
+                raise ValueError("an auto bracket starts with the 0 EV frame")
+            plain = base.ev == 0 and base.nd == S.ND_AUTO
+            if shot.change(None if plain else base):
+                time.sleep(BETWEEN_FRAMES)
+            say(f"Frame 1/{len(offsets)}: auto ({base.describe()}), metering…")
+            out = _shoot_once(cam, usb)
+            m = S.parse_metering(out)
+            if not m:
+                raise RuntimeError("Couldn't read the auto exposure from the camera's "
+                                   "log, so the bracket stopped after its first frame. "
+                                   "Use Manual mode to bracket.")
+            nd = S.nd_engaged(cam) if base.nd == S.ND_AUTO else base.nd == S.ND_IN
+            metered = S.metered_base(m[0], m[1], nd)
+            frames.append({"ev": 0.0, "exposure": None, "metered": metered})
+            plan = [S.shift(metered, ev) for ev in offsets[1:]]
+        for exp, ev in plan:
+            n = len(frames) + 1
+            say(f"Frame {n}/{len(offsets)}: {ev:+.2g} EV, {exp.describe()}")
+            if shot.change(exp):
+                time.sleep(BETWEEN_FRAMES)
+            _shoot_once(cam, usb)
+            frames.append({"ev": ev, "exposure": exp})
+        time.sleep(1.0)
+    finally:
+        try:
+            shot.restore()
+        finally:
+            if usb:
+                cam.shell("rfiusb 1", timeout=4)
+    return frames
 
 
 def _press_shutter(cam) -> str:

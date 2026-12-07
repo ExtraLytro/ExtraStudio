@@ -145,13 +145,17 @@ def job_thumb(cam, cap, progress=None):
     return cap, None
 
 
-def job_import(cam, caps, library, serial, progress=None):
+def job_import(cam, caps, library, serial, meta=None, progress=None):
+    """meta: optional {cap.key: {extra item.json fields}}, e.g. bracket info."""
     done = []
     for i, cap in enumerate(caps):
         d = library.item_dir(serial, cap.folder, cap.stem)
         res = camops.pull(cam, cap, d,
                           progress=lambda c, ext, r: progress(f"{c.stem}.{ext}: {r[0]}"))
-        library.finalize(d, cap.stem, serial, cap.folder)
+        item = library.finalize(d, cap.stem, serial, cap.folder)
+        if meta and cap.key in meta:
+            item.meta.update(meta[cap.key])
+            item.save_meta()
         bad = [e for e, (s, _) in res.items() if s == "FAIL"]
         done.append((cap, bad))
         progress((i + 1) / len(caps))
@@ -192,6 +196,36 @@ def job_shoot(cam, exposure=None, journal=None, progress=None):
             return new
         time.sleep(1.5)
     return new
+
+
+def job_bracket(cam, base, count, step, journal=None, progress=None):
+    """Shoot a bracket; returns (new captures in shooting order, frame info)."""
+    before = {c.key for c in camops.list_captures(cam)}
+    offsets = S.bracket_offsets(count, step)
+    frames = capmod.bracket(cam, base, offsets, journal=journal, progress=progress)
+    progress("Finding the new photos…")
+    new = []
+    for _ in range(6):
+        new = [c for c in camops.list_captures(cam) if c.key not in before]
+        if len(new) >= len(frames) and all(c.is_lightfield for c in new):
+            break
+        time.sleep(1.5)
+    return new, frames
+
+
+def bracket_meta(new, frames, when):
+    """item.json 'bracket' entries, or {} if the photos can't be matched 1:1."""
+    if len(new) != len(frames):
+        return {}
+    out = {}
+    for i, (cap, fr) in enumerate(zip(new, frames)):
+        exp = fr["exposure"] or fr.get("metered")
+        desc = exp.describe() if exp else ""
+        if fr["exposure"] is None:
+            desc = f"auto (metered {desc})"
+        out[cap.key] = {"bracket": {"id": when, "index": i, "count": len(frames),
+                                    "ev": fr["ev"], "exposure": desc}}
+    return out
 
 
 def job_recover_exposure(cam, journal, progress=None):
@@ -342,12 +376,25 @@ class CameraTab(QWidget):
         ef.addRow("Mode:", self.exp_mode)
         ef.addRow("Shutter:", self.exp_shutter)
         ef.addRow("ISO:", self.exp_iso)
+        self.exp_bracket = QComboBox()
+        self.exp_bracket.addItem("Off", 1)
+        for n in S.BRACKET_COUNTS:
+            self.exp_bracket.addItem(f"{n} shots", n)
+        self.exp_bracket.setToolTip(
+            "Several shots at different exposures, a few seconds apart (e.g. for HDR). "
+            "In Auto, the first shot meters the scene and the others are manual steps "
+            "around it; in Manual, they step around the shutter/ISO above.")
+        self.exp_step = QComboBox()
+        for st, label in zip(S.BRACKET_STEPS, ("1/3 EV", "2/3 EV", "1 EV", "2 EV")):
+            self.exp_step.addItem(label, st)
         ef.addRow("Compensation:", self.exp_ev)
         ef.addRow("ND filter:", self.exp_nd)
+        ef.addRow("Bracket:", self.exp_bracket)
+        ef.addRow("Bracket step:", self.exp_step)
         self._load_exposure()
-        for w in (self.exp_mode, self.exp_shutter, self.exp_iso, self.exp_ev, self.exp_nd):
+        for w in (self.exp_mode, self.exp_shutter, self.exp_iso, self.exp_ev, self.exp_nd,
+                  self.exp_bracket, self.exp_step):
             w.currentIndexChanged.connect(self._exposure_changed)
-        self._exposure_changed()
 
         actions = QGroupBox("Actions")
         av = QVBoxLayout(actions)
@@ -371,6 +418,7 @@ class CameraTab(QWidget):
         self.btn_backup.clicked.connect(self.backup)
         self.btn_delete.clicked.connect(self.delete_selected)
         self.btn_shoot.clicked.connect(self.shoot)
+        self._exposure_changed()
         self.btn_live.clicked.connect(self.toggle_live)
 
         left = QWidget()
@@ -437,12 +485,20 @@ class CameraTab(QWidget):
         self._select(self.exp_ev, float(st.value("shoot/ev", 0.0)))
         nd = st.value("shoot/nd", S.ND_AUTO)
         self.exp_nd.setCurrentIndex(max(0, self.exp_nd.findData(nd)))
+        self.exp_bracket.setCurrentIndex(max(0, self.exp_bracket.findData(
+            int(st.value("shoot/bracket", 1)))))
+        self._select(self.exp_step, float(st.value("shoot/bracket_step", 1.0)))
 
     def _exposure_changed(self, *_):
         manual = self.exp_mode.currentIndex() == 1
         self.exp_shutter.setEnabled(manual)
         self.exp_iso.setEnabled(manual)
         self.exp_ev.setEnabled(not manual)
+        n = self.exp_bracket.currentData()
+        self.exp_step.setEnabled(n > 1)
+        self.btn_shoot.setText(f"Take a bracket ({n} shots)" if n > 1 else "Take a picture")
+        self.settings.setValue("shoot/bracket", n)
+        self.settings.setValue("shoot/bracket_step", self.exp_step.currentData())
         e = self.exposure()
         self.settings.setValue("shoot/manual", e.manual)
         self.settings.setValue("shoot/shutter", e.shutter)
@@ -588,7 +644,7 @@ class CameraTab(QWidget):
             if it:
                 it.setText(self._label(cap))
 
-    def import_caps(self, caps):
+    def import_caps(self, caps, meta=None):
         if not caps:
             self.say("Nothing to import.")
             return
@@ -602,7 +658,7 @@ class CameraTab(QWidget):
             self._relabel()
             self.libraryChanged.emit()
 
-        self.session.submit(job_import, caps, self.library, self.serial,
+        self.session.submit(job_import, caps, self.library, self.serial, meta,
                             on_done=done, on_error=self._err, on_progress=self._prog)
 
     def backup(self):
@@ -661,10 +717,36 @@ class CameraTab(QWidget):
             self.refresh()
 
         exp = self.exposure()
+        count = self.exp_bracket.currentData()
+        if count > 1:
+            self._shoot_bracket(exp, count, self.exp_step.currentData())
+            return
         # plain auto with nothing changed: leave the camera's settings alone entirely
         plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
         self.session.submit(job_shoot, None if plain else exp,
                             exposure_journal(self.serial),
+                            on_done=done, on_error=self._err, on_progress=self._prog)
+
+    def _shoot_bracket(self, exp, count, step):
+        when = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+        def done(res):
+            new, frames = res
+            evs = ", ".join(f"{f['ev']:+.2g}" for f in frames)
+            self.say(f"Bracket: {len(frames)} frames ({evs} EV) → "
+                     f"{[c.stem for c in new] or 'no new photos found'}")
+            for f in frames:
+                if f["exposure"] is None:
+                    self.say(f"  metered: {f['metered'].describe()}")
+            meta = bracket_meta(new, frames, when)
+            if new and not meta:
+                self.say("Couldn't match the new photos to the bracket frames one-to-one, "
+                         "so they're imported without bracket labels.")
+            if new and self.chk_autoimport.isChecked():
+                self.import_caps(new, meta=meta)
+            self.refresh()
+
+        self.session.submit(job_bracket, exp, count, step, exposure_journal(self.serial),
                             on_done=done, on_error=self._err, on_progress=self._prog)
 
     def toggle_live(self):
