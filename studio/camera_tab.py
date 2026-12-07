@@ -206,12 +206,13 @@ def job_delete(cam, caps, library, serial, progress=None):
 
 
 def job_shoot(cam, exposure=None, journal=None, progress=None):
-    before = {c.key for c in camops.list_captures(cam)}
+    since = camops.folders(cam)[-1]      # new shots land here or in a later folder
+    before = {c.key for c in camops.list_captures(cam, since)}
     progress(f"Shooting ({exposure.describe()})…" if exposure else "Shooting…")
     capmod.capture(cam, settle=3.0, exposure=exposure, journal=journal)
     # the camera takes ~2.5 s to write a capture; poll a little if it's late
     for _ in range(4):
-        new = [c for c in camops.list_captures(cam) if c.key not in before]
+        new = [c for c in camops.list_captures(cam, since) if c.key not in before]
         if new and all(c.is_lightfield for c in new):
             return new
         time.sleep(1.5)
@@ -220,13 +221,14 @@ def job_shoot(cam, exposure=None, journal=None, progress=None):
 
 def job_bracket(cam, base, count, step, journal=None, progress=None):
     """Shoot a bracket; returns (new captures in shooting order, frame info)."""
-    before = {c.key for c in camops.list_captures(cam)}
+    since = camops.folders(cam)[-1]
+    before = {c.key for c in camops.list_captures(cam, since)}
     offsets = S.bracket_offsets(count, step)
     frames = capmod.bracket(cam, base, offsets, journal=journal, progress=progress)
     progress("Finding the new photos…")
     new = []
     for _ in range(6):
-        new = [c for c in camops.list_captures(cam) if c.key not in before]
+        new = [c for c in camops.list_captures(cam, since) if c.key not in before]
         if len(new) >= len(frames) and all(c.is_lightfield for c in new):
             break
         time.sleep(1.5)
@@ -436,7 +438,9 @@ class CameraTab(QWidget):
             "Takes a picture at every interval with the exposure settings above (one "
             "shot each, bracketing off) and imports it if 'Import after shooting' is "
             "on. Stops by itself when the battery is low and not charging or the "
-            "camera is nearly full. Keep the camera on USB power for long runs.")
+            "camera is nearly full. Keep the camera on USB power for long runs. "
+            "Each frame takes about 20 s over USB; if one runs past the next "
+            "interval, the next frame is taken straight away.")
         self.tl_status = QLabel("")
         self.tl_status.setWordWrap(True)
         tf.addRow("Every:", self.tl_interval)

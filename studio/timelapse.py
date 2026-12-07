@@ -21,7 +21,9 @@ import time
 
 from extralytro import camops
 
-INTERVALS = (15, 30, 60, 120, 300, 600, 900, 1800, 3600)    # seconds
+# seconds. Over USB a frame (wake the viewfinder, shoot, find it, download
+# ~17 MB) takes ~22 s (measured 2026-12-07), so 30 s is the shortest that keeps up.
+INTERVALS = (30, 60, 120, 300, 600, 900, 1800, 3600)
 MIN_FREE_BYTES = 200_000_000     # a RAW + its files is ~17 MB; leave room
 MAX_FAILURES = 3
 

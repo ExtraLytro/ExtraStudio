@@ -300,8 +300,8 @@ Planned features, in order:
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
 4. Remote zoom slider (`rfitamron az` or the existing `protocol.set_zoom`).
 5. ~~Time-lapse: interval capture plus auto-import, driven from Studio.~~ Built
-   2026-12-07, **not yet run on the camera.** Camera tab → Time-lapse: every
-   15 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
+   and **run on the camera 2026-12-07** over USB. Camera tab → Time-lapse: every
+   30 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
    (the verified `capture()` path, with the Exposure box's settings; bracketing
    must be off) plus an import when "Import after shooting" is on; imports are
    tagged `item.json` → `timelapse: {id, index, interval, count}` and the Library
@@ -311,10 +311,17 @@ Planned features, in order:
    200 MB, or after 3 failed frames in a row; other camera buttons are disabled
    while it runs. `studio/timelapse.py` (scheduler, no Qt) has 7 tests; the
    controller was run offscreen against stubbed camera jobs (3-frame run, stop
-   button, low-battery stop). To check on hardware: a USB frame takes ~10 s
-   (viewfinder wake 3 s + capture ~2.5 s + settle 3 s + listing) plus ~3 s to
-   import, so 15 s is the shortest interval that keeps up; confirm the camera
-   stays awake between frames and how fast the battery drains on USB.
+   button, low-battery stop). **Hardware:** a first 5 × 15 s run worked (all 5
+   imported and tagged) but frames came every ~30 s. Timed steps of one frame:
+   listing the card 6.3 s (done twice: before and after the shot), `capture()`
+   11.8 s, download 6 s. Shots now list only the newest DCIM folder (and any
+   later one), 1.8 s instead of 6.3 s; this also speeds up "Take a picture" and
+   brackets. A frame is ~22 s, so 15 s was dropped and 30 s is the shortest
+   interval; a 3 × 30 s rerun imported frames exactly 30 s apart. The camera
+   stayed awake throughout and **charges while awake on USB** (`rfibat`:
+   +0.30 A, Vbus 1, 93→94%; gauge capacity 1.775 of 1.916 Ah design, so the
+   battery itself looks healthy). The earlier drain to 0% is still unexplained
+   (possibly a different port, or the PC sleeping its USB ports overnight).
    **Video:** Library → right-click any frame → "Make time-lapse video…" (the whole
    run is used; or select 2+ photos). One focus/view and edits for every frame
    (the first frame's, as the editor opens it), exposure deflickered (mean of
