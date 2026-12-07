@@ -6,7 +6,7 @@ import subprocess
 import threading
 import time
 
-from PySide6.QtCore import Qt, QSize, Signal, QObject, QStandardPaths
+from PySide6.QtCore import Qt, QSize, Signal, QObject, QStandardPaths, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
@@ -74,11 +74,30 @@ def job_session_setup(cam, sync_clock, keep_awake, progress=None):
     awake = False
     if keep_awake:
         try:
+            batt = camops.battery_status(cam)
+        except Exception:                 # noqa: BLE001
+            batt = {}
+        if not camops.awake_ok(batt):
+            return before, after, changed, None     # low battery: leave idle power-off on
+        try:
             camops.set_idle_timeout(cam, False)
             awake = True
         except Exception:                 # noqa: BLE001
             pass
     return before, after, changed, awake
+
+
+BATTERY_POLL_MS = 120_000       # battery check while connected (keep-awake guard)
+
+
+def job_battery(cam, progress=None):
+    """Battery only (the periodic check; job_status also asks for free space)."""
+    return {"battery": camops.battery_status(cam)}
+
+
+def job_release_awake(cam, progress=None):
+    """Low battery: give the camera its idle power-off back."""
+    return camops.set_idle_timeout(cam, True)
 
 
 def job_status(cam, progress=None):
@@ -311,6 +330,12 @@ class CameraTab(QWidget):
         self.info = None
         self.caps = []
         self.live = None
+        self._awake = False            # idle power-off currently paused by Studio
+        self._polling = False
+        self._low_warned = False
+        self._poll = QTimer(self)
+        self._poll.setInterval(BATTERY_POLL_MS)
+        self._poll.timeout.connect(self._poll_battery)
 
         top = QHBoxLayout()
         self.mode = QComboBox()
@@ -563,6 +588,7 @@ class CameraTab(QWidget):
                                 on_error=lambda m: self.say("Exposure settings: " + m))
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
             self.refresh()
+            self._poll.start()
 
         def err(msg):
             self.btn_connect.setEnabled(True)
@@ -582,10 +608,36 @@ class CameraTab(QWidget):
         if b.get("temp_c") is not None:
             self.lbl["battery"].setToolTip(f"Temperature {b['temp_c']:.0f} °C, "
                                            f"current {b.get('amps', 0):+.2f} A")
-        if b.get("percent") is not None and b["percent"] < 15 and not b.get("charging"):
+        low = not camops.awake_ok(b)
+        if low and not self._low_warned:
             self.say("Battery is low — charge the camera before a long import or backup.")
-        fr = st.get("free")
-        self.lbl["free"].setText(f"{fr / 1e9:.2f} GB" if fr else "unknown")
+        self._low_warned = low
+        if low and self._awake:
+            self._awake = False
+            self.session.submit(
+                job_release_awake,
+                on_done=lambda r: self.say(
+                    f"Battery under {camops.LOW_BATTERY}% and not charging: the camera's "
+                    "idle power-off is back on, so it can switch itself off."),
+                on_error=self.say)
+        if "free" in st:                 # the periodic battery check leaves it out
+            fr = st["free"]
+            self.lbl["free"].setText(f"{fr / 1e9:.2f} GB" if fr else "unknown")
+
+    def _poll_battery(self):
+        """Every BATTERY_POLL_MS while connected: refresh the battery (keep-awake guard)."""
+        if self.session.cam is None or self._polling:
+            return
+        self._polling = True
+
+        def done(st):
+            self._polling = False
+            self._show_status(st)
+
+        def failed(msg):
+            self._polling = False
+
+        self.session.submit(job_battery, on_done=done, on_error=failed)
 
     def refresh(self):
         self.status.setText("Listing photos…")
@@ -784,12 +836,17 @@ class CameraTab(QWidget):
             self.say(f"Camera clock set from this PC: {fmt(before)} → {fmt(after)}")
         else:
             self.lbl["clock"].setText(fmt(after) + (" ✓" if after else ""))
+        self._awake = bool(awake)
         if awake:
             self.say("Camera idle power-off paused while connected.")
+        elif awake is None:
+            self.say(f"Battery under {camops.LOW_BATTERY}% and not charging: not keeping the "
+                     "camera awake, so it can still switch itself off.")
 
     def _awake_toggled(self, on):
         self.settings.setValue("camera/keep_awake", on)
         if self.session.cam is not None:
+            self._awake = on
             self.session.submit(lambda cam, progress=None: camops.set_idle_timeout(cam, not on),
                                 on_done=lambda r: self.say(r), on_error=self.say)
 

@@ -183,6 +183,38 @@ def test_clock_sync_and_idle():
     assert cam.cmds[-1] == "rfiidle 0"
 
 
+def test_low_battery_releases_keep_awake():
+    """Below 15% and not charging, Studio must not hold the camera awake."""
+    assert camops.awake_ok({}) and camops.awake_ok({"percent": 15.0})
+    assert not camops.awake_ok({"percent": 14.0, "charging": False})
+    assert camops.awake_ok({"percent": 3.0, "charging": True})
+    assert "draining" in camops.describe_battery(
+        {"percent": 40.0, "usb_power": True, "amps": -0.12, "charging": False})
+
+    from studio.camera_tab import job_session_setup
+
+    class Cam:
+        def __init__(self, pct, amps):
+            self.cmds, self.pct, self.amps = [], pct, amps
+
+        def shell(self, c, allow_dangerous=False):
+            self.cmds.append(c)
+            if c == "rfibat":
+                return (f"Average Current: {self.amps} A State of Charge: {self.pct}% "
+                        "Voltage: 3.6 V Temperature: 25.0 C Vbus: 1;")
+            if c.startswith("rfiidle"):
+                return "Disabling idle timeout\r\n"
+            return ""
+
+    low = Cam(9, -0.05)
+    assert job_session_setup(low, False, True)[3] is None
+    assert not any(c.startswith("rfiidle") for c in low.cmds)
+    ok = Cam(80, -0.05)
+    assert job_session_setup(ok, False, True)[3] is True and ok.cmds[-1] == "rfiidle 0"
+    charging = Cam(9, 0.4)
+    assert job_session_setup(charging, False, True)[3] is True
+
+
 def test_rotation_from_accel():
     from extralytro.lfp_meta import rotation_from_accel
     assert rotation_from_accel(0.02, 0.95, 0.03) == 0      # level (real F01 data)

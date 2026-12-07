@@ -283,12 +283,30 @@ def battery_status(cam) -> dict:
     return parse_rfibat(cam.shell("rfibat"))
 
 
+LOW_BATTERY = 15          # percent: below this, never hold the camera awake
+
+
+def awake_ok(st: dict) -> bool:
+    """May Studio keep pausing the camera's idle power-off?
+
+    No when the battery is under LOW_BATTERY and not charging. A camera held
+    awake on a USB port that supplies less than it draws still runs flat (seen
+    2026-12-07: left connected overnight, it reached 0% and shut off). Unknown
+    battery state doesn't block.
+    """
+    if not st or st.get("percent") is None:
+        return True
+    return st["percent"] >= LOW_BATTERY or bool(st.get("charging"))
+
+
 def describe_battery(st: dict) -> str:
     if not st or "percent" not in st:
         return "unknown"
     s = f"{st['percent']:.0f}%"
     if st.get("charging"):
         s += " · charging"
+    elif st.get("usb_power") and st.get("amps", 0) < -0.01:
+        s += " · on USB but draining"
     elif st.get("usb_power"):
         s += " · on USB power"
     if "volts" in st:

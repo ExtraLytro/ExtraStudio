@@ -282,6 +282,18 @@ skies: the pink excess in near-white areas went from +0.06–0.13 to 0.00–0.02
 the rest of the image is unchanged. `DECODE_VERSION = 3` (caches rebuild once).
 Not applied to HDR merges, whose highlights are real values above 1.
 
+**Battery guard for keep-awake (2026-12-07).** The camera was found at 0% and
+switched off the morning after a night connected over USB with Studio holding its
+idle power-off paused (the battery was only read on connect, so nothing noticed).
+Whether this PC's USB port charges the awake camera is not yet measured. Studio now:
+- reads the battery every 2 minutes while connected;
+- below 15% and not charging, turns the camera's idle power-off back on (once) and
+  says so; at connect it doesn't pause idle power-off if the battery is already low;
+- shows "on USB but draining" when Vbus is present but the current is negative.
+Tested offline (fake camera + offscreen Camera tab); not yet seen on the camera.
+To do when it's charged: read `rfibat` a few times, awake on USB, to see whether
+the current is positive.
+
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
 2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).
