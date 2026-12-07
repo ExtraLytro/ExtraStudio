@@ -622,22 +622,36 @@ def load(raw_path, txt_path=None, cache_dir=None) -> LightField:
     if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(raw_path):
         try:
             return _load_cache(cache, raw_path, txt_path)
-        except Exception:          # noqa: BLE001 - stale/corrupt cache: rebuild
+        except Exception:          # noqa: BLE001 - stale/corrupt/old cache: rebuild
             pass
     cap = pipeline.load_light_field(raw_path, txt_path=txt_path)
     if cache:
         os.makedirs(cache_dir, exist_ok=True)
+        _drop_derived(cache_dir)   # upscales of the old decode no longer match
         g = cap.grid
         np.savez(cache, L=cap.L.astype(np.float16),
                  grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
-                                g.rotation, float(g.hexgrid), g.row_pitch or 0.0]))
+                                g.rotation, float(g.hexgrid), g.row_pitch or 0.0]),
+                 version=np.array(pipeline.DECODE_VERSION))
     return LightField(cap)
+
+
+def _drop_derived(cache_dir):
+    """Remove caches computed from a previous decode (AI upscales)."""
+    for name in os.listdir(cache_dir):
+        if name.startswith("enhanced_x") and name.endswith(".npy"):
+            try:
+                os.remove(os.path.join(cache_dir, name))
+            except OSError:
+                pass
 
 
 def _load_cache(cache, raw_path, txt_path):
     from extralytro import lfp_meta
     from extralytro.decode import GridSpec
     z = np.load(cache)
+    if "version" not in z.files or int(z["version"]) != pipeline.DECODE_VERSION:
+        raise ValueError("light-field cache from an older decoder")
     p = z["grid"]
     grid = GridSpec(pitch=p[0], oy=p[1], ox=p[2], ny=int(p[3]), nx=int(p[4]),
                     samples=int(p[5]), rotation=p[6], hexgrid=bool(p[7]),

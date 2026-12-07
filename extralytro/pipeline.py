@@ -17,6 +17,10 @@ import numpy as np
 from . import rawfmt, decode, lfp_meta, calib_refine
 from . import color as _color
 
+# Bump when decoding changes what a capture decodes to, so cached light fields
+# (studio engine) are rebuilt. 2: grid origin from calib_refine's folding method.
+DECODE_VERSION = 2
+
 
 def find_txt(raw_path: str):
     """The capture's metadata .TXT sits beside the .RAW (same stem)."""
@@ -90,7 +94,8 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
         import dataclasses
         grid = dataclasses.replace(grid, oy=fixed["oy"], ox=fixed["ox"])
     elif refine:
-        grid = calib_refine.refine_origin(bayer, grid)
+        grid = calib_refine.refine_origin(
+            bayer, grid, black=cc.black if cc is not None else None)
 
     if hdr:
         rgb = decode.demosaic(lin, calib.bayer, normalize=False)
@@ -111,9 +116,12 @@ def hdr_grid(npy_path):
     p = os.path.splitext(npy_path)[0] + ".GRID.json"
     try:
         with open(p, encoding="utf-8") as f:
-            return json.load(f)
+            g = json.load(f)
     except (OSError, ValueError):
         return None
+    from .hdr import GRID_METHOD
+    # sidecars from the old phase refinement are unreliable: refine afresh
+    return g if g.get("method") == GRID_METHOD else None
 
 
 def is_hdr(path) -> bool:

@@ -218,10 +218,35 @@ reference). The result is a new Library item that refocuses like any photo.
   (made the HDR ~0.5× dark — now `normalize=False` for HDR); and the lenslet grid
   refinement landed up to 2 px apart on different frames of the same dim scene,
   so the HDR now reuses the reference frame's grid.
-- **Follow-up:** that grid instability suggests `calib_refine.refine_origin` is
-  unreliable on dim scenes (the refined origins scored *lower* on a
-  centre/ring-contrast check than the unrefined one). Not changed; worth a look.
 - HDR items can't be saved as `.lfp` (no RAW); packages include the `.NPY`.
+
+**Fixed: lenslet grid origin (2026-12-08).** The old `calib_refine` (Fourier
+phase of |raw − local mean|) was wrong on *every* photo, not just dim ones: on
+the 64 library photos from <serial> it landed anywhere within ~5 px, and often
+put the "centre" view between lenslets — the edge views came out 1.1–1.8× brighter
+than the centre view, which shows as stripes, a magenta cast and washed-out
+colour. The rectified signal peaks on both discs and gaps, so its phase is
+ambiguous.
+- New method: **fold** the frame onto one lattice cell (each pixel divided by its
+  local mean, Bayer channels balanced, binned by its position in the cell) and
+  take the centroid of the bright disc. A split-half check (two halves of the
+  window must agree within 1.5 px; noise disagrees by ~9 px) and a minimum
+  contrast of 1.6 (real frames ≥ 2.1, noise ~1.4) fall back to the
+  metadata grid on frames with no lenslet pattern.
+- Measured on all 64 photos: the real centres sit at a **constant offset from the
+  metadata origin, dy +2.66 px, dx −0.14 px** (spread ~0.1 px, dim scenes
+  included). Across the frame the offset is uniform to within ~0.5 px (a slight
+  dx tilt, ≈ +0.8 px over the full width — a tiny pitch/scale error not yet
+  corrected).
+- With it the centre view is the brightest (edge/centre ≈ 0.5, as vignetting
+  predicts) and the stripes and magenta cast are gone (checked side by side on
+  a bright outdoor, an indoor and the dim HDR scene). ~0.4 s per photo.
+- Cached light fields carry a decoder version (`pipeline.DECODE_VERSION = 2`)
+  and are rebuilt on next open; cached AI upscales of the old decode are deleted
+  then (re-run "Upscale" if you used it). HDR `.GRID.json` sidecars now record
+  `"method": "fold"`; older ones are ignored.
+- Not done: fitting pitch/scale and rotation too (the small dx tilt), and
+  checking other cameras' metadata offsets (only one camera in the library).
 
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).

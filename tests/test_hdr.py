@@ -103,12 +103,16 @@ def test_write_item_and_grid_sidecar():
     d = tempfile.mkdtemp()
     txt = os.path.join(d, "ref.TXT")
     open(txt, "w").write("{}")
+    grid = {"oy": 1.5, "ox": 2.5, "method": hdr.GRID_METHOD}
     p = hdr.write_item(os.path.join(d, "item"), "IMG_0001_HDR",
-                       np.ones((4, 4), np.float32) * 1.5, txt, grid={"oy": 1.5, "ox": 2.5})
+                       np.ones((4, 4), np.float32) * 1.5, txt, grid=grid)
     assert p.endswith("IMG_0001_HDR.NPY") and os.path.exists(p)      # no ".npy" added
     assert np.load(p).dtype == np.float16 and float(np.load(p)[0, 0]) == 1.5
     assert pipeline.is_hdr(p) and not pipeline.is_hdr(p[:-3] + "RAW")
-    assert pipeline.hdr_grid(p) == {"oy": 1.5, "ox": 2.5}
+    assert pipeline.hdr_grid(p) == grid
+    # a sidecar from the old (unreliable) phase refinement is ignored
+    json.dump({"oy": 1.5, "ox": 2.5}, open(p[:-4] + ".GRID.json", "w"))
+    assert pipeline.hdr_grid(p) is None
     assert os.path.exists(os.path.join(d, "item", "IMG_0001_HDR.TXT"))
 
 

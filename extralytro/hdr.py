@@ -33,6 +33,7 @@ from . import lfp_meta, rawfmt
 
 CLIP = 0.92          # normalised level treated as (near) clipped
 DARK = 0.015         # below this a value is mostly noise
+GRID_METHOD = "fold"  # calib_refine method behind a .GRID.json sidecar
 
 
 def load_bayer(raw_path, txt_path):
@@ -117,15 +118,16 @@ def reference_grid(ref_raw, ref_txt, samples=9):
     """The microlens grid origin the normal decoder uses for the reference RAW.
 
     The HDR is decoded with exactly this grid, so its mid-tones match the
-    reference photo. (Re-refining on the merged frame gave a different origin:
-    on dim scenes calib_refine.refine_origin varies by up to ~2 px between
-    frames shot from the same position.)"""
+    reference photo. "method" records which refinement made it; the decoder
+    ignores sidecars from the old phase method, which was unreliable.)"""
     from . import calib_refine
     need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
     px = rawfmt.unpack12(open(ref_raw, "rb").read()[:need])[:rawfmt.WIDTH * rawfmt.HEIGHT]
     b = px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
-    g = calib_refine.refine_origin(b, lfp_meta.parse(ref_txt).to_gridspec(samples=samples))
-    return {"oy": float(g.oy), "ox": float(g.ox)}
+    cc = lfp_meta.parse_color(ref_txt)
+    g = calib_refine.refine_origin(b, lfp_meta.parse(ref_txt).to_gridspec(samples=samples),
+                                   black=cc.black if cc is not None else None)
+    return {"oy": float(g.oy), "ox": float(g.ox), "method": GRID_METHOD}
 
 
 def write_item(dst_dir, stem, radiance, ref_txt, grid=None):
