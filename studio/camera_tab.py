@@ -292,6 +292,42 @@ def bracket_meta(new, frames, when):
     return out
 
 
+def job_focus_bracket(cam, table, count, base, journal=None, progress=None):
+    """Shoot a focus bracket at the current zoom; returns (new captures, frames)."""
+    since = camops.folders(cam)[-1]
+    before = {c.key for c in camops.list_captures(cam, since)}
+    zoom = lens.state(cam)[0]
+    if zoom is None:
+        raise RuntimeError("couldn't read the lens position")
+    positions = capmod.focus_positions(table, zoom, count)
+    frames = capmod.focus_bracket(cam, table, positions, base, journal=journal,
+                                  progress=progress)
+    progress("Finding the new photos…")
+    new = []
+    for _ in range(6):
+        new = [c for c in camops.list_captures(cam, since) if c.key not in before]
+        if len(new) >= len(frames) and all(c.is_lightfield for c in new):
+            break
+        time.sleep(1.5)
+    return new, frames, zoom
+
+
+def focus_bracket_meta(new, frames, when, zoom):
+    """item.json 'focus_bracket' entries, or {} if the photos can't be matched 1:1."""
+    if len(new) != len(frames):
+        return {}
+    out = {}
+    for i, (cap, fr) in enumerate(zip(new, frames)):
+        exp = fr["exposure"] or fr.get("metered")
+        desc = exp.describe() if exp else ""
+        if fr["exposure"] is None:
+            desc = f"auto (metered {desc})"
+        out[cap.key] = {"focus_bracket": {"id": when, "index": i, "count": len(frames),
+                                          "focus": fr["focus"], "zoom": zoom,
+                                          "exposure": desc}}
+    return out
+
+
 def job_recover_exposure(cam, journal, progress=None):
     """Put back exposure settings left over from a shot that was interrupted."""
     return S.recover(cam, journal)
@@ -517,6 +553,23 @@ class CameraTab(QWidget):
         lf.addRow("Zoom:", self.zoom)
         lf.addRow("Focus:", self.focus)
         lf.addRow("", self.zoom_label)
+        self.fb_count = QComboBox()
+        for n in (3, 5, 7):
+            self.fb_count.addItem(f"{n} shots", n)
+        self.fb_count.setCurrentIndex(max(0, self.fb_count.findData(
+            int(settings.value("lens/focus_bracket", 3)))))
+        self.fb_count.currentIndexChanged.connect(
+            lambda *_: settings.setValue("lens/focus_bracket", self.fb_count.currentData()))
+        self.btn_fb = QPushButton("Take a focus bracket")
+        self.btn_fb.setToolTip(
+            "Several shots at the current zoom with focus stepped from far to near, "
+            "all at one exposure (the first shot meters in Auto), to cover more depth "
+            "than one light field refocuses over. Focus is put back afterwards.")
+        fbrow = QHBoxLayout()
+        fbrow.addWidget(self.fb_count)
+        fbrow.addWidget(self.btn_fb, 1)
+        lf.addRow("Bracket:", fbrow)
+        self.btn_fb.clicked.connect(self.shoot_focus_bracket)
         self.lens_table = None
         self._zoom_busy = False
         self._zoom_apply = QTimer(self)
@@ -611,6 +664,8 @@ class CameraTab(QWidget):
         lens_ok = on and not busy and self.lens_table is not None and not self._zoom_busy
         self.zoom.setEnabled(lens_ok)
         self.focus.setEnabled(lens_ok and self.lens_pos[0] is not None)
+        self.btn_fb.setEnabled(lens_ok)
+        self.fb_count.setEnabled(lens_ok)
 
     def say(self, msg):
         self.log.appendPlainText(str(msg))
@@ -1034,6 +1089,43 @@ class CameraTab(QWidget):
 
         self.session.submit(job_bracket, exp, count, step, exposure_journal(self.serial),
                             on_done=done, on_error=self._err, on_progress=self._prog)
+
+    def shoot_focus_bracket(self):
+        if self.lens_table is None:
+            return
+        when = time.strftime("%Y-%m-%dT%H:%M:%S")
+        count = self.fb_count.currentData()
+        self._zoom_busy = True               # the lens is ours until it's done
+        self._set_enabled(True)
+
+        def finish():
+            self._zoom_busy = False
+            self._set_enabled(True)
+
+        def done(res):
+            new, frames, zoom = res
+            finish()
+            steps = ", ".join(str(f["focus"]) for f in frames)
+            self.say(f"Focus bracket at zoom {zoom}: {len(frames)} frames (focus {steps}) → "
+                     f"{[c.stem for c in new] or 'no new photos found'}")
+            for f in frames:
+                if f["exposure"] is None:
+                    self.say(f"  metered: {f['metered'].describe()}")
+            meta = focus_bracket_meta(new, frames, when, zoom)
+            if new and not meta:
+                self.say("Couldn't match the new photos to the bracket frames one-to-one, "
+                         "so they're imported without focus-bracket labels.")
+            if new and self.chk_autoimport.isChecked():
+                self.import_caps(new, meta=meta)
+            self.refresh()
+
+        def failed(msg):
+            finish()
+            self._err(msg)
+
+        self.session.submit(job_focus_bracket, self.lens_table, count, self.exposure(),
+                            exposure_journal(self.serial), on_done=done, on_error=failed,
+                            on_progress=self._prog)
 
     # -- time-lapse ----------------------------------------------------
     def toggle_timelapse(self):

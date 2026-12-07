@@ -297,7 +297,21 @@ the current is positive.
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
 2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).
-3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
+3. ~~Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.~~
+   **Shooting done 2026-12-07, verified on the camera** (Camera tab → Lens →
+   Bracket 3/5/7 shots → "Take a focus bracket"; `capture.focus_bracket`). One
+   viewfinder session; focus steps evenly from the zoom's infinity focus to its
+   nearest calibrated focus (`capture.focus_positions`); exposure as in an
+   exposure bracket (Manual: as set; Auto: the first frame meters, the rest are
+   manual at that exposure); focus and exposure put back afterwards, also on
+   error. Imports are tagged `item.json` → `focus_bracket: {id, index, count,
+   focus, zoom, exposure}`; the Library shows "Focus 2/3 · step 620". Hardware
+   run at wide (982): asked 595/620/645, recorded 590/615/640, infinity lambda
+   4.4/12.2/20.1, all 1/60 s ISO 794; the sharp plane moved from refocus slope
+   −0.4 to −1.0 to past −1.5. The camera had started a new folder (103PHOTO)
+   and the newest-folder listing found the frames. **Not built: merging a focus
+   bracket** into one light field with a longer refocus range (a research job:
+   registration across focus changes, per-depth blending).
 4. ~~Remote zoom slider~~ **Done 2026-12-07, verified on the camera over USB**
    (`extralytro/lens.py`; Camera tab → Lens: Zoom wide↔tele, Focus far↔near).
    `rfitamron az|af <step>` moves the motors (929→860 in < 1.5 s; full 982→100

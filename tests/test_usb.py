@@ -37,6 +37,9 @@ class FakeBackend:
         self.shots = []           # settings in force for each capture
         self.auto_meter = (16607.66, 15.88)   # what auto exposure picks (us, gain)
         self.auto_nd = False
+        self.lens_zoom, self.lens_focus = 973, 617
+        self.view = False         # viewfinder (lens powered) vs USB screen
+        self.shot_focus = []      # lens focus step at each capture
 
     def _info(self):
         b = bytearray(644)
@@ -77,6 +80,7 @@ class FakeBackend:
             elif cmd.startswith("rfilua3"):
                 self._queue("MON> ", "Lua 5.1\r\n>")
             elif cmd.startswith("rfiusb "):
+                self.view = cmd == "rfiusb 0"
                 self.flash = dict(self.settings)
                 self.flash_history.append(dict(self.flash))
                 self._queue("ok\r\nMON> ")
@@ -89,6 +93,7 @@ class FakeBackend:
                                 "BOOT: Entering main view mode\r\n")
                 else:
                     self.shots.append(dict(self.settings))
+                    self.shot_focus.append(self.lens_focus)
                     st = self.settings
                     if st["EnableManualControls"]:
                         us, gain = st["ExposureManualValue"] * 1e6, st["SensorGainManualValue"]
@@ -99,8 +104,17 @@ class FakeBackend:
                                 f"\tGRS Exposure duration: {us:.6f} us Actual: {us:.6f} us\r\n"
                                 f"\tTarget Gain: {gain:.2f} Analog Gain: {gain:.2f}\r\n",
                                 "[MAIN] RfiMain Capture Done in 2160ms\r\n")
+            elif cmd.startswith(("rfitamron af ", "rfitamron az ")):
+                assert self.view, "lens moved on the USB screen (unpowered)"
+                v = int(cmd.split()[2])
+                if cmd.split()[1] == "af":
+                    self.lens_focus = v
+                else:
+                    self.lens_zoom = v
+                self._queue(f"Absolute Focusing to {v}\r\nMON> ")
             elif cmd == "rfitamron ?":
-                self._queue("Focus at 617...\r\nZoom at 973...\r\nShutter is open...\r\n"
+                self._queue(f"Focus at {self.lens_focus}...\r\nZoom at {self.lens_zoom}...\r\n"
+                            "Shutter is open...\r\n"
                             f"ND filter is {'in' if self.auto_nd else 'out'}...\r\nMON> ")
             else:
                 self._queue("ok\r\nMON> ")

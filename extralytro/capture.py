@@ -168,6 +168,73 @@ def bracket(cam, base, offsets, journal=None, progress=None) -> list:
     return frames
 
 
+def focus_positions(table, zoom, count):
+    """`count` focus steps from far (the camera's infinity focus) to the nearest
+    calibrated focus at this zoom, evenly spaced (lens.LensTable)."""
+    far = table.infinity_focus(zoom)
+    near = table.focus_range(zoom)[1]
+    if count < 2 or near <= far:
+        return [far]
+    return [int(round(far + (near - far) * i / (count - 1))) for i in range(count)]
+
+
+def focus_bracket(cam, table, positions, base, journal=None, progress=None) -> list:
+    """Shoot one frame per focus step in one viewfinder session, with the same
+    exposure for every frame: a manual `base` as given; otherwise the first frame
+    is shot in auto and meters the rest (like bracket()). Focus and exposure
+    settings are put back afterwards. Returns one dict per frame, in shooting
+    order: {"focus": step asked for, "exposure": Exposure or None (auto),
+    "metered": Exposure (first auto frame only)}."""
+    from . import lens, shooting as S
+    usb = getattr(cam, "transport", "") == "usb"
+    say = progress or (lambda *_: None)
+    zoom, focus0 = lens.state(cam)
+    if zoom is None:
+        raise RuntimeError("couldn't read the lens position")
+    frames = []
+    shot = S.exposure_applied(cam, None, journal=journal)
+    try:
+        if usb:
+            cam.shell("rfiusb 0", timeout=4)
+            time.sleep(USB_VIEW_WAKE)
+        exp = base if base.manual else None
+        for i, f in enumerate(positions):
+            n = len(positions)
+            got = lens.set_focus(cam, table, f, zoom=zoom, powered=True)
+            if exp is None and i == 0:
+                plain = base.ev == 0 and base.nd == S.ND_AUTO
+                if shot.change(None if plain else base):
+                    time.sleep(BETWEEN_FRAMES)
+                say(f"Frame 1/{n}: focus {got}, auto exposure (metering)…")
+                out = _shoot_once(cam, usb)
+                m = S.parse_metering(out)
+                if not m:
+                    raise RuntimeError("Couldn't read the auto exposure from the camera's "
+                                       "log, so the focus bracket stopped after its first "
+                                       "frame. Use Manual mode to bracket.")
+                nd = S.nd_engaged(cam) if base.nd == S.ND_AUTO else base.nd == S.ND_IN
+                exp = S.metered_base(m[0], m[1], nd)
+                frames.append({"focus": got, "exposure": None, "metered": exp})
+                continue
+            say(f"Frame {i + 1}/{n}: focus {got}, {exp.describe()}")
+            if shot.change(exp):
+                time.sleep(BETWEEN_FRAMES)
+            _shoot_once(cam, usb)
+            frames.append({"focus": got, "exposure": exp})
+        time.sleep(1.0)
+    finally:
+        try:
+            shot.restore()
+        finally:
+            try:
+                if focus0 is not None:
+                    lens.set_focus(cam, table, focus0, zoom=zoom, powered=True)
+            finally:
+                if usb:
+                    cam.shell("rfiusb 1", timeout=4)
+    return frames
+
+
 def _press_shutter(cam) -> str:
     out = cam.shell("rficapture")
     return out + wait_for(cam, CAPTURE_STARTED, timeout=4.0, seen=out)

@@ -325,6 +325,87 @@ def test_labels():
     assert S.Exposure(ev=-1).describe() == "auto -1 EV"
 
 
+def _table():
+    from extralytro import lens
+    from test_lens import TABLE_TEXT
+    return lens.parse_table(TABLE_TEXT)
+
+
+def _focus_bracket(base, count=3, zoom=860, focus=700):
+    from extralytro import lens
+    cam, be = _cam()
+    be.lens_zoom, be.lens_focus = zoom, focus
+    t = _fast()
+    w, capmod.BETWEEN_FRAMES = capmod.BETWEEN_FRAMES, 0
+    lw, lens.USB_VIEW_WAKE = lens.USB_VIEW_WAKE, 0
+    try:
+        tbl = _table()
+        frames = capmod.focus_bracket(cam, tbl, capmod.focus_positions(tbl, zoom, count), base)
+    finally:
+        capmod.BETWEEN_FRAMES = w
+        lens.USB_VIEW_WAKE = lw
+        _restore_timing(t)
+    return frames, be
+
+
+def test_focus_positions_span_far_to_near():
+    tbl = _table()
+    assert capmod.focus_positions(tbl, 860, 3) == [706, 731, 756]
+    assert capmod.focus_positions(tbl, 100, 5) == [830, 978, 1126, 1273, 1421]
+    assert capmod.focus_positions(tbl, 860, 1) == [706]
+
+
+def test_manual_focus_bracket_one_session_same_exposure():
+    base = S.Exposure(manual=True, shutter=1 / 60, iso=400)
+    frames, be = _focus_bracket(base)
+    assert [f["focus"] for f in frames] == [706, 731, 756]
+    assert be.shot_focus == [706, 731, 756]
+    assert len({round(s["ExposureManualValue"], 6) for s in be.shots}) == 1
+    assert be.sent.count("rfiusb 0") == 1 and be.sent.count("rfiusb 1") == 1
+    assert be.lens_focus == 700 and be.lens_zoom == 860      # focus put back
+    assert be.settings == ORIGINAL and be.flash == ORIGINAL
+
+
+def test_auto_focus_bracket_meters_once_then_locks():
+    frames, be = _focus_bracket(S.Exposure(), count=3)
+    assert be.shots[0]["EnableManualControls"] is False      # metering frame
+    assert frames[0]["exposure"] is None and frames[0]["metered"].iso == 794
+    rest = be.shots[1:]
+    assert all(s["EnableManualControls"] for s in rest)
+    assert all(abs(s["ExposureManualValue"] - 0.01660766) < 1e-6 for s in rest)
+    assert be.lens_focus == 700
+    assert be.settings == ORIGINAL and be.flash == ORIGINAL
+
+
+def test_focus_bracket_error_puts_focus_back():
+    cam, be = _cam()
+    be.lens_zoom, be.lens_focus = 860, 700
+    orig = capmod._shoot_once
+    calls = []
+
+    def flaky(c, usb, wait=True):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("camera ignored the press")
+        return orig(c, usb, wait)
+    from extralytro import lens
+    capmod._shoot_once = flaky
+    t = _fast()
+    lw, lens.USB_VIEW_WAKE = lens.USB_VIEW_WAKE, 0
+    try:
+        capmod.focus_bracket(cam, _table(), [706, 731, 756], S.Exposure(manual=True))
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("expected the error to surface")
+    finally:
+        capmod._shoot_once = orig
+        lens.USB_VIEW_WAKE = lw
+        _restore_timing(t)
+    assert be.lens_focus == 700 and be.sent[-1] == "rfiusb 1"
+    assert be.settings == ORIGINAL
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

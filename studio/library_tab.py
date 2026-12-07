@@ -80,7 +80,9 @@ class LibraryTab(QWidget):
         for it in items:
             br = it.meta.get("bracket")
             tlm = it.meta.get("timelapse")
-            tags = (" bracket" if br else "") + (" time-lapse timelapse" if tlm else "")
+            fb = it.meta.get("focus_bracket")
+            tags = (" bracket" if br else "") + (" time-lapse timelapse" if tlm else "") \
+                + (" focus bracket" if fb else "")
             if q and q not in (it.name + it.date + tags).lower():
                 continue
             if k == 1 and it.kind != "raw" or k == 2 and it.kind != "stack" or \
@@ -95,6 +97,9 @@ class LibraryTab(QWidget):
                 ev = br.get("ev", 0)
                 what = (f"Bracket {br.get('index', 0) + 1}/{br.get('count', '?')} · "
                         + ("0 EV" if not ev else f"{ev:+.2g} EV"))
+            elif fb:
+                what = (f"Focus {fb.get('index', 0) + 1}/{fb.get('count', '?')} · "
+                        f"step {fb.get('focus', '?')}")
             elif tlm:
                 n = tlm.get("index", 0) + 1
                 what = f"Time-lapse {n}/{tlm['count']}" if tlm.get("count") \
