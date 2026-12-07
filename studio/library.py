@@ -25,7 +25,7 @@ import numpy as np
 
 from PIL import Image
 
-from extralytro import formats
+from extralytro import formats, lfp_meta
 
 THUMB = 256
 
@@ -300,7 +300,7 @@ def _guess_serial(path):
     return "Imported"
 
 
-THUMB_VERSION = 2       # bump to regenerate library thumbnails
+THUMB_VERSION = 3       # bump to regenerate library thumbnails
 
 
 def camera_preview(item: Item):
@@ -336,6 +336,12 @@ def make_thumb(item: Item):
     a = camera_preview(item)
     if a is None:
         return None
+    try:            # the camera's previews are in sensor orientation; turn them
+        rot = int(lfp_meta.capture_info(item.txt).get("rotation") or 0)  # like the editor
+    except Exception:              # noqa: BLE001
+        rot = 0
+    if rot:
+        a =np.ascontiguousarray(np.rot90(a, -(rot // 90) % 4))
     im = Image.fromarray(a)
     im.thumbnail((THUMB, THUMB), Image.LANCZOS)
     p = os.path.join(item.path, "thumb.jpg")
