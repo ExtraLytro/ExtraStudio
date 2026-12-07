@@ -382,15 +382,15 @@ def bracket_meta(new, frames, when):
     return out
 
 
-def job_focus_bracket(cam, table, count, base, journal=None, progress=None):
+def job_focus_bracket(cam, table, count, base, journal=None, macro=False, progress=None):
     """Shoot a focus bracket at the current zoom; returns (new captures, frames)."""
     since = camops.folders(cam)[-1]
     before = {c.key for c in camops.list_captures(cam, since)}
     zoom = lens.state(cam)[0]
     if zoom is None:
         raise RuntimeError("couldn't read the lens position")
-    positions = capmod.focus_positions(table, zoom, count)
-    frames = capmod.focus_bracket(cam, table, positions, base, journal=journal,
+    positions = capmod.focus_positions(table, zoom, count, macro=macro)
+    frames = capmod.focus_bracket(cam, table, positions, base, journal=journal, macro=macro,
                                   progress=progress)
     progress("Finding the new photos…")
     new = []
@@ -695,8 +695,16 @@ class CameraTab(QWidget):
             "Several shots at the current zoom with focus stepped from far to near, "
             "all at one exposure (the first shot meters in Auto), to cover more depth "
             "than one light field refocuses over. Focus is put back afterwards.")
+        self.chk_macro = QCheckBox("Macro")
+        self.chk_macro.setToolTip(
+            "Step focus closer than the lens calibration covers, for subjects a few "
+            "centimetres from the lens (up to about 75 focus steps further at 1x). "
+            "A frog touching the lens was sharp only this way.")
+        self.chk_macro.setChecked(str(settings.value("lens/macro", False)).lower() in ("true", "1"))
+        self.chk_macro.toggled.connect(lambda on: settings.setValue("lens/macro", on))
         fbrow = QHBoxLayout()
         fbrow.addWidget(self.fb_count)
+        fbrow.addWidget(self.chk_macro)
         fbrow.addWidget(self.btn_fb, 1)
         lf.addRow("Bracket:", fbrow)
         self.btn_fb.clicked.connect(self.shoot_focus_bracket)
@@ -801,6 +809,7 @@ class CameraTab(QWidget):
         self.focus.setEnabled(lens_ok and self.lens_pos[0] is not None)
         self.btn_fb.setEnabled(lens_ok)
         self.fb_count.setEnabled(lens_ok)
+        self.chk_macro.setEnabled(lens_ok)
 
     def say(self, msg):
         self.log.appendPlainText(str(msg))
@@ -1263,7 +1272,8 @@ class CameraTab(QWidget):
             self._err(msg)
 
         self.session.submit(job_focus_bracket, self.lens_table, count, self.exposure(),
-                            exposure_journal(self.serial), on_done=done, on_error=failed,
+                            exposure_journal(self.serial), self.chk_macro.isChecked(),
+                            on_done=done, on_error=failed,
                             on_progress=self._prog)
 
     # -- time-lapse ----------------------------------------------------

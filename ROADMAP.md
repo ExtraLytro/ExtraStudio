@@ -359,8 +359,21 @@ Planned features, in order:
      range 618..668) is the next step for macro subjects. All-in-focus leaves
      halos at the frog's edge. Scene reference for later depth checks: the
      back wall is ~4.07 m (13.35 ft) from the camera.
-     The Wi-Fi link dropped once mid-import when the test script had not
-     paused the idle timeout (Studio's "keep awake" does); re-import worked.
+     **Macro focus brackets** (Lens → Bracket → "Macro"): `lens.macro_focus`
+     goes past the calibrated near focus by 1.5x the calibrated span (max 100
+     steps, never past the table's largest step). Probe at 1x with the amiibo
+     frog touching the lens: single shots at 663 / 739 / 816 -> soft / sharp /
+     past it; the camera itself had focused at 821. Macro bracket over USB at
+     1x: 618..743, recorded 613..738, merge range -4.96..+1.5 (6.5 vs 3.0 for
+     one photo): the frog's print and the base edge sharp at -0.65..+0.42,
+     printer and plant at -3.9..-2.8. All-in-focus gets all of it but shows
+     pink blotches on the plain wall and halos at edges (depth pick wanders on
+     textureless areas): worth improving. Focus is put back clamped (728, not
+     the camera's own 821); the camera re-sets it in the viewfinder anyway.
+     **Wi-Fi transfers dropped twice** right after shooting: a 1 MB read timed
+     out, the client fell back to 64 KB reads, then the camera closed the
+     connection (with the idle timeout paused too); reconnecting and
+     importing again worked both times. Not investigated yet.
    - **Faster opening (2026-12-07):** every open used to despeckle and rectify
      each frame's views (~7 s per frame; a 5-frame merge took ~90 s in the
      editor). Now the decode cache stores the views already despeckled

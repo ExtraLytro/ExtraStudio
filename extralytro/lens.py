@@ -175,15 +175,33 @@ def _set_zoom(cam, table: LensTable, zoom, progress=None):
 
 
 FOCUS_MARGIN = 60      # focus steps allowed beyond the calibrated range at a zoom
+MACRO_SPAN = 1.5       # macro: past the calibrated near focus by 1.5x the calibrated span
+MACRO_MAX = 100        # ... but never more than this many steps
 
 
-def set_focus(cam, table: LensTable, focus, zoom=None, powered=False):
+def macro_focus(table: LensTable, zoom) -> int:
+    """The nearest focus step a macro bracket goes to at this zoom.
+
+    The factory calibration stops well short of the lens's close focus: at 1x
+    (zoom 957) it covers 618..668, yet the camera itself focused at 821 on an
+    object touching the lens, and a shot at 739 was the sharp one for it (668
+    soft, 816 past it; 2026-12-07). So: the calibrated near focus plus 1.5x
+    the calibrated span (668 + 75 at 1x), at most 100 steps further, and never
+    beyond the largest focus step calibrated at any zoom (the motor is known to
+    go there)."""
+    lo, hi = table.focus_range(zoom)
+    extra = min(MACRO_MAX, MACRO_SPAN * max(hi - lo, 0))
+    top = max(max(f) for f in table.focus)
+    return int(round(min(hi + extra, top)))
+
+
+def set_focus(cam, table: LensTable, focus, zoom=None, powered=False, macro=False):
     if powered:                           # the caller owns the session: no retry here
-        return _set_focus(cam, table, focus, zoom, powered)
-    return _once_more_after_reset(lambda: _set_focus(cam, table, focus, zoom, powered))
+        return _set_focus(cam, table, focus, zoom, powered, macro)
+    return _once_more_after_reset(lambda: _set_focus(cam, table, focus, zoom, powered, macro))
 
 
-def _set_focus(cam, table: LensTable, focus, zoom=None, powered=False):
+def _set_focus(cam, table: LensTable, focus, zoom=None, powered=False, macro=False):
     """Move focus to `focus`, clamped to the calibrated range at the current zoom
     (+/- FOCUS_MARGIN). `powered`: the caller already has the lens powered."""
     if zoom is None:
@@ -191,6 +209,8 @@ def _set_focus(cam, table: LensTable, focus, zoom=None, powered=False):
     if zoom is None:
         raise RuntimeError("could not read the zoom position")
     lo, hi = table.focus_range(zoom, FOCUS_MARGIN)
+    if macro:                             # `macro`: up to macro_focus() instead
+        hi = max(hi, macro_focus(table, zoom))
     f = int(round(min(max(focus, lo), hi)))
     if powered:
         return _move(cam, "focus", f)

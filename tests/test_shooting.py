@@ -353,6 +353,10 @@ def test_focus_positions_span_far_to_near():
     assert capmod.focus_positions(tbl, 860, 3) == [706, 731, 756]
     assert capmod.focus_positions(tbl, 100, 5) == [830, 978, 1126, 1273, 1421]
     assert capmod.focus_positions(tbl, 860, 1) == [706]
+    from extralytro import lens
+    assert lens.macro_focus(tbl, 860) == 756 + 75          # 1.5 x the 50-step span
+    assert capmod.focus_positions(tbl, 860, 3, macro=True) == [706, 768, 831]
+    assert lens.macro_focus(tbl, 100) == 1421               # capped at the table's largest
 
 
 def test_manual_focus_bracket_one_session_same_exposure():

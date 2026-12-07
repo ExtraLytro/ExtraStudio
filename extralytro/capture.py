@@ -191,17 +191,20 @@ def bracket(cam, base, offsets, journal=None, progress=None) -> list:
     return frames
 
 
-def focus_positions(table, zoom, count):
+def focus_positions(table, zoom, count, macro=False):
     """`count` focus steps from far (the camera's infinity focus) to the nearest
-    calibrated focus at this zoom, evenly spaced (lens.LensTable)."""
+    calibrated focus at this zoom, evenly spaced (lens.LensTable). `macro`: on
+    to lens.macro_focus() for subjects closer than the calibration covers."""
+    from . import lens
     far = table.infinity_focus(zoom)
-    near = table.focus_range(zoom)[1]
+    near = lens.macro_focus(table, zoom) if macro else table.focus_range(zoom)[1]
     if count < 2 or near <= far:
         return [far]
     return [int(round(far + (near - far) * i / (count - 1))) for i in range(count)]
 
 
-def focus_bracket(cam, table, positions, base, journal=None, progress=None) -> list:
+def focus_bracket(cam, table, positions, base, journal=None, progress=None,
+                  macro=False) -> list:
     """Shoot one frame per focus step in one viewfinder session, with the same
     exposure for every frame: a manual `base` as given; otherwise the first frame
     is shot in auto and meters the rest (like bracket()). Focus and exposure
@@ -229,7 +232,7 @@ def focus_bracket(cam, table, positions, base, journal=None, progress=None) -> l
             # focus move directly.
             if exp is not None and shot.change(exp):
                 time.sleep(BETWEEN_FRAMES)
-            got = lens.set_focus(cam, table, f, zoom=zoom, powered=True)
+            got = lens.set_focus(cam, table, f, zoom=zoom, powered=True, macro=macro)
             if i == 0 and not base.manual:
                 plain = base.ev == 0 and base.nd == S.ND_AUTO
                 if shot.change(None if plain else base):
