@@ -223,8 +223,14 @@ def focus_bracket(cam, table, positions, base, journal=None, progress=None) -> l
         exp = base if base.manual else None
         for i, f in enumerate(positions):
             n = len(positions)
+            # In the viewfinder the camera moves focus back by itself about a second
+            # after a move (seen over Wi-Fi 2026-12-07, where settings round trips
+            # are slow), so the exposure goes in first and the press follows the
+            # focus move directly.
+            if exp is not None and shot.change(exp):
+                time.sleep(BETWEEN_FRAMES)
             got = lens.set_focus(cam, table, f, zoom=zoom, powered=True)
-            if exp is None and i == 0:
+            if i == 0 and not base.manual:
                 plain = base.ev == 0 and base.nd == S.ND_AUTO
                 if shot.change(None if plain else base):
                     time.sleep(BETWEEN_FRAMES)
@@ -240,8 +246,6 @@ def focus_bracket(cam, table, positions, base, journal=None, progress=None) -> l
                 frames.append({"focus": got, "exposure": None, "metered": exp})
                 continue
             say(f"Frame {i + 1}/{n}: focus {got}, {exp.describe()}")
-            if shot.change(exp):
-                time.sleep(BETWEEN_FRAMES)
             _shoot_once(cam, usb)
             frames.append({"focus": got, "exposure": exp})
         time.sleep(1.0)

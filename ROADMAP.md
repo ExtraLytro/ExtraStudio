@@ -191,9 +191,10 @@ flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
   (`item.json` → `bracket: {id, index, count, ev, exposure}`); settings restored.
 - Library thumbnails are auto-levelled, so bracket frames look alike there; the
   RAWs differ as measured.
-- Not verified: auto bracketing over Wi-Fi (needs the console metering log;
-  stops with a clear message after the first frame if it isn't there); a scene
-  bright enough for auto to use the ND filter.
+- **Auto bracketing over Wi-Fi verified 2026-12-07** (USB unplugged): the
+  metering is read from the console over Wi-Fi (1/16 s, ISO 794, ND out), and
+  the -1/+1 EV frames followed (104PHOTO/IMG_0004-0006); transfers ~1.4 MB/s.
+- Not verified: a scene bright enough for auto to use the ND filter.
 
 **Done: HDR light fields from a bracket (2026-12-07).** Library → right-click
 any frame of a bracket → "Merge to HDR" (the whole set is used, 0 EV frame as
@@ -341,8 +342,25 @@ Planned features, in order:
      all-in-focus has figurine and shelf sharp. 3 shots at ~4× on a bookshelf:
      frame 2 measured 1.67 (lambda 1.97); frame 3 was focused nearer than
      anything in the scene, so its offset is metadata (3.96), unverified.
-   - Not verified: an object nearer than the last frame's own focus plane (the
-     extra range beyond each frame's ±1.5 was not exercised by these scenes).
+   - **Over Wi-Fi + a very near object (2026-12-07).** First try: frames 2-4
+     were all shot at focus 683 instead of 718/731/744. In the viewfinder the
+     camera moves focus back by itself ~1 s after `rfitamron af` (seen: 752 ->
+     675 within 1.2 s), and each Wi-Fi frame first re-read six exposure
+     settings (~2.5 s). Fixed: the exposure goes in before the focus move and
+     the press follows it directly; afterwards each frame's recorded
+     `focusStep` is read from its .TXT, stored as `recorded_focus`, and a
+     frame more than 6 steps off is reported. Retest at 1x (zoom 957): asked
+     618/630/643/656/668, recorded 613/625/638/651/663 (a steady 5 below; all
+     distinct). Merge: all four offsets measured, range -1.82..+2.59 (4.4).
+     The near frog's body sharpens only at the top of that range (+1.7..+2.6)
+     and its nearest part stays soft everywhere: it is nearer than the
+     calibrated near focus the bracket stops at, so extending the bracket
+     past `focus_range` (the camera's own focus went to 821 at that zoom,
+     range 618..668) is the next step for macro subjects. All-in-focus leaves
+     halos at the frog's edge. Scene reference for later depth checks: the
+     back wall is ~4.07 m (13.35 ft) from the camera.
+     The Wi-Fi link dropped once mid-import when the test script had not
+     paused the idle timeout (Studio's "keep awake" does); re-import worked.
    - **Faster opening (2026-12-07):** every open used to despeckle and rectify
      each frame's views (~7 s per frame; a 5-frame merge took ~90 s in the
      editor). Now the decode cache stores the views already despeckled

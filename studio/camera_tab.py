@@ -399,7 +399,34 @@ def job_focus_bracket(cam, table, count, base, journal=None, progress=None):
         if len(new) >= len(frames) and all(c.is_lightfield for c in new):
             break
         time.sleep(1.5)
+    check_focus(cam, new, frames, progress)
     return new, frames, zoom
+
+
+FOCUS_TOLERANCE = 6      # steps between the focus asked for and the one recorded
+
+
+def check_focus(cam, new, frames, progress):
+    """Record each frame's focus as the camera saved it (.TXT focusStep) and
+    warn about frames that missed: the camera can move focus back by itself
+    before the press. The merge measures real offsets, so a missed frame is
+    wasted rather than wrong."""
+    import tempfile
+    from extralytro import lfp_meta
+    if len(new) != len(frames):
+        return
+    for cap, fr in zip(sorted(new, key=lambda c: c.key), frames):
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "f.TXT")
+                with open(p, "wb") as f:
+                    f.write(cam.download_file(cap.cam_path("TXT")))
+                fr["recorded"] = lfp_meta.capture_info(p).get("focus_step")
+        except Exception:                 # noqa: BLE001
+            continue
+        if fr["recorded"] is not None and abs(fr["recorded"] - fr["focus"]) > FOCUS_TOLERANCE:
+            progress(f"{cap.stem}: shot at focus {fr['recorded']}, not {fr['focus']} "
+                     "(the camera moved the lens back); this frame adds little to a merge")
 
 
 def focus_bracket_meta(new, frames, when, zoom):
@@ -414,6 +441,7 @@ def focus_bracket_meta(new, frames, when, zoom):
             desc = f"auto (metered {desc})"
         out[cap.key] = {"focus_bracket": {"id": when, "index": i, "count": len(frames),
                                           "focus": fr["focus"], "zoom": zoom,
+                                          "recorded_focus": fr.get("recorded"),
                                           "exposure": desc}}
     return out
 
