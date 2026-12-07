@@ -25,7 +25,7 @@ import numpy as np
 
 from PIL import Image
 
-from extralytro import formats, lfp_meta
+from extralytro import formats, hotpixel, lfp_meta
 
 THUMB = 256
 
@@ -100,6 +100,20 @@ class Library:
     def __init__(self, root=None):
         self.root = root or default_root()
         os.makedirs(self.root, exist_ok=True)
+
+    @property
+    def root(self):
+        return self._root
+
+    @root.setter
+    def root(self, path):
+        self._root = path
+        hotpixel.register_dir(self.calibration_dir)   # decode finds each camera's map
+
+    @property
+    def calibration_dir(self):
+        """Per-camera calibration Studio keeps (hot-pixel maps): <root>/_calibration."""
+        return os.path.join(self._root, "_calibration")
 
     def items(self):
         out = []

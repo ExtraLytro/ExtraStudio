@@ -29,7 +29,7 @@ import shutil
 
 import numpy as np
 
-from . import lfp_meta, rawfmt
+from . import hotpixel, lfp_meta, rawfmt
 
 CLIP = 0.92          # normalised level treated as (near) clipped
 DARK = 0.015         # below this a value is mostly noise
@@ -42,8 +42,17 @@ def load_bayer(raw_path, txt_path):
     need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
     data = open(raw_path, "rb").read()[:need]
     px = rawfmt.unpack12(data)[:rawfmt.WIDTH * rawfmt.HEIGHT]
-    b = px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+    b = _repaired(px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32), txt_path)
     return (b - cc.black) / (cc.white - cc.black)
+
+
+def _repaired(b, txt_path):
+    """Factory hot pixels repaired, as the normal decoder does (extralytro.hotpixel)."""
+    try:
+        hot = hotpixel.for_serial(lfp_meta.capture_info(txt_path).get("serial"))
+    except Exception:                    # noqa: BLE001
+        hot = None
+    return hotpixel.repair(b, hot) if hot is not None else b
 
 
 def measure_ratio(ref, img, min_px=20000, lo=0.08, hi=0.4):
@@ -123,7 +132,7 @@ def reference_grid(ref_raw, ref_txt, samples=9):
     from . import calib_refine
     need = rawfmt.WIDTH * rawfmt.HEIGHT * 3 // 2
     px = rawfmt.unpack12(open(ref_raw, "rb").read()[:need])[:rawfmt.WIDTH * rawfmt.HEIGHT]
-    b = px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+    b = _repaired(px.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32), ref_txt)
     cc = lfp_meta.parse_color(ref_txt)
     g = calib_refine.refine_origin(b, lfp_meta.parse(ref_txt).to_gridspec(samples=samples),
                                    black=cc.black if cc is not None else None)

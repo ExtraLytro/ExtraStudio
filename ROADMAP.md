@@ -331,6 +331,23 @@ Planned features, in order:
    the editor are auto-rotated there too.
 6. Dark frames (`rfidarkframe`) subtracted to clean low-light/high-ISO shots.
    For context, the user's newest photo was ISO 3200 at 1/35 s.
+   **Hot pixels done 2026-12-07** from the factory dark frame instead
+   (`extralytro/hotpixel.py`). `C:\T2CALIB\HOTPIXEL.RAW` (ISO 793, 1/4 s, 43 C)
+   has ~15k pixels > 1000 and > 600 above their same-colour neighbours; those
+   same pixels stand out in real captures (median +20 levels at ISO 200, +200 at
+   ISO 3200; correlation with the dark frame 0.66 on 101PHOTO_IMG_0024). Looser
+   masks (52k, 158k pixels) removed few extra specks, so 15k it is. Decode
+   replaces them with the median of their 8 same-colour neighbours (12 ms);
+   no dark subtraction, since dark current scales with exposure and temperature.
+   Studio fetches the dark frame on the first connect of each camera (16 MB
+   download, verified on hardware: map identical to one built from the backup)
+   and keeps `<library>/_calibration/<serial>/hotpixels.npy` (60 KB). HDR merges
+   repair their frames too. `DECODE_VERSION` 4; a cache also records the map
+   size, so photos decoded before the map existed are redone. Visible effect:
+   isolated coloured/white specks gone from single views of high-ISO shots; the
+   random ISO 3200 grain stays. `HOTPIXEL.BIN` (75 KB, starts with a count of
+   18824?) is probably the camera's own list; not decoded. `rfidarkframe`
+   (a live dark frame per shot) is still untested.
 
 Nice to have:
 - A read-only settings browser.

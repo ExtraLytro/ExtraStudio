@@ -632,7 +632,7 @@ def load(raw_path, txt_path=None, cache_dir=None) -> LightField:
         np.savez(cache, L=cap.L.astype(np.float16),
                  grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
                                 g.rotation, float(g.hexgrid), g.row_pitch or 0.0]),
-                 version=np.array(pipeline.DECODE_VERSION))
+                 version=np.array(pipeline.DECODE_VERSION), hot=np.array(cap.hot))
     return LightField(cap)
 
 
@@ -652,13 +652,17 @@ def _load_cache(cache, raw_path, txt_path):
     z = np.load(cache)
     if "version" not in z.files or int(z["version"]) != pipeline.DECODE_VERSION:
         raise ValueError("light-field cache from an older decoder")
+    txt = txt_path or pipeline.find_txt(raw_path)
+    if not pipeline.is_hdr(raw_path):
+        hot = pipeline.auto_hot_pixels(txt)
+        if int(z["hot"]) != (0 if hot is None else len(hot)):
+            raise ValueError("decoded with a different hot-pixel map")   # e.g. map fetched since
     p = z["grid"]
     grid = GridSpec(pitch=p[0], oy=p[1], ox=p[2], ny=int(p[3]), nx=int(p[4]),
                     samples=int(p[5]), rotation=p[6], hexgrid=bool(p[7]),
                     row_pitch=(p[8] or None))
-    txt = txt_path or pipeline.find_txt(raw_path)
     calib = lfp_meta.parse(txt)
     cc = lfp_meta.parse_color(txt)
     cap = pipeline.Capture(L=z["L"].astype(np.float32), grid=grid, calib=calib, color=cc,
-                           hdr=pipeline.is_hdr(raw_path))
+                           hdr=pipeline.is_hdr(raw_path), hot=int(z["hot"]))
     return LightField(cap)

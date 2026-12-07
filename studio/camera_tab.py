@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
                                QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox)
 
-from extralytro import camops, formats, protocol as P
+from extralytro import camops, formats, hotpixel, protocol as P
 from extralytro import capture as capmod
 from extralytro import shooting as S
 from . import timelapse as TL
@@ -86,6 +86,26 @@ def job_session_setup(cam, sync_clock, keep_awake, progress=None):
         except Exception:                 # noqa: BLE001
             pass
     return before, after, changed, awake
+
+
+def job_hot_pixels(cam, calib_dir, serial, progress=None):
+    """Once per camera: fetch its factory dark frame (C:\\T2CALIB\\HOTPIXEL.RAW,
+    16 MB, a plain read-only download) and keep the hot-pixel map made from it.
+    Returns the number of hot pixels, or None if the camera has no dark frame."""
+    tmp = os.path.join(calib_dir, serial, "HOTPIXEL.RAW")
+    progress("Fetching the camera's factory dark frame (16 MB, once)…")
+    status, n = camops.fetch(cam, hotpixel.DARK_PATH, tmp)
+    try:
+        if status == "FAIL":
+            raise RuntimeError("could not download the dark frame; will try again next connect")
+        if n == 0:
+            return None
+        return len(hotpixel.build_map(tmp, calib_dir, serial))
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 BATTERY_POLL_MS = 120_000       # battery check while connected (keep-awake guard)
@@ -628,6 +648,11 @@ class CameraTab(QWidget):
                                 on_error=lambda m: self.say("Exposure settings: " + m))
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
             self.refresh()
+            serial = info.get("serial", "")
+            if serial and hotpixel.for_serial(serial) is None:
+                self.session.submit(job_hot_pixels, self.library.calibration_dir, serial,
+                                    on_done=self._show_hot_pixels, on_progress=self._prog,
+                                    on_error=lambda m: self.say("Hot-pixel map: " + m))
             self._poll.start()
 
         def err(msg):
@@ -636,6 +661,14 @@ class CameraTab(QWidget):
 
         self.session.submit(job_connect, self.mode.currentText(), self.host.text().strip(),
                             on_done=done, on_error=err, on_progress=self._prog)
+
+    def _show_hot_pixels(self, n):
+        if n is None:
+            self.say("This camera has no factory dark frame; photos are decoded without "
+                     "hot-pixel repair.")
+        else:
+            self.say(f"Saved this camera's hot-pixel map ({n} pixels). Its photos are "
+                     "re-decoded with them repaired the next time they open.")
 
     def _show_recovered(self, saved):
         if saved:

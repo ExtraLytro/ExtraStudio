@@ -14,13 +14,14 @@ import os
 
 import numpy as np
 
-from . import rawfmt, decode, lfp_meta, calib_refine
+from . import rawfmt, decode, lfp_meta, calib_refine, hotpixel
 from . import color as _color
 
 # Bump when decoding changes what a capture decodes to, so cached light fields
 # (studio engine) are rebuilt. 2: grid origin from calib_refine's folding method.
 # 3: clipped highlights neutralised before slicing (no magenta lamps/windows).
-DECODE_VERSION = 3
+# 4: factory hot pixels repaired (extralytro.hotpixel) when the camera's map is known.
+DECODE_VERSION = 4
 
 
 def find_txt(raw_path: str):
@@ -40,6 +41,7 @@ class Capture:
     color: object            # ColorCalib or None
     _exposure: float = None  # shared auto-exposure, computed lazily
     hdr: bool = False        # merged bracket: linear values may exceed 1.0
+    hot: int = 0             # hot pixels repaired (0: no map for this camera)
 
     @property
     def has_color(self):
@@ -61,11 +63,14 @@ class Capture:
 
 
 def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
-                     develop_color=True, drop_ring=1, order="msb") -> Capture:
+                     develop_color=True, drop_ring=1, order="msb", hot_pixels="auto") -> Capture:
     """Decode a .RAW into a Capture. Needs the .TXT for calibration/colour.
 
     Without a .TXT it cannot know the grid, so it raises; pass one explicitly or
     keep it beside the raw. `drop_ring` trims the vignetted outer views.
+    `hot_pixels`: the camera's hot-pixel map (extralytro.hotpixel), repaired
+    before anything else reads the raw. "auto" (default) looks the capture's
+    serial up in the registered maps; None skips the repair.
     """
     txt_path = txt_path or find_txt(raw_path)
     if not txt_path:
@@ -74,6 +79,8 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     calib = lfp_meta.parse(txt_path)
     cc = lfp_meta.parse_color(txt_path) if develop_color else None
     hdr = is_hdr(raw_path)
+    if isinstance(hot_pixels, str):
+        hot_pixels = auto_hot_pixels(txt_path) if hot_pixels == "auto" else None
 
     if hdr:
         # merged bracket (extralytro.hdr): already linear, black 0, white 1.0
@@ -87,6 +94,10 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
         data = open(raw_path, "rb").read()[:need]
         bayer = rawfmt.unpack12(data, order=order)[:rawfmt.WIDTH * rawfmt.HEIGHT]
         bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+        if hot_pixels is not None and len(hot_pixels):
+            bayer = hotpixel.repair(bayer, hot_pixels)
+        else:
+            hot_pixels = None
 
     grid = calib.to_gridspec(samples=samples)
     fixed = hdr_grid(raw_path) if hdr else None
@@ -110,7 +121,17 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     L = decode.extract_subapertures(rgb, grid)
     if drop_ring:
         L = L[drop_ring:-drop_ring, drop_ring:-drop_ring]
-    return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr)
+    return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr,
+                   hot=0 if hdr or hot_pixels is None else len(hot_pixels))
+
+
+def auto_hot_pixels(txt_path):
+    """The registered hot-pixel map for the camera that took this capture."""
+    try:
+        serial = lfp_meta.capture_info(txt_path).get("serial")
+    except Exception:          # noqa: BLE001
+        return None
+    return hotpixel.for_serial(serial)
 
 
 def hdr_grid(npy_path):
