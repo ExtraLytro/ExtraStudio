@@ -122,6 +122,9 @@ class LibraryTab(QWidget):
         a_hdr = m.addAction("Merge to HDR")
         a_hdr.setToolTip("Merge an exposure bracket into one HDR light field "
                          "(select any photo of the bracket)")
+        a_tl = m.addAction("Make time-lapse video…")
+        a_tl.setToolTip("An MP4 of a time-lapse (select any frame of it) or of the "
+                        "selected photos, all with one focus and a steady exposure")
         m.addSeparator()
         a_del = m.addAction("Remove from library…")
         a = m.exec(self.grid.mapToGlobal(pos))
@@ -142,6 +145,8 @@ class LibraryTab(QWidget):
             os.startfile(items[0].path) if hasattr(os, "startfile") else None
         elif a == a_hdr:
             self.merge_hdr(items)
+        elif a == a_tl:
+            self.timelapse_video(items)
         elif a == a_cache:
             import shutil
             for it in items:
@@ -184,6 +189,45 @@ class LibraryTab(QWidget):
 
         run_task(self.library.merge_hdr, frames, on_done=done, on_error=err,
                  on_progress=lambda p: self.status.emit(str(p)))
+
+    def timelapse_video(self, items):
+        frames = self.library.timelapse_set(items)
+        if len(frames) < 2:
+            QMessageBox.information(self, "Time-lapse video", "Select a frame of a time-lapse "
+                                    "(Camera tab → Time-lapse), or two or more light fields.")
+            return
+        fps, ok = QInputDialog.getInt(self, "Time-lapse video",
+                                      f"{len(frames)} frames. Frames per second:",
+                                      int(self.settings.value("export/timelapse_fps", 12)), 1, 60)
+        if not ok:
+            return
+        self.settings.setValue("export/timelapse_fps", fps)
+        first = exports.frame_order(frames)[0]
+        default = os.path.join(self.settings.value("export/dir", ""),
+                               (first.stem or first.name) + "_timelapse.mp4")
+        path, _ = QFileDialog.getSaveFileName(self, "Save time-lapse video", default,
+                                              "MP4 video (*.mp4)")
+        if not path:
+            return
+        self.settings.setValue("export/dir", os.path.dirname(path))
+        self.progress.setVisible(True)
+
+        def prog(p):
+            if isinstance(p, float):
+                self.progress.setValue(int(p * 100))
+            else:
+                self.status.emit(p)
+
+        def done(p):
+            self.progress.setVisible(False)
+            self.status.emit(f"Time-lapse video saved: {p} ({len(frames)} frames at {fps} fps)")
+
+        def err(msg):
+            self.progress.setVisible(False)
+            QMessageBox.warning(self, "Time-lapse video", msg)
+
+        run_task(exports.timelapse_video, frames, path, fps, on_done=done, on_error=err,
+                 on_progress=prog)
 
     # -- import -----------------------------------------------------------
     def _import(self, paths):
@@ -261,15 +305,9 @@ class LibraryTab(QWidget):
                     out.append(exports.save_lfp(it, base + ".lfp"))
                     continue
                 lf = engine.load(it.raw, it.txt, cache_dir=it.cache_dir)
-                ed = it.edits()
-                from .editor import _view_is_users, SETTINGS_VERSION
                 from .library import camera_preview
                 lf.ref = camera_preview(it)
-                view = engine.View.from_dict(ed.get("view")) if _view_is_users(ed) \
-                    else engine.View(slope=lf.autofocus(), aperture=lf.c + 1)
-                edits = engine.Edits.from_dict(ed.get("edits"))
-                if ed.get("v", 1) < SETTINGS_VERSION and edits.sharpen == 20.0:
-                    edits.sharpen = engine.Edits().sharpen
+                view, edits = exports.saved_view_edits(it, lf)   # as the editor opens it
                 if mode == 0:
                     from extralytro import superres
                     if superres.available():

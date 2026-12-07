@@ -107,6 +107,58 @@ def test_labels_and_meta():
     assert m["index"] == 4 and m["interval"] == 120 and m["count"] == 30 and m["id"]
 
 
+def test_deflicker_follows_trend_not_flicker():
+    import numpy as np
+    from studio import exports
+    trend = np.linspace(1.0, 4.0, 11)                 # light fading: gain rises
+    noisy = trend * np.where(np.arange(11) % 2, 1.25, 0.8)
+    out = exports.deflicker(noisy)
+    assert np.all(np.abs(np.log(out / trend)) < np.abs(np.log(noisy / trend)).max())
+    assert out[-1] > 2.5 * out[0]                     # the trend survives
+    assert np.allclose(exports.deflicker([2.0, 2.0, 2.0]), 2.0)
+
+
+class _Item:
+    def __init__(self, path, meta, date="2026-12-07T10:00:00", kind="raw"):
+        self.path, self.meta, self.date, self.kind = path, meta, date, kind
+        self.raw, self.txt, self.name, self.stem = path + ".RAW", None, path, path
+        self.cache_dir = None
+
+    def edits(self):
+        return {"v": 2, "view": {"slope": 0.5, "aperture": 9}, "edits": {"sharpen": 0}}
+
+
+def test_frame_order_and_set():
+    from studio import exports, library
+    a = _Item("a", {"serial": "S", "timelapse": {"id": "t1", "index": 2}})
+    b = _Item("b", {"serial": "S", "timelapse": {"id": "t1", "index": 0}})
+    c = _Item("c", {"serial": "S", "timelapse": {"id": "t1", "index": 1}})
+    other = _Item("d", {"serial": "S", "timelapse": {"id": "t2", "index": 0}})
+    plain = _Item("e", {"serial": "S"})
+    assert [i.path for i in exports.frame_order([a, b, c])] == ["b", "c", "a"]
+    lib = library.Library.__new__(library.Library)
+    lib.items = lambda: [a, b, c, other, plain]
+    got = {i.path for i in lib.timelapse_set([c])}
+    assert got == {"a", "b", "c"}, got                # the whole run from one frame
+    assert {i.path for i in lib.timelapse_set([plain, other])} == {"e", "d"}
+
+
+def test_timelapse_video_from_synthetic_fields():
+    import tempfile
+    import imageio.v2 as imageio
+    from studio import exports
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from test_studio import _synthetic_lf
+    items = [_Item(f"f{i}", {"timelapse": {"id": "t", "index": i}}) for i in range(4)]
+    out = os.path.join(tempfile.mkdtemp(), "tl.mp4")
+    exports.timelapse_video(items, out, fps=5, load=lambda it: _synthetic_lf())
+    r = imageio.get_reader(out)
+    first = r.get_data(0)
+    n = r.count_frames()        # (iterating the reader never ends on tiny clips)
+    r.close()
+    assert n == 4 and first.shape[0] >= 70 and first.shape[2] == 3, (n, first.shape)
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

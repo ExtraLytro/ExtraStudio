@@ -214,6 +214,20 @@ class Library:
     def delete(self, item: Item):
         shutil.rmtree(item.path)
 
+    # -- time-lapse ----------------------------------------------------------
+    def timelapse_set(self, items):
+        """Light fields for a time-lapse video: every frame of the time-lapse(s)
+        the selected items belong to, plus any other selected light fields."""
+        ids = {(it.meta.get("serial"), it.meta["timelapse"].get("id"))
+               for it in items if it.meta.get("timelapse")}
+        out = {it.path: it for it in items if it.kind == "raw" and it.raw}
+        if ids:
+            for it in self.items():
+                t = it.meta.get("timelapse")
+                if t and (it.meta.get("serial"), t.get("id")) in ids and it.raw:
+                    out[it.path] = it
+        return list(out.values())
+
     # -- HDR ---------------------------------------------------------------
     def bracket_set(self, items):
         """The light fields to merge for a selection: every frame of the

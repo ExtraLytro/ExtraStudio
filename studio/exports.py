@@ -8,6 +8,7 @@
   living       self-contained interactive HTML: click anywhere to refocus
   animations   focus sweep / perspective "wiggle" as GIF or MP4
   stereo       side-by-side pair and red/cyan anaglyph
+  time-lapse   MP4 of many light fields, one focus, deflickered exposure
   lfp          raw light-field .lfp (PlenoptiCam, MATLAB LF Toolbox, ...)
   package      .zip with originals, every sub-aperture view (16-bit TIFF + float
                .npy), focal stack, depth and settings — the full light field
@@ -19,6 +20,7 @@ import io
 import json
 import os
 import struct
+import types
 import zipfile
 
 import numpy as np
@@ -180,6 +182,86 @@ def save_animation(frames, path, fps=12):
             w.append_data(to8(f[:h, :wd]))
         w.close()
     return path
+
+
+def saved_view_edits(item, lf):
+    """The focus/viewpoint and edits a photo opens with in the editor: the user's
+    saved ones, else auto-focus and the capture's auto-rotation."""
+    from .editor import _view_is_users, SETTINGS_VERSION
+    ed = item.edits()
+    view = View.from_dict(ed.get("view")) if _view_is_users(ed) \
+        else View(slope=lf.autofocus(), aperture=lf.c + 1)
+    edits = engine.Edits.from_dict(ed.get("edits"))
+    if ed.get("v", 1) < SETTINGS_VERSION and edits.sharpen == 20.0:
+        edits.sharpen = engine.Edits().sharpen
+    if not ed.get("edits"):
+        try:
+            from extralytro import lfp_meta
+            edits.rotate = int(lfp_meta.capture_info(item.txt).get("rotation") or 0)
+        except Exception:                 # noqa: BLE001
+            pass
+    return view, edits
+
+
+def deflicker(exposures, radius=2):
+    """Smooth per-frame auto-exposure gains over +-radius frames (mean of the
+    log), so a time-lapse follows real light changes without flickering."""
+    e = np.log(np.maximum(np.asarray(exposures, np.float64), 1e-9))
+    out = [e[max(0, i - radius):i + radius + 1].mean() for i in range(len(e))]
+    return np.exp(out)
+
+
+def frame_order(items):
+    """Time-lapse frames in shooting order (index, then capture date)."""
+    return sorted(items, key=lambda it: ((it.meta.get("timelapse") or {}).get("index", 1e9),
+                                         it.date, it.path))
+
+
+def timelapse_video(items, path, fps=12, up=2, progress=None, load=None):
+    """Render light fields as one video, all frames with the same focus/view and
+    edits (the first frame's, as the editor would open it) and a smoothed
+    exposure. Pass 1 decodes each photo once and keeps a 1x linear render
+    (float16) plus its colour data; pass 2 develops and streams to an MP4."""
+    load = load or (lambda it: engine.load(it.raw, it.txt, cache_dir=it.cache_dir))
+    items = frame_order(items)
+    say = progress or (lambda *_: None)
+    lins, devs, view, edits = [], [], None, None
+    for i, it in enumerate(items):
+        say(f"Rendering {it.name} ({i + 1}/{len(items)})")
+        lf = load(it)
+        if view is None:
+            view, edits = saved_view_edits(it, lf)
+        lins.append(lf.render_linear(view).astype(np.float16))
+        devs.append(_Developer(lf))
+        say(0.8 * (i + 1) / len(items))
+    for d, e in zip(devs, deflicker([d.exposure for d in devs])):
+        d.exposure = float(e)
+    h = min(x.shape[0] for x in lins)
+    w = min(x.shape[1] for x in lins)
+    import imageio.v2 as imageio
+    wr = imageio.get_writer(path, fps=fps, codec="libx264", quality=8, macro_block_size=2)
+    try:
+        for i, (lin, d) in enumerate(zip(lins, devs)):
+            img = _finish(d, lin[:h, :w].astype(np.float32), edits, up)
+            hh, ww = img.shape[0] // 2 * 2, img.shape[1] // 2 * 2
+            wr.append_data(to8(img[:hh, :ww]))
+            say(0.8 + 0.2 * (i + 1) / len(items))
+    finally:
+        wr.close()
+    return path
+
+
+class _Developer:
+    """What develop() needs from a LightField, without keeping its views."""
+
+    def __init__(self, lf):
+        self.cap = types.SimpleNamespace(color=lf.cap.color)
+        self.exposure, self.white = lf.exposure, lf.white
+        self.ref = None
+        self.enhanced_scale = getattr(lf, "enhanced_scale", 1)
+
+    develop = engine.LightField.develop
+    _finish_display = engine.LightField._finish_display
 
 
 def stereo_pair(lf, edits, slope, up=None, baseline=None):

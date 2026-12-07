@@ -315,6 +315,13 @@ Planned features, in order:
    (viewfinder wake 3 s + capture ~2.5 s + settle 3 s + listing) plus ~3 s to
    import, so 15 s is the shortest interval that keeps up; confirm the camera
    stays awake between frames and how fast the battery drains on USB.
+   **Video:** Library → right-click any frame → "Make time-lapse video…" (the whole
+   run is used; or select 2+ photos). One focus/view and edits for every frame
+   (the first frame's, as the editor opens it), exposure deflickered (mean of
+   log auto-exposure over ±2 frames), streamed to MP4 at 1× + Lanczos 2×. Checked
+   on 6 library photos (654×654, ~14 s/frame on a first decode, faster cached).
+   Batch export now uses the same view/edits helper, so photos never opened in
+   the editor are auto-rotated there too.
 6. Dark frames (`rfidarkframe`) subtracted to clean low-light/high-ISO shots.
    For context, the user's newest photo was ISO 3200 at 1/35 s.
 
