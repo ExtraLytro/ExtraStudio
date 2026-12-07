@@ -6,7 +6,7 @@ import subprocess
 import threading
 import time
 
-from PySide6.QtCore import Qt, QSize, Signal, QObject
+from PySide6.QtCore import Qt, QSize, Signal, QObject, QStandardPaths
 from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 
 from extralytro import camops, formats, protocol as P
 from extralytro import capture as capmod
+from extralytro import shooting as S
 from .workers import CameraSession
 
 DEFAULT_HOST = "10.100.1.1"
@@ -180,10 +181,10 @@ def job_delete(cam, caps, library, serial, progress=None):
     return out
 
 
-def job_shoot(cam, progress=None):
+def job_shoot(cam, exposure=None, journal=None, progress=None):
     before = {c.key for c in camops.list_captures(cam)}
-    progress("Shooting…")
-    capmod.capture(cam, settle=3.0)
+    progress(f"Shooting ({exposure.describe()})…" if exposure else "Shooting…")
+    capmod.capture(cam, settle=3.0, exposure=exposure, journal=journal)
     # the camera takes ~2.5 s to write a capture; poll a little if it's late
     for _ in range(4):
         new = [c for c in camops.list_captures(cam) if c.key not in before]
@@ -191,6 +192,16 @@ def job_shoot(cam, progress=None):
             return new
         time.sleep(1.5)
     return new
+
+
+def job_recover_exposure(cam, journal, progress=None):
+    """Put back exposure settings left over from a shot that was interrupted."""
+    return S.recover(cam, journal)
+
+
+def exposure_journal(serial):
+    base = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+    return os.path.join(base or os.path.expanduser("~"), f"pending_exposure_{serial}.json")
 
 
 def job_liveview(cam, enable, progress=None):
@@ -305,6 +316,39 @@ class CameraTab(QWidget):
         f.addRow(self.chk_clock)
         f.addRow(self.chk_awake)
 
+        expo = QGroupBox("Exposure for “Take a picture”")
+        ef = QFormLayout(expo)
+        self.exp_mode = QComboBox()
+        self.exp_mode.addItems(["Auto", "Manual"])
+        self.exp_mode.setToolTip(
+            "Uses the camera's own manual mode for that one shot, then puts the "
+            "camera's settings back, so it works as before when you use it by hand.")
+        self.exp_shutter = QComboBox()
+        for t in S.SHUTTER_STOPS:
+            self.exp_shutter.addItem(S.shutter_label(t), t)
+        self.exp_iso = QComboBox()
+        for i in S.ISO_STOPS:
+            self.exp_iso.addItem(str(i), i)
+        self.exp_ev = QComboBox()
+        for n in range(-6, 7):                     # -2..+2 EV in 1/3 stops
+            ev = round(n / 3, 4)
+            self.exp_ev.addItem("0 EV" if n == 0 else f"{ev:+.1f} EV", ev)
+        self.exp_ev.setToolTip("Exposure compensation for auto exposure")
+        self.exp_nd = QComboBox()
+        for label, v in (("Auto", S.ND_AUTO), ("In (darker, ~4 stops)", S.ND_IN),
+                         ("Out", S.ND_OUT)):
+            self.exp_nd.addItem(label, v)
+        self.exp_nd.setToolTip("The camera's built-in neutral-density filter")
+        ef.addRow("Mode:", self.exp_mode)
+        ef.addRow("Shutter:", self.exp_shutter)
+        ef.addRow("ISO:", self.exp_iso)
+        ef.addRow("Compensation:", self.exp_ev)
+        ef.addRow("ND filter:", self.exp_nd)
+        self._load_exposure()
+        for w in (self.exp_mode, self.exp_shutter, self.exp_iso, self.exp_ev, self.exp_nd):
+            w.currentIndexChanged.connect(self._exposure_changed)
+        self._exposure_changed()
+
         actions = QGroupBox("Actions")
         av = QVBoxLayout(actions)
         self.btn_refresh = QPushButton("Refresh list")
@@ -333,6 +377,7 @@ class CameraTab(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.addWidget(info_box)
+        lv.addWidget(expo)
         lv.addWidget(actions)
         self.live_label = QLabel()
         self.live_label.setMinimumHeight(0)
@@ -376,6 +421,41 @@ class CameraTab(QWidget):
 
     def say(self, msg):
         self.log.appendPlainText(str(msg))
+
+    # -- exposure ------------------------------------------------------
+    @staticmethod
+    def _select(combo, value):
+        best = min(range(combo.count()), key=lambda i: abs(combo.itemData(i) - value))
+        combo.setCurrentIndex(best)
+
+    def _load_exposure(self):
+        st = self.settings
+        self.exp_mode.setCurrentIndex(1 if str(st.value("shoot/manual", False)).lower()
+                                      in ("true", "1") else 0)
+        self._select(self.exp_shutter, float(st.value("shoot/shutter", 1 / 60)))
+        self._select(self.exp_iso, float(st.value("shoot/iso", 200)))
+        self._select(self.exp_ev, float(st.value("shoot/ev", 0.0)))
+        nd = st.value("shoot/nd", S.ND_AUTO)
+        self.exp_nd.setCurrentIndex(max(0, self.exp_nd.findData(nd)))
+
+    def _exposure_changed(self, *_):
+        manual = self.exp_mode.currentIndex() == 1
+        self.exp_shutter.setEnabled(manual)
+        self.exp_iso.setEnabled(manual)
+        self.exp_ev.setEnabled(not manual)
+        e = self.exposure()
+        self.settings.setValue("shoot/manual", e.manual)
+        self.settings.setValue("shoot/shutter", e.shutter)
+        self.settings.setValue("shoot/iso", e.iso)
+        self.settings.setValue("shoot/ev", e.ev)
+        self.settings.setValue("shoot/nd", e.nd)
+
+    def exposure(self) -> S.Exposure:
+        return S.Exposure(manual=self.exp_mode.currentIndex() == 1,
+                          shutter=self.exp_shutter.currentData(),
+                          iso=self.exp_iso.currentData(),
+                          ev=self.exp_ev.currentData(),
+                          nd=self.exp_nd.currentData())
 
     def _prog(self, p):
         if isinstance(p, (int, float)):
@@ -422,6 +502,9 @@ class CameraTab(QWidget):
             self.session.submit(job_session_setup, self.chk_clock.isChecked(),
                                 self.chk_awake.isChecked(), on_done=self._show_setup,
                                 on_error=lambda m: self.say("Session setup: " + m))
+            self.session.submit(job_recover_exposure, exposure_journal(info.get("serial", "")),
+                                on_done=self._show_recovered,
+                                on_error=lambda m: self.say("Exposure settings: " + m))
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
             self.refresh()
 
@@ -431,6 +514,11 @@ class CameraTab(QWidget):
 
         self.session.submit(job_connect, self.mode.currentText(), self.host.text().strip(),
                             on_done=done, on_error=err, on_progress=self._prog)
+
+    def _show_recovered(self, saved):
+        if saved:
+            self.say("A shot was interrupted last time; put the camera's own exposure "
+                     f"settings back: {saved}")
 
     def _show_status(self, st):
         b = st.get("battery") or {}
@@ -572,7 +660,12 @@ class CameraTab(QWidget):
                 self.import_caps(new)
             self.refresh()
 
-        self.session.submit(job_shoot, on_done=done, on_error=self._err, on_progress=self._prog)
+        exp = self.exposure()
+        # plain auto with nothing changed: leave the camera's settings alone entirely
+        plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
+        self.session.submit(job_shoot, None if plain else exp,
+                            exposure_journal(self.serial),
+                            on_done=done, on_error=self._err, on_progress=self._prog)
 
     def toggle_live(self):
         if self.live:

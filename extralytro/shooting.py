@@ -1,0 +1,225 @@
+"""Manual exposure for tethered shots, through the camera's own manual mode.
+
+The F01 firmware has a manual mode of its own, kept in its settings DB
+(probed on hardware 2026-12-06, fw 1.0a208):
+
+  EnableManualControls   bool   B:\\USER.TXT      manual shutter + ISO on/off
+  ExposureManualValue    float  B:\\SETTINGS.TXT  shutter time in SECONDS
+  SensorGainManualValue  float  B:\\SETTINGS.TXT  sensor gain; ISO = 50 x gain
+  ExposureCompensation   float  B:\\SETTINGS.TXT  EV bias for auto exposure
+  NDFilterManualOverrideEnabled / NDFilterManualEngaged   bool   ND filter
+
+Verified: 0.01 s + gain 400 -> .TXT says 1/100 s, ISO 20000, manual/manual;
+1/60 s + gain 4 -> 1/60 s, ISO 200. `rficapture` honours the settings.
+
+How the console commands behave (all verified):
+  * read:  `rfigetsetting x <Key>` -> "<Key> : <value>" (the type word is ignored;
+    bools read back as 0/1). `rfigetsettingex` treats its first word as the type.
+  * write floats: `rfisetsettingex float <Key> <value>`.
+  * write bools:  `rfisetsetting bool <Key> 0|1`. `rfisetsettingex bool` rejects
+    every value form, and `rfisetsettingex int` on a bool key ADDS a second,
+    int-typed entry with the same name (RAM only until the next save; it was
+    cleaned up). So every write goes through _set() below and nothing else.
+  * The settings are saved to flash when the camera changes UI mode (e.g.
+    `rfiusb 0/1`), not on each write. `rfiresetsetting` does not trigger a save.
+
+Studio only switches manual mode on for the shot and restores the previous
+values straight after, so the camera behaves as before when used by hand (its
+menu may not offer a way back out of manual mode).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+
+ISO_PER_GAIN = 50.0
+
+# The original Lytro's manual-mode limits: 1/250 s to 8 s, ISO 80 to 3200.
+SHUTTER_MIN, SHUTTER_MAX = 1 / 250, 8.0
+ISO_MIN, ISO_MAX = 80, 3200
+EV_MIN, EV_MAX = -2.0, 2.0
+
+SHUTTER_STOPS = [1 / 250, 1 / 200, 1 / 160, 1 / 125, 1 / 100, 1 / 80, 1 / 60, 1 / 50,
+                 1 / 40, 1 / 30, 1 / 25, 1 / 20, 1 / 15, 1 / 13, 1 / 10, 1 / 8, 1 / 6,
+                 1 / 5, 1 / 4, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.2,
+                 4.0, 5.0, 6.0, 8.0]
+ISO_STOPS = [80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600,
+             2000, 2500, 3200]
+
+# Only these keys may ever be written, each with its one known-good setter.
+KEYS = {
+    "EnableManualControls": "bool",
+    "ExposureManualValue": "float",
+    "SensorGainManualValue": "float",
+    "ExposureCompensation": "float",
+    "NDFilterManualOverrideEnabled": "bool",
+    "NDFilterManualEngaged": "bool",
+}
+
+ND_AUTO, ND_IN, ND_OUT = "auto", "in", "out"
+
+
+def shutter_label(s: float) -> str:
+    if s >= 0.3:
+        return f"{s:g} s"
+    return f"1/{round(1 / s)} s"
+
+
+@dataclass
+class Exposure:
+    """What to shoot with. manual=False means the camera's auto exposure, with
+    `ev` as compensation. manual=True uses `shutter` (seconds) and `iso`."""
+    manual: bool = False
+    shutter: float = 1 / 60
+    iso: int = 200
+    ev: float = 0.0
+    nd: str = ND_AUTO
+
+    def validate(self):
+        if self.manual:
+            if not SHUTTER_MIN * 0.999 <= self.shutter <= SHUTTER_MAX * 1.001:
+                raise ValueError(f"shutter {self.shutter} s is outside "
+                                 f"{shutter_label(SHUTTER_MIN)}..{shutter_label(SHUTTER_MAX)}")
+            if not ISO_MIN <= self.iso <= ISO_MAX:
+                raise ValueError(f"ISO {self.iso} is outside {ISO_MIN}..{ISO_MAX}")
+        if not EV_MIN <= self.ev <= EV_MAX:
+            raise ValueError(f"EV {self.ev:+g} is outside {EV_MIN:+g}..{EV_MAX:+g}")
+        if self.nd not in (ND_AUTO, ND_IN, ND_OUT):
+            raise ValueError(f"unknown ND filter mode {self.nd!r}")
+        return self
+
+    def settings(self) -> dict:
+        """The settings-DB values for this exposure."""
+        self.validate()
+        out = {
+            "EnableManualControls": self.manual,
+            "ExposureCompensation": 0.0 if self.manual else float(self.ev),
+            "NDFilterManualOverrideEnabled": self.nd != ND_AUTO,
+            "NDFilterManualEngaged": self.nd == ND_IN,
+        }
+        if self.manual:
+            out["ExposureManualValue"] = float(self.shutter)
+            out["SensorGainManualValue"] = self.iso / ISO_PER_GAIN
+        return out
+
+    def describe(self) -> str:
+        nd = "" if self.nd == ND_AUTO else f", ND {self.nd}"
+        if self.manual:
+            return f"manual {shutter_label(self.shutter)}, ISO {self.iso}{nd}"
+        ev = f" {self.ev:+g} EV" if self.ev else ""
+        return f"auto{ev}{nd}"
+
+
+def _sh(cam, cmd: str) -> str:
+    if getattr(cam, "transport", "") == "usb":
+        return cam.shell(cmd, timeout=4)
+    return cam.shell(cmd)
+
+
+def _parse(kind: str, raw: str):
+    if kind == "bool":
+        return raw.strip().lower() in ("1", "true")
+    return float(raw)
+
+
+def get(cam, key: str):
+    if key not in KEYS:
+        raise KeyError(key)
+    out = _sh(cam, f"rfigetsetting x {key}")
+    m = re.search(rf"{key} : (\S+)", out)
+    if not m:
+        raise RuntimeError(f"could not read the camera setting {key}: {out.strip()[-120:]!r}")
+    return _parse(KEYS[key], m.group(1))
+
+
+def _set(cam, key: str, value):
+    kind = KEYS[key]                       # KeyError for anything not allowlisted
+    if kind == "bool":
+        cmd = f"rfisetsetting bool {key} {1 if value else 0}"
+    else:
+        cmd = f"rfisetsettingex float {key} {float(value):.6f}"
+    out = _sh(cam, cmd)
+    if "successfully" not in out:
+        raise RuntimeError(f"camera refused {cmd!r}: {out.strip()[-120:]!r}")
+    back = get(cam, key)
+    ok = back == bool(value) if kind == "bool" else abs(back - float(value)) <= 1e-4 * max(1, abs(value))
+    if not ok:
+        raise RuntimeError(f"{key} reads back {back!r} after setting {value!r}")
+
+
+def read_settings(cam, keys=None) -> dict:
+    return {k: get(cam, k) for k in (keys or KEYS)}
+
+
+def apply(cam, values: dict):
+    """Write settings (allowlisted keys only). Manual-mode switch goes last so
+    the values are in place before it turns on."""
+    order = sorted(values, key=lambda k: k == "EnableManualControls")
+    for k in order:
+        _set(cam, k, values[k])
+
+
+class exposure_applied:
+    """Apply an Exposure for one shot, then put back whatever the camera had
+    before (also on errors). Use as a context manager or call start()/restore().
+
+    `journal` (a file path) records the original values before anything is
+    changed and is removed once they are restored, so if the camera or the PC
+    dies mid-shot, recover() can put them back on the next connect.
+    """
+
+    def __init__(self, cam, exposure: Exposure | None, journal=None):
+        self.cam = cam
+        self.exposure = exposure
+        self.journal = journal
+        self.saved = None
+        self.changed = False
+
+    def start(self):
+        if self.exposure is None:
+            return self
+        values = self.exposure.settings()
+        current = read_settings(self.cam, list(values))
+        diff = {k: v for k, v in values.items() if current[k] != v}
+        if not diff:
+            return self                    # nothing to change, nothing to restore
+        self.saved = {k: current[k] for k in diff}
+        self.changed = True
+        if self.journal:
+            os.makedirs(os.path.dirname(os.path.abspath(self.journal)), exist_ok=True)
+            with open(self.journal, "w", encoding="utf-8") as f:
+                json.dump(self.saved, f)
+        try:
+            apply(self.cam, diff)
+        except Exception:
+            self.restore()
+            raise
+        return self
+
+    def restore(self):
+        if self.saved is not None:
+            apply(self.cam, self.saved)
+            self.saved = None
+            if self.journal and os.path.exists(self.journal):
+                os.remove(self.journal)
+
+    __enter__ = start
+
+    def __exit__(self, *exc):
+        self.restore()
+        return False
+
+
+def recover(cam, journal) -> dict | None:
+    """Put back settings left over from an interrupted shot. Returns them, or
+    None when there was nothing to do."""
+    if not journal or not os.path.exists(journal):
+        return None
+    with open(journal, encoding="utf-8") as f:
+        saved = json.load(f)
+    saved = {k: v for k, v in saved.items() if k in KEYS}
+    apply(cam, saved)
+    os.remove(journal)
+    return saved

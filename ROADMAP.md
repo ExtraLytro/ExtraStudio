@@ -59,11 +59,15 @@ Still to verify on the camera:
   `extralytro/lfp_meta.py: rotation_from_accel`.
 - **New photos dated correctly** after the clock sync (Info tab should show today).
 - **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
-- **`.STK` after a USB shot.** IMG_0029 and IMG_0030 (shot over USB) have every
-  file except `.STK`, the camera's 12-slice refocus preview. It may be rendered
-  later in the viewfinder, which `rfiusb 1` leaves after 3 s. Studio uses the RAW,
-  so only the camera-preview double-click is affected. Check whether a Wi-Fi shot
-  gets one.
+- **`.STK` after a USB shot: explained.** The camera builds `.STK` (its 12-slice
+  refocus preview) in the background only while it is in the viewfinder: the
+  console logs `RfiStackFileStore stored stack up to pass N` after `rfiusb 0`.
+  `rfiusb 1` straight after a shot stops it, so USB shots lack `.STK` until the
+  camera next spends time in the viewfinder (102PHOTO/IMG_0002 got its `.STK`
+  during a later shot's viewfinder time; 0003–0006 have none yet). Studio uses
+  the RAW, so only the camera-preview double-click is affected. Possible
+  follow-up: a "build camera previews" action that sits in the viewfinder until
+  the stack log stops.
 
 **Taking pictures over USB (2026-12-06).** `rficapture` only injects a press of
 the shutter button. On USB the camera sits on its "USB connected" screen
@@ -110,15 +114,64 @@ and `modes.{creative,manualControls,exposureDurationMode,isoMode,ndFilterMode}`.
 camera has its own manual mode, so using its settings may be cleaner than raw
 `rfiexp`/`rfigain`.
 
-**Probe first (read-only), before building anything:**
-1. `rfidumpae`, `rfisettings` (empty / "mode" / "iso" / "exp"), `rfitamron ?`. This
-   gives the current values and setting keys.
-2. Then test one manual shot: `rfiexp <µs>` + `rfigain <g>` + `rficapture`. Check
-   the new `.TXT` shutter/ISO to confirm `rficapture` honours them. Note whether
-   the values persist after a restart (they should be RAM-only).
+**Probe results (2026-12-06, over USB).** `rfidumpae` prints nothing (also in
+the viewfinder). `rfitamron ?` reports focus/zoom positions (617 / 973) and the
+shutter and ND state. `rfisettings` (no argument) dumps the whole settings DB,
+which holds the camera's **own manual mode**, so Studio uses that instead of raw
+`rfiexp`/`rfigain`:
+
+| Setting (file on flash) | Meaning, as measured |
+|---|---|
+| `EnableManualControls` (B:\USER.TXT) | manual shutter + ISO on/off |
+| `ExposureManualValue` (B:\SETTINGS.TXT) | shutter in **seconds** (0.01 → 1/100 s in the `.TXT`) |
+| `SensorGainManualValue` (B:\SETTINGS.TXT) | gain; **ISO = 50 × gain** (400 → ISO 20000, 4 → ISO 200, 8 → ISO 400) |
+| `ExposureCompensation` | EV bias for auto exposure |
+| `NDFilterManualOverrideEnabled` / `NDFilterManualEngaged` | ND filter auto / forced in / out. "In" verified: `.TXT` `ndFilterMode: manual`, ND bias 3.9 stops |
+
+Command quirks (all seen on hardware; `extralytro/shooting.py` is the only code
+that writes settings and allowlists these 6 keys):
+- Read with `rfigetsetting x <Key>` → `<Key> : <value>`. `rfigetsettingex` treats
+  its first word as the type, contrary to its help text.
+- Write floats with `rfisetsettingex float`. Write bools with
+  `rfisetsetting bool <Key> 0|1`: `rfisetsettingex bool` rejects every value form,
+  and **`rfisetsettingex int` on a bool key adds a second, int-typed entry with
+  the same name**. That happened once in testing; it was zeroed, only in RAM, and
+  never reached flash (USER.TXT checked).
+- Settings reach flash on UI mode changes (`rfiusb 0/1`), not on each write;
+  `rfiresetsetting` doesn't trigger a save.
+- Turning manual mode on while the viewfinder is up made the camera ignore the
+  shutter, so the settings go in before `rfiusb 0`.
+- An idle camera spends the first injected press waking the viewfinder (logs
+  `BOOT: Entering main view mode`, no capture). A real shot logs `[CAPTURE POOL]`
+  right away. `capture()` checks for that, presses once more if needed, and
+  otherwise reports that the camera ignored the press, instead of "none detected".
+
+**Done: manual exposure in the Camera tab (2026-12-06).** An "Exposure" box above
+Actions offers Mode (Auto/Manual), Shutter (1/250–8 s), ISO (80–3200), Compensation
+(±2 EV in 1/3 stops, auto only) and ND filter (Auto/In/Out). Choices are
+remembered. Studio applies them for that one shot, waits for `Capture Done`, then
+restores the camera's previous values before `rfiusb 1`, so the camera behaves as
+before when used by hand. The original values are journaled to
+`%LOCALAPPDATA%\<app>\pending_exposure_<serial>.json` and put back on the next
+connect if a shot is interrupted. Plain Auto doesn't touch the settings at all.
+Verified in the app over USB: Manual 1/30 s ISO 800 → imported 102PHOTO/IMG_0006
+with `.TXT` 1/30 s, ISO 800, manual/manual; afterwards `EnableManualControls : 0`,
+no journal left. Script-verified: 1/125 s ISO 400, auto +1 EV with ND in, and
+flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
+- Not verified: **over Wi-Fi** (same code, but it can't leave and re-enter the
+  viewfinder, so the "manual on while viewfinder up" problem may hit it; the
+  shot-started check and re-press are USB-only because the capture log is only
+  verified there, and Wi-Fi waits a fixed 5 s before restoring);
+  **EV compensation's effect**: the -1 EV test was in a dark room where auto
+  exposure was already at its limit (1/16 s, ISO 3200), and where the `.TXT`
+  records the bias is unknown.
+- Seen once: right after an in-app USB shot + import, the next listing failed
+  with `[Errno 121] SCSI pass-through failed` (Windows timeout, camera busy);
+  "Refresh list" worked straight after. USB reads now retry twice on errno 121;
+  commands that send data are never retried, so nothing can run twice.
 
 Planned features, in order:
-1. Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.
+1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
 2. Exposure bracketing, then merge into a refocusable HDR light field (merge the
    views before refocus).
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.

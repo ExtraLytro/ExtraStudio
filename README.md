@@ -42,7 +42,9 @@ in use is shown at the bottom right of the window.
   image, microlens calibration, hot pixels, device configs), kept under
   `system\A`, `system\B` and `system\C` in the backup folder.
 - **Delete from camera** — only photos that are verified in your library.
-- Take a picture remotely (tethered), auto-import it.
+- Take a picture remotely (tethered, over Wi-Fi or USB), auto-import it. Optional manual
+  shutter (1/250–8 s) and ISO (80–3200), EV compensation and ND filter, using the camera's
+  own manual mode for that shot only.
 - Live view (experimental, Wi-Fi).
 - Console tab: camera shell and Lua (dangerous commands always blocked).
 

@@ -18,13 +18,23 @@ SERIAL = "A100000000"
 class FakeBackend:
     """Answers the vendor CDBs the way the camera does."""
 
-    def __init__(self, files=None, lag=2):
+    def __init__(self, files=None, lag=2, asleep=False):
         self.files = files or {}
         self.stream = b""
         self.uart = []            # queued console chunks
         self.lag = lag            # empty reads before a reply shows up
         self.sent = []
         self.unlocked = False
+        # settings DB (RAM) and what was last saved to flash; the camera saves
+        # on UI mode changes such as rfiusb 0/1
+        self.settings = {"EnableManualControls": False, "ExposureManualValue": 0.0,
+                         "SensorGainManualValue": 0.0, "ExposureCompensation": 0.0,
+                         "NDFilterManualOverrideEnabled": False,
+                         "NDFilterManualEngaged": False}
+        self.flash = dict(self.settings)
+        self.flash_history = []
+        self.asleep = asleep      # an idle viewfinder eats the first shutter press
+        self.shots = []           # settings in force for each capture
 
     def _info(self):
         b = bytearray(644)
@@ -64,12 +74,48 @@ class FakeBackend:
                             "IMG_0001.TXT   (-)   12766\r\n\\DCIM\\100PHOTO>")
             elif cmd.startswith("rfilua3"):
                 self._queue("MON> ", "Lua 5.1\r\n>")
+            elif cmd.startswith("rfiusb "):
+                self.flash = dict(self.settings)
+                self.flash_history.append(dict(self.flash))
+                self._queue("ok\r\nMON> ")
+            elif cmd.startswith(("rfigetsetting ", "rfisetsetting", "rfiresetsetting")):
+                self._queue(self._setting_cmd(cmd) + "\r\nMON> ")
+            elif cmd == "rficapture":
+                if self.asleep:
+                    self.asleep = False
+                    self._queue("Initiating capture ...\r\nInjected button-down\r\nMON> ",
+                                "BOOT: Entering main view mode\r\n")
+                else:
+                    self.shots.append(dict(self.settings))
+                    self._queue("Initiating capture ...\r\n[CAPTURE POOL] getting "
+                                "semaphore\r\nMON> ", "GRS Exposure duration\r\n",
+                                "[MAIN] RfiMain Capture Done in 2160ms\r\n")
             else:
                 self._queue("ok\r\nMON> ")
             return b""
         if (cls, sub) == (0xC6, 0x02):
             return self.uart.pop(0) if self.uart else b""
         raise AssertionError(f"unexpected CDB {c.hex()}")
+
+    def _setting_cmd(self, cmd):
+        w = cmd.split()
+        if w[0] == "rfigetsetting":
+            k = w[2]
+            v = self.settings[k]
+            return f"{k} : {int(v) if isinstance(v, bool) else f'{v:.6f}'}"
+        if w[0] == "rfisetsetting" and w[1] == "bool":
+            assert isinstance(self.settings[w[2]], bool)
+            self.settings[w[2]] = w[3] == "1"
+            return "Setting set successfully"
+        if w[0] == "rfisetsettingex" and w[1] == "float":
+            assert isinstance(self.settings[w[2]], float)
+            self.settings[w[2]] = float(w[3])
+            return "Setting set successfully"
+        if w[0] == "rfisetsettingex" and w[1] == "bool":
+            return "Setting failed"
+        # `rfisetsettingex int` on a bool key adds a duplicate entry on the real
+        # camera; Studio must never send it (or any other form)
+        raise AssertionError(f"unexpected settings command {cmd!r}")
 
     def close(self):
         pass
@@ -155,6 +201,41 @@ def test_capture_over_usb_leaves_and_restores_usb_screen():
     finally:
         capmod.USB_VIEW_WAKE = wake
     assert be.sent == ["rfiusb 0", "rficapture", "rfiusb 1"], be.sent
+
+
+class _Flaky(FakeBackend):
+    """Times out (errno 121) on the next `fails` commands of kind `on`."""
+    fails = 0
+    on = U.DATA_IN
+
+    def scsi(self, c, direction, data=b"", length=0):
+        if self.fails and direction == self.on:
+            self.fails -= 1
+            raise OSError(121, "SCSI pass-through failed")
+        return super().scsi(c, direction, data, length)
+
+
+def test_read_timeout_is_retried():
+    be = _Flaky()
+    cam = U.LytroUSBClient(be).connect()
+    pause, U.READ_RETRY_PAUSE = U.READ_RETRY_PAUSE, 0
+    try:
+        be.fails = 1
+        assert cam.info()["serial"] == SERIAL
+    finally:
+        U.READ_RETRY_PAUSE = pause
+
+
+def test_command_send_timeout_is_not_retried():
+    be = _Flaky()
+    cam = U.LytroUSBClient(be).connect()
+    be.fails, be.on = 1, U.DATA_OUT
+    try:
+        cam.shell("rficapture", read=False)
+    except OSError:
+        assert "rficapture" not in be.sent       # sent at most once (here: never)
+        return
+    raise AssertionError("a failed command send must surface, not be resent")
 
 
 def test_safety_applies_over_usb():

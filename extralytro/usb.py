@@ -41,6 +41,8 @@ log = logging.getLogger("extralytro")
 VID, PID = 0x24CF, 0x00A1
 CHUNK = 65536
 MAX_CHUNKS = 256           # the chunk index is one CDB byte: files up to 16 MiB
+READ_RETRIES = 2           # retries for a read that times out (errno 121)
+READ_RETRY_PAUSE = 1.0
 # The console prompt is "MON>" / "MON >" or the shell's folder, e.g. "\DCIM>".
 # A listing line ends in "<DIR>", so the prompt must be a whole line of its own.
 PROMPT_RE = re.compile(r"(?:^|[\r\n])(?:MON ?|[A-Za-z]?:?\\[^\r\n<>]*)>\s*$")
@@ -256,8 +258,20 @@ class LytroUSBClient:
     def __exit__(self, *exc):
         self.close()
 
-    def _scsi(self, *a, **k):
-        return self._backend.scsi(*a, **k)
+    def _scsi(self, c, direction, *a, **k):
+        """One vendor command. Reads (DATA_IN) are retried after a Windows
+        semaphore timeout (errno 121): seen once on hardware right after a
+        tethered shot, while the camera was busy, and the next command worked.
+        Commands that send data are never retried, so nothing (e.g. a shutter
+        press) can run twice."""
+        for attempt in range(READ_RETRIES + 1):
+            try:
+                return self._backend.scsi(c, direction, *a, **k)
+            except OSError as e:
+                if direction != DATA_IN or e.errno != 121 or attempt == READ_RETRIES:
+                    raise
+                log.warning("usb read timed out (camera busy?); retrying")
+                time.sleep(READ_RETRY_PAUSE)
 
     def _read_stream(self) -> bytes:
         with self._lock:
