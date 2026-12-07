@@ -78,13 +78,22 @@ def warp(img, w):
 
 
 def warp_views(R, w):
-    """warp() every rectified view (S, S, H, W, 3)."""
-    if tuple(w) == (1.0, 0.0, 0.0):
+    """warp() every rectified view (S, S, H, W, 3), in one pass."""
+    s, dy, dx = (float(v) for v in w)
+    if s == 1.0 and dy == 0.0 and dx == 0.0:
         return R
+    S1, S2, H, W = R.shape[:4]
+    cy, cx = (H - 1) / 2.0, (W - 1) / 2.0
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    sy = np.clip((yy - cy - dy) / s + cy, 0, H - 1.001)
+    sx = np.clip((xx - cx - dx) / s + cx, 0, W - 1.001)
+    y0, x0 = sy.astype(np.int32), sx.astype(np.int32)
+    fy, fx = (sy - y0)[..., None], (sx - x0)[..., None]
     out = np.empty_like(R)
-    for a in range(R.shape[0]):
-        for b in range(R.shape[1]):
-            out[a, b] = warp(R[a, b], w)
+    for a in range(S1):                 # per row of views: bounded temporaries
+        v = R[a]
+        out[a] = (v[:, y0, x0] * ((1 - fy) * (1 - fx)) + v[:, y0 + 1, x0] * (fy * (1 - fx))
+                  + v[:, y0, x0 + 1] * ((1 - fy) * fx) + v[:, y0 + 1, x0 + 1] * (fy * fx))
     return out
 
 
@@ -266,7 +275,7 @@ class FocusMergeLightField(LightField):
 
     def __init__(self, members, frames):
         ref = members[0]
-        self.__dict__.update(ref.__dict__)
+        self.__dict__.update({k: v for k, v in ref.__dict__.items() if k not in ("_L", "_L_raw")})
         self.members = members
         self.offsets = np.array([f["offset"] for f in frames], np.float64)
         self.warps = [tuple(f["warp"]) for f in frames]
@@ -276,6 +285,14 @@ class FocusMergeLightField(LightField):
                             SLOPE_RANGE[1] + float(self.offsets.max()))
         self.depth = None
         self.stack = None
+
+    @property
+    def L(self):
+        return self.members[0].L          # (shared with frame 0: despeckled once)
+
+    @L.setter
+    def L(self, v):
+        self.members[0].L = v
 
     def _mix(self, g):
         """[(member index, weight)] for global slope g."""

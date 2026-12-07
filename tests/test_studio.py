@@ -282,6 +282,34 @@ def test_hq_and_exports():
         assert "Click to refocus" in open(os.path.join(d, "c.html"), encoding="utf-8").read()
 
 
+def test_views_cache_skips_rectify():
+    lf0 = _synthetic_lf()
+    cap = lf0.cap
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "views.npz")
+        a = engine.LightField(cap, views_cache=p)
+        assert os.path.exists(p)
+        orig = engine.LightField._rectify
+        engine.LightField._rectify = lambda self: (_ for _ in ()).throw(AssertionError("rectified"))
+        try:
+            b = engine.LightField(cap, views_cache=p)
+        finally:
+            engine.LightField._rectify = orig
+        assert b._L is None                         # despeckle waits for the HQ render
+        assert np.abs(b.R - a.R).max() < 2e-3 * max(1.0, float(a.R.max()))   # float16
+        assert np.allclose(b.gain, a.gain)
+        v = engine.View(slope=0.5, aperture=9)
+        assert np.abs(b.render_linear(v) - lf0.render_linear(v)).max() < 2e-3
+        assert np.allclose(b.L, lf0.L)              # lazily despeckled = eager result
+        # a cache from another version (or shape) is rebuilt, not trusted
+        z = dict(np.load(p))
+        z["version"] = np.array(engine.VIEWS_VERSION + 1)
+        np.savez(p, **z)
+        c = engine.LightField(cap, views_cache=p)
+        assert np.allclose(c.R, lf0.R)
+        assert int(np.load(p)["version"]) == engine.VIEWS_VERSION
+
+
 def test_edits_roundtrip():
     e = engine.Edits.from_dict({"contrast": 12, "bw": True, "bogus": 1})
     assert e.contrast == 12 and e.bw and engine.Edits.from_dict(e.to_dict()) == e

@@ -96,9 +96,18 @@ def despeckle(img, k=4.0):
     H, W = img.shape[:2]
     p = np.pad(img, [(1, 1), (1, 1)] + [(0, 0)] * (img.ndim - 2), mode="edge")
     nb = np.stack([p[dy:dy + H, dx:dx + W] for dy in range(3) for dx in range(3)])
-    med = np.median(nb, 0)
-    mad = np.median(np.abs(nb - med), 0) + 0.01 * (np.abs(med) + 1e-3)
+    med = np.partition(nb, 4, axis=0)[4]          # = median of 9, ~1.5x faster
+    mad = np.partition(np.abs(nb - med), 4, axis=0)[4] + 0.01 * (np.abs(med) + 1e-3)
     return np.where(np.abs(img - med) > k * mad + 0.02, med, img).astype(img.dtype)
+
+
+def despeckle_views(L):
+    """despeckle() every sub-aperture view of L (S,S,ny,nx[,3]); float32 copy."""
+    L = np.array(L, np.float32)
+    for a in range(L.shape[0]):
+        for b in range(L.shape[1]):
+            L[a, b] = despeckle(L[a, b])
+    return L
 
 
 def _sharpness(img):
@@ -258,6 +267,7 @@ class View:
 
 
 SLOPE_RANGE = (-1.5, 1.5)
+VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
 
 class LightField:
@@ -265,15 +275,15 @@ class LightField:
 
     slope_range = SLOPE_RANGE      # refocus range (wider for a focus-bracket merge)
 
-    def __init__(self, cap, rect_up=1):
+    def __init__(self, cap, rect_up=1, views_cache=None, despeckled=False):
+        """`views_cache`: a .npz to keep the rectified views in (they depend only
+        on the decode, and despeckle + rectify are ~5 s of every open).
+        `despeckled`: cap.L is already despeckle_views()'d (the decode cache)."""
         self.cap = cap
         L = cap.L.astype(np.float32)                       # (S,S,ny,nx,3) linear
         if L.ndim == 4:
             L = np.repeat(L[..., None], 3, -1)
-        for a in range(L.shape[0]):
-            for b in range(L.shape[1]):
-                L[a, b] = despeckle(L[a, b])
-        self.L = L
+        self._L, self._L_raw = (L, None) if despeckled else (None, L)   # else on first use
         self.S = L.shape[0]
         self.c = (self.S - 1) / 2.0
         g = cap.grid
@@ -283,7 +293,9 @@ class LightField:
         self.H = int(np.ceil((self.cy.max() - self.cy.min()) / self.pitch)) + 1
         self.W = int(np.ceil((self.cx.max() - self.cx.min()) / self.pitch)) + 1
         self.y0, self.x0 = self.cy.min(), self.cx.min()
-        self._rectify()
+        if not self._load_views(views_cache):
+            self._rectify()
+            self._save_views(views_cache)
         self.white = None          # HDR: highlight level to roll off to 1.0
         if cap.color is not None and getattr(cap, "hdr", False):
             self.exposure, self.white = _color.hdr_exposure(self.center_linear(), cap.color)
@@ -299,6 +311,48 @@ class LightField:
         self.enhanced_scale = 1
 
     # -- setup ---------------------------------------------------------
+    @property
+    def L(self):
+        """Sub-aperture views (S,S,ny,nx,3), hot/cold pixels clamped. Only the
+        HQ render and rectification read them, so the clamp runs on demand."""
+        if self._L is None and getattr(self, "_L_raw", None) is not None:
+            L = self._L_raw
+            for a in range(L.shape[0]):
+                for b in range(L.shape[1]):
+                    L[a, b] = despeckle(L[a, b])
+            self._L, self._L_raw = L, None
+        return self._L
+
+    @L.setter
+    def L(self, v):
+        self._L, self._L_raw = v, None
+
+    def _load_views(self, path):
+        """Rectified views + per-view gains from `path`, if it matches this decode."""
+        if not path or not os.path.exists(path):
+            return False
+        try:
+            z = np.load(path)
+            ok = (int(z["version"]) == VIEWS_VERSION and int(z["decode"]) == pipeline.DECODE_VERSION
+                  and z["R"].shape == (self.S, self.S, self.H, self.W, 3))
+            if ok:
+                self.R = z["R"].astype(np.float32)
+                self.gain = z["gain"].astype(np.float32)
+            return ok
+        except Exception:          # noqa: BLE001 - unreadable: rebuild
+            return False
+
+    def _save_views(self, path):
+        if not path:
+            return
+        try:
+            tmp = path + ".tmp.npz"
+            np.savez(tmp, R=self.R.astype(np.float16), gain=self.gain,
+                     version=np.array(VIEWS_VERSION), decode=np.array(pipeline.DECODE_VERSION))
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
     def _rectify(self):
         S = self.S
         y = (self.cy - self.y0) / self.pitch
@@ -547,7 +601,7 @@ class EnhancedLightField(LightField):
     def __init__(self, base: LightField, Rsr, scale):
         self.cap = base.cap
         self.R = Rsr.astype(np.float32)
-        self.L = None
+        self._L = self._L_raw = None
         self.S = self.R.shape[0]
         self.c = (self.S - 1) / 2.0
         self.H, self.W = self.R.shape[2], self.R.shape[3]
@@ -637,12 +691,16 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
         if side:
             return focusmerge.load(side, cache_dir)
     cache = os.path.join(cache_dir, cache_name) if cache_dir else None
+    views = os.path.join(cache_dir, cache_name.replace("lightfield", "views")) if cache_dir else None
     if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(raw_path):
         try:
-            return _load_cache(cache, raw_path, txt_path)
+            if views and os.path.exists(views) and os.path.getmtime(views) < os.path.getmtime(cache):
+                os.remove(views)           # from an older decode
+            return _load_cache(cache, raw_path, txt_path, views)
         except Exception:          # noqa: BLE001 - stale/corrupt/old cache: rebuild
             pass
     cap = pipeline.load_light_field(raw_path, txt_path=txt_path)
+    cap.L = despeckle_views(cap.L)     # once, here; the cache keeps the result
     if cache:
         os.makedirs(cache_dir, exist_ok=True)
         _drop_derived(cache_dir)   # upscales of the old decode no longer match
@@ -650,8 +708,11 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
         np.savez(cache, L=cap.L.astype(np.float16),
                  grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
                                 g.rotation, float(g.hexgrid), g.row_pitch or 0.0]),
-                 version=np.array(pipeline.DECODE_VERSION), hot=np.array(cap.hot))
-    return LightField(cap)
+                 version=np.array(pipeline.DECODE_VERSION), hot=np.array(cap.hot),
+                 despeckled=np.array(1))
+        if os.path.exists(views):
+            os.remove(views)
+    return LightField(cap, views_cache=views, despeckled=True)
 
 
 def _drop_derived(cache_dir):
@@ -664,7 +725,7 @@ def _drop_derived(cache_dir):
                 pass
 
 
-def _load_cache(cache, raw_path, txt_path):
+def _load_cache(cache, raw_path, txt_path, views=None):
     from extralytro import lfp_meta
     from extralytro.decode import GridSpec
     z = np.load(cache)
@@ -681,6 +742,18 @@ def _load_cache(cache, raw_path, txt_path):
                     row_pitch=(p[8] or None))
     calib = lfp_meta.parse(txt)
     cc = lfp_meta.parse_color(txt)
-    cap = pipeline.Capture(L=z["L"].astype(np.float32), grid=grid, calib=calib, color=cc,
-                           hdr=pipeline.is_hdr(raw_path), hot=int(z["hot"]))
-    return LightField(cap)
+    L = z["L"].astype(np.float32)
+    hot_n = int(z["hot"]) if "hot" in z.files else 0
+    if "despeckled" not in z.files:        # cache from before 2026-12-07: convert once
+        data = {k: z[k] for k in z.files}
+        z.close()
+        L = despeckle_views(L)
+        data.update(L=L.astype(np.float16), despeckled=np.array(1))
+        st = os.stat(cache)
+        tmp = cache + ".tmp.npz"
+        np.savez(tmp, **data)
+        os.replace(tmp, cache)
+        os.utime(cache, (st.st_atime, st.st_mtime))   # same decode: views cache stays valid
+    cap = pipeline.Capture(L=L, grid=grid, calib=calib, color=cc,
+                           hdr=pipeline.is_hdr(raw_path), hot=hot_n)
+    return LightField(cap, views_cache=views, despeckled=True)

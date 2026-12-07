@@ -318,9 +318,10 @@ class Library:
                 for ext in ("RAW", "TXT"):
                     shutil.copy2(it.file(ext), os.path.join(d, f"{name}.{ext}"))
             files.append((f"{name}.RAW", f"{name}.TXT"))
-            cache = os.path.join(it.cache_dir, "lightfield.npz")
-            if os.path.exists(cache):       # decoded already: saves ~10 s per frame on open
-                shutil.copy2(cache, os.path.join(d, "cache", f"lightfield_f{i}.npz"))
+            for name in ("lightfield", "views"):    # decoded + rectified already (the
+                cache = os.path.join(it.cache_dir, f"{name}.npz")   # merge just loaded
+                if os.path.exists(cache):           # them): ~8 s per frame on open
+                    shutil.copy2(cache, os.path.join(d, "cache", f"{name}_f{i}.npz"))
         focusmerge.write_sidecar(os.path.join(d, stem + focusmerge.SIDECAR), frames, files)
         item = self.finalize(d, stem, serial, folder, source="focus merge")
         m = item.meta

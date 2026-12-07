@@ -343,7 +343,16 @@ Planned features, in order:
      anything in the scene, so its offset is metadata (3.96), unverified.
    - Not verified: an object nearer than the last frame's own focus plane (the
      extra range beyond each frame's ±1.5 was not exercised by these scenes).
-     Opening is slow: every frame is prepared (~90 s for 5 frames).
+   - **Faster opening (2026-12-07):** every open used to despeckle and rectify
+     each frame's views (~7 s per frame; a 5-frame merge took ~90 s in the
+     editor). Now the decode cache stores the views already despeckled
+     (`lightfield.npz` → `despeckled`; older caches are converted once on their
+     next open, keeping their date) and the rectified views go in
+     `cache/views.npz` (float16, ~31 MB; `VIEWS_VERSION`). A merge copies both
+     from its frames; the alignment warp is one vectorised pass. Measured:
+     single photo 7.3 s → 0.2 s, 3-frame merge 28 s → 1.8 s, 5-frame merge
+     ~42 s → 3–4 s (editor open with auto-focus under 10 s); first HQ render
+     2–4 s. Renders match the previous code to float16 precision (max 0.0005).
    - The editor's focus slider label was backwards; it now reads "far ↔ near".
 4. ~~Remote zoom slider~~ **Done 2026-12-07, verified on the camera over USB**
    (`extralytro/lens.py`; Camera tab → Lens: Zoom wide↔tele, Focus far↔near).
