@@ -299,7 +299,22 @@ Planned features, in order:
 2. ~~Exposure bracketing~~ and ~~merge into a refocusable HDR light field~~ (done, above).
 3. Focus bracketing (`rfitamron af <pos>`) to extend the refocus range.
 4. Remote zoom slider (`rfitamron az` or the existing `protocol.set_zoom`).
-5. Time-lapse: interval capture plus auto-import, driven from Studio.
+5. ~~Time-lapse: interval capture plus auto-import, driven from Studio.~~ Built
+   2026-12-07, **not yet run on the camera.** Camera tab → Time-lapse: every
+   15 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
+   (the verified `capture()` path, with the Exposure box's settings; bracketing
+   must be off) plus an import when "Import after shooting" is on; imports are
+   tagged `item.json` → `timelapse: {id, index, interval, count}` and the Library
+   shows "Time-lapse 3/30". Schedule: frame k at start + k × interval; a frame that
+   overruns is followed by one immediate frame, never a burst. Stops by itself
+   when the battery is under 15% and not charging, when free space is under
+   200 MB, or after 3 failed frames in a row; other camera buttons are disabled
+   while it runs. `studio/timelapse.py` (scheduler, no Qt) has 7 tests; the
+   controller was run offscreen against stubbed camera jobs (3-frame run, stop
+   button, low-battery stop). To check on hardware: a USB frame takes ~10 s
+   (viewfinder wake 3 s + capture ~2.5 s + settle 3 s + listing) plus ~3 s to
+   import, so 15 s is the shortest interval that keeps up; confirm the camera
+   stays awake between frames and how fast the battery drains on USB.
 6. Dark frames (`rfidarkframe`) subtracted to clean low-light/high-ISO shots.
    For context, the user's newest photo was ISO 3200 at 1/35 s.
 

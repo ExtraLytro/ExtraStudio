@@ -79,7 +79,9 @@ class LibraryTab(QWidget):
         ph.fill(QColor(50, 50, 50))
         for it in items:
             br = it.meta.get("bracket")
-            if q and q not in (it.name + it.date + (" bracket" if br else "")).lower():
+            tlm = it.meta.get("timelapse")
+            tags = (" bracket" if br else "") + (" time-lapse timelapse" if tlm else "")
+            if q and q not in (it.name + it.date + tags).lower():
                 continue
             if k == 1 and it.kind != "raw" or k == 2 and it.kind != "stack" or \
                     k == 3 and not it.meta.get("liked"):
@@ -93,6 +95,10 @@ class LibraryTab(QWidget):
                 ev = br.get("ev", 0)
                 what = (f"Bracket {br.get('index', 0) + 1}/{br.get('count', '?')} · "
                         + ("0 EV" if not ev else f"{ev:+.2g} EV"))
+            elif tlm:
+                n = tlm.get("index", 0) + 1
+                what = f"Time-lapse {n}/{tlm['count']}" if tlm.get("count") \
+                    else f"Time-lapse frame {n}"
             w = QListWidgetItem(icon, f"{star}{it.name}\n{it.date[:10]} · {what}")
             w.setData(Qt.UserRole, it)
             w.setToolTip(it.path + (f"\n{br.get('exposure', '')}" if br else ""))

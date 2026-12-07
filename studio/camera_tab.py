@@ -11,11 +11,12 @@ from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
-                               QSplitter, QFileDialog, QCheckBox, QDialog, QSlider)
+                               QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox)
 
 from extralytro import camops, formats, protocol as P
 from extralytro import capture as capmod
 from extralytro import shooting as S
+from . import timelapse as TL
 from .workers import CameraSession
 
 DEFAULT_HOST = "10.100.1.1"
@@ -421,6 +422,38 @@ class CameraTab(QWidget):
                   self.exp_bracket, self.exp_step):
             w.currentIndexChanged.connect(self._exposure_changed)
 
+        tlbox = QGroupBox("Time-lapse")
+        tf = QFormLayout(tlbox)
+        self.tl_interval = QComboBox()
+        for s in TL.INTERVALS:
+            self.tl_interval.addItem(TL.interval_label(s), s)
+        self.tl_count = QSpinBox()
+        self.tl_count.setRange(0, 9999)
+        self.tl_count.setSpecialValueText("until stopped")
+        self.tl_count.setToolTip("Number of frames (0 = until you stop it)")
+        self.btn_tl = QPushButton("Start time-lapse")
+        self.btn_tl.setToolTip(
+            "Takes a picture at every interval with the exposure settings above (one "
+            "shot each, bracketing off) and imports it if 'Import after shooting' is "
+            "on. Stops by itself when the battery is low and not charging or the "
+            "camera is nearly full. Keep the camera on USB power for long runs.")
+        self.tl_status = QLabel("")
+        self.tl_status.setWordWrap(True)
+        tf.addRow("Every:", self.tl_interval)
+        tf.addRow("Frames:", self.tl_count)
+        tf.addRow(self.btn_tl)
+        tf.addRow(self.tl_status)
+        self._select(self.tl_interval, float(settings.value("timelapse/interval", 60)))
+        self.tl_count.setValue(int(settings.value("timelapse/count", 30)))
+        self.tl_interval.currentIndexChanged.connect(
+            lambda *_: settings.setValue("timelapse/interval", self.tl_interval.currentData()))
+        self.tl_count.valueChanged.connect(lambda v: settings.setValue("timelapse/count", v))
+        self.btn_tl.clicked.connect(self.toggle_timelapse)
+        self.tl = None
+        self._tl_tick = QTimer(self)
+        self._tl_tick.setInterval(1000)
+        self._tl_tick.timeout.connect(self._timelapse_tick)
+
         actions = QGroupBox("Actions")
         av = QVBoxLayout(actions)
         self.btn_refresh = QPushButton("Refresh list")
@@ -451,6 +484,7 @@ class CameraTab(QWidget):
         lv.setContentsMargins(0, 0, 0, 0)
         lv.addWidget(info_box)
         lv.addWidget(expo)
+        lv.addWidget(tlbox)
         lv.addWidget(actions)
         self.live_label = QLabel()
         self.live_label.setMinimumHeight(0)
@@ -488,9 +522,11 @@ class CameraTab(QWidget):
 
     # -- helpers -------------------------------------------------------
     def _set_enabled(self, on):
+        busy = self.tl is not None and not self.tl.stopped    # a time-lapse owns the camera
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
                   self.btn_delete, self.btn_shoot, self.btn_live):
-            b.setEnabled(on)
+            b.setEnabled(on and not busy)
+        self.btn_tl.setEnabled(on)
 
     def say(self, msg):
         self.log.appendPlainText(str(msg))
@@ -800,6 +836,100 @@ class CameraTab(QWidget):
 
         self.session.submit(job_bracket, exp, count, step, exposure_journal(self.serial),
                             on_done=done, on_error=self._err, on_progress=self._prog)
+
+    # -- time-lapse ----------------------------------------------------
+    def toggle_timelapse(self):
+        if self.tl is not None and not self.tl.stopped:
+            self.tl.stop("stopped by you")
+            self.say("Time-lapse: stopping" + (" after the current frame…" if self.tl.busy
+                                               else "."))
+            self._timelapse_tick()
+            return
+        if self.session.cam is None:
+            return
+        if self.exp_bracket.currentData() > 1:
+            QMessageBox.information(self, "Time-lapse", "Turn bracketing off (Exposure → "
+                                    "Bracket: Off) to shoot a time-lapse.")
+            return
+        exp = self.exposure()
+        plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
+        self._tl_exposure = None if plain else exp
+        self.tl = TL.Timelapse(self.tl_interval.currentData(), self.tl_count.value())
+        if not self._awake:
+            self.say("Note: the camera's idle power-off is on, so it may switch itself "
+                     "off between frames (Keep the camera awake is off, or the battery is low).")
+        self.say(f"Time-lapse started: {self.tl.describe()}, "
+                 f"{'auto exposure' if plain else exp.describe()}.")
+        self.btn_tl.setText("Stop time-lapse")
+        self._set_enabled(True)
+        self.tl.begin()
+        self._tl_tick.start()
+        self._timelapse_tick()
+
+    def _timelapse_tick(self):
+        tl = self.tl
+        if tl is None:
+            return
+        if tl.stopped and not tl.busy:
+            self._timelapse_finished()
+            return
+        total = f" of {tl.count}" if tl.count else ""
+        if tl.busy:
+            self.tl_status.setText(f"Frame {tl.attempts + 1}{total}: shooting…")
+            return
+        if tl.stopped:
+            return
+        w = tl.wait()
+        if w > 0:
+            m, s = divmod(int(w + 0.999), 60)
+            self.tl_status.setText(f"{tl.taken} taken{total} · next in {m}:{s:02d}")
+            return
+        tl.frame_started()
+        self.tl_status.setText(f"Frame {tl.attempts + 1}{total}: shooting…")
+        self.session.submit(TL.job_frame, self._tl_exposure, exposure_journal(self.serial),
+                            on_done=self._timelapse_frame, on_error=self._timelapse_failed,
+                            on_progress=lambda p: None)
+
+    def _timelapse_frame(self, r):
+        tl = self.tl
+        if r.get("battery"):                # refresh the labels (and the keep-awake guard)
+            st = {"battery": r["battery"]}
+            if r.get("free") is not None:
+                st["free"] = r["free"]
+            self._show_status(st)
+        new = r.get("new")
+        if new is None:                     # the pre-frame check said no
+            reason = tl.check_camera(r.get("battery") or {}, r.get("free"))
+            tl.busy = False
+            self.say(f"Time-lapse: stopping, {reason or 'camera not ready'}.")
+            tl.stop(reason or "camera not ready")
+        else:
+            index = tl.attempts
+            self.say(f"Time-lapse frame {index + 1}: "
+                     f"{', '.join(c.stem for c in new) or 'no new photo found'}")
+            if new and self.chk_autoimport.isChecked():
+                self.import_caps(new, meta={c.key: tl.frame_meta(index) for c in new})
+            reason = tl.frame_done(len(new), None if new else "no new photo found")
+            if reason and reason != "done":
+                self.say(f"Time-lapse: stopping, {reason}.")
+        self._timelapse_tick()
+
+    def _timelapse_failed(self, msg):
+        tl = self.tl
+        self.say(f"Time-lapse frame {tl.attempts + 1} failed: {msg}")
+        reason = tl.frame_done(0, msg)
+        if reason:
+            self.say(f"Time-lapse: stopping, {reason}.")
+        self._timelapse_tick()
+
+    def _timelapse_finished(self):
+        tl, self.tl = self.tl, None
+        self._tl_tick.stop()
+        self.btn_tl.setText("Start time-lapse")
+        self.tl_status.setText(f"Last run: {tl.taken} frame(s), {tl.stopped}.")
+        self.say(f"Time-lapse finished: {tl.taken} frame(s) taken ({tl.stopped}).")
+        self._set_enabled(self.session.cam is not None)
+        self.refresh()
 
     def toggle_live(self):
         if self.live:
