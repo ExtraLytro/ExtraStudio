@@ -118,6 +118,57 @@ def _sharpness(img):
     return gy * gy + gx * gx
 
 
+
+def _blur(a, k, times=2):
+    for _ in range(times):
+        a = _box(a, k)
+    return a
+
+
+def fuse_focal_stack(frames, k_lo=2.0, k_hi=8.0, fill_k=15, smooth_k=5, pre=3):
+    """All-in-focus image from a focal stack (n,H,W,3) by depth from focus.
+
+    A plain per-pixel argmax of sharpness picks noise on flat areas (walls,
+    sky), which shows as blotches of a wrong slice. Instead: measure sharpness
+    on a lightly blurred image above each slice's noise floor, refine the peak
+    between slices, trust a pixel's pick only where its peak stands clearly
+    above the stack's typical sharpness, fill the rest from confident
+    neighbours (coarse to fine), smooth the index a little and blend the two
+    nearest slices. Returns (image, fractional slice index, confidence 0..1).
+    """
+    frames = np.asarray(frames, np.float32)
+    n = len(frames)
+    sh = []
+    for f in frames:
+        g = _blur(f.mean(-1) if f.ndim == 3 else f, pre, 1)
+        s = _box(_box(_sharpness(g), 5), 5)
+        sh.append(s - np.median(s))
+    sh = np.stack(sh)
+    noise = float(np.median([np.median(np.abs(s)) for s in sh])) + 1e-12
+    best = np.argmax(sh, 0)
+    if n < 3:
+        idx = best.astype(np.float32)
+    else:
+        i0 = np.clip(best, 1, n - 2)
+        a, b, c = (np.take_along_axis(sh, (i0 + d)[None], 0)[0] for d in (-1, 0, 1))
+        den = a - 2 * b + c
+        off = np.where(den < 0, 0.5 * (a - c) / np.where(den < 0, den, -1), 0.0)
+        idx = np.where((best > 0) & (best < n - 1), i0 + np.clip(off, -0.5, 0.5), best).astype(np.float32)
+    contrast = (sh.max(0) - np.median(sh, 0)) / noise
+    w = (np.clip((contrast - k_lo) / (k_hi - k_lo), 0, 1) ** 2).astype(np.float32)
+    est = idx.copy()
+    for k in (fill_k * 9, fill_k * 3, fill_k):
+        bw = _blur(w, k)
+        est = np.where(bw > 1e-3, _blur(idx * w, k) / np.maximum(bw, 1e-6), est)
+    idx = np.clip(_blur(w * idx + (1 - w) * est, smooth_k, 1), 0, n - 1).astype(np.float32)
+    lo = np.floor(idx).astype(int)
+    hi = np.minimum(lo + 1, n - 1)
+    t = (idx - lo)[..., None] if frames.ndim == 4 else idx - lo
+    ex = (lambda i: i[None, ..., None]) if frames.ndim == 4 else (lambda i: i[None])
+    out = (np.take_along_axis(frames, ex(lo), 0)[0] * (1 - t)
+           + np.take_along_axis(frames, ex(hi), 0)[0] * t)
+    return out.astype(np.float32), idx, w
+
 # ---------------------------------------------------------------------------
 # edits (non-destructive develop settings)
 
@@ -530,10 +581,9 @@ class LightField:
         lo, hi = self.slope_range        # same density over a wider range
         n = max(n, int(round(n * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))))
         slopes, frames = self.focal_stack(n, progress=progress)
-        sh = np.stack([_box(_box(_sharpness(f), 5), 5) for f in frames])
-        best = np.argmax(sh, 0)
-        out = np.take_along_axis(frames, best[None, ..., None], 0)[0]
-        self.dff = (slopes[best], sh.max(0) / (sh.mean(0) + 1e-9))
+        out, idx, w = fuse_focal_stack(frames)
+        # dff confidence keeps the old "ratio" form: depth_map uses clip(c - 1, 0, 1)
+        self.dff = (np.interp(idx, np.arange(len(slopes)), slopes).astype(np.float32), 1.0 + w)
         return out
 
     def depth_map(self, mono="auto", progress=None, force=False):

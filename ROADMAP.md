@@ -368,7 +368,15 @@ Planned features, in order:
      one photo): the frog's print and the base edge sharp at -0.65..+0.42,
      printer and plant at -3.9..-2.8. All-in-focus gets all of it but shows
      pink blotches on the plain wall and halos at edges (depth pick wanders on
-     textureless areas): worth improving. Focus is put back clamped (728, not
+     textureless areas). **Fixed (2026-12-07):** `engine.fuse_focal_stack`
+     measures sharpness on a lightly blurred image above each slice's noise
+     floor, refines the peak between slices, trusts a pick only where the peak
+     stands 2..8x the noise above the stack's median, fills the rest from
+     confident neighbours (coarse to fine), smooths the index and blends the
+     two nearest slices. On the macro and Wi-Fi merges the wall blotches and
+     edge halos are gone with the frog print, plant and printer as sharp;
+     single photos look the same apart from cleaner flat areas. `dff`
+     confidence is now 1 + that trust (depth_map uses it the same way). Focus is put back clamped (728, not
      the camera's own 821); the camera re-sets it in the viewfinder anyway.
      **Wi-Fi transfers dropped twice** right after shooting: a 1 MB read timed
      out, the client fell back to 64 KB reads, then the camera closed the
