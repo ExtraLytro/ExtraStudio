@@ -90,7 +90,23 @@ photos with thumbnails, imported 2 new photos ("Imported 2 photo(s)"), and
 512 files that the research backup also has are byte-identical, apart from the
 4 system files the camera keeps rewriting. The only new file is CRASH005.LOG,
 from the RAM-loader test after that backup. No errors in the app log.
-- **Live view.** Untested (UDP multicast H.264 via ffmpeg).
+- **Live view: works (2026-12-07, Wi-Fi, USB unplugged).** 128 x 128 frames at
+  ~14 per second, starting 1.5-4 s after the enable; the fps argument makes no
+  difference. ffmpeg repeats frames to fill its output rate (~75/s), so the
+  reader now drops repeated JPEGs. A picture over Wi-Fi (2.5 s) leaves the
+  stream running with one ~1 s gap.
+- **Motion-triggered capture (2026-12-07):** Camera tab, under the live view,
+  "Shoot when something moves" (sensitivity Low / Medium / High, max shots).
+  `studio/motion.py` compares a 32 x 32 log-brightness thumbnail with a slowly
+  learned background (so auto-exposure changes don't count), fires when 6% /
+  2.5% / 1.2% of it changed for 3 frames in a row, then waits 5 s and relearns
+  the scene, so something that arrives and stays gives one picture. Measured
+  on the camera: a still scene peaks at 1.0% changed, a picture being taken at
+  1.7%, a waved hand 5-28%; waves were caught every time and a 60 s still run
+  with 2 pictures triggered nothing. The camera's file list is taken ahead of
+  time (it takes ~6 s over Wi-Fi), so the press follows the trigger at once;
+  a trigger in the ~6 s listing after a shot waits for it. Photos are imported
+  with `"motion": {"index": n}`; test shots deleted.
 
 ## Next: manual shooting (the user's chosen next group)
 
@@ -594,7 +610,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 |---|---|
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
 | 2. Phone app | **Started** in its own repo, `F:\ExtraLytroCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
-| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture** is not in the plan yet. |
+| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |

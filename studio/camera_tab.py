@@ -5,6 +5,7 @@ import socket
 import subprocess
 import threading
 import time
+import numpy as np
 
 from PySide6.QtCore import Qt, QSize, Signal, QObject, QStandardPaths, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap, QColor, QPainter
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as P
 from extralytro import capture as capmod
 from extralytro import shooting as S
+from . import motion as MOTION
 from . import timelapse as TL
 from .workers import CameraSession
 
@@ -289,11 +291,19 @@ def dark_exposure(cam, cap):
         return None, str(e)
 
 
-def job_shoot(cam, exposure=None, journal=None, dark=False, progress=None):
-    """Take a picture; with `dark`, a live dark frame at the same exposure right
-    after it (extralytro.darkframe). Returns the new captures."""
+def job_snapshot(cam, progress=None):
+    """(newest folder, capture keys there): what job_shoot compares against to
+    find a new picture. Taken ahead of time, the press needn't wait for it
+    (listing takes ~6 s over Wi-Fi)."""
     since = camops.folders(cam)[-1]      # new shots land here or in a later folder
-    before = {c.key for c in camops.list_captures(cam, since)}
+    return since, {c.key for c in camops.list_captures(cam, since)}
+
+
+def job_shoot(cam, exposure=None, journal=None, dark=False, progress=None, snapshot=None):
+    """Take a picture; with `dark`, a live dark frame at the same exposure right
+    after it (extralytro.darkframe). Returns the new captures. `snapshot`: a
+    job_snapshot() taken earlier, so the press happens straight away."""
+    since, before = snapshot or job_snapshot(cam)
     progress(f"Shooting ({exposure.describe()})…" if exposure else "Shooting…")
     capmod.capture(cam, settle=3.0, exposure=exposure, journal=journal)
     new = _new_captures(cam, since, before)
@@ -560,7 +570,7 @@ class LiveView(QObject):
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
-        buf = b""
+        buf, last = b"", None
         while self.proc and self.proc.poll() is None:
             chunk = self.proc.stdout.read(65536)
             if not chunk:
@@ -571,8 +581,12 @@ class LiveView(QObject):
                 e = buf.find(b"\xff\xd9", s + 2)
                 if s < 0 or e < 0:
                     break
-                img = QImage.fromData(buf[s:e + 2], "JPG")
+                jpg = buf[s:e + 2]
                 buf = buf[e + 2:]
+                if jpg == last:            # ffmpeg repeats frames to fill its output rate
+                    continue
+                last = jpg
+                img = QImage.fromData(jpg, "JPG")
                 if not img.isNull():
                     self.frame.emit(img)
         err = self.proc.stderr.read().decode(errors="replace") if self.proc else ""
@@ -839,6 +853,33 @@ class CameraTab(QWidget):
         self.live_label.setMinimumHeight(0)
         self.live_label.setAlignment(Qt.AlignCenter)
         lv.addWidget(self.live_label)
+        mrow = QHBoxLayout()
+        self.chk_motion = QCheckBox("Shoot when something moves")
+        self.chk_motion.setToolTip(
+            "Watches the live view (Wi-Fi only; start it first) and takes a picture, "
+            "with the exposure set above, when enough of the frame changes. One picture "
+            "per movement, at most one every 5 s; the picture takes ~2.5 s, so fast "
+            "things may be gone by then.")
+        self.motion_sens = QComboBox()
+        for name in MOTION.SENSITIVITY:
+            self.motion_sens.addItem(name)
+        self.motion_sens.setCurrentText("Medium")
+        self.motion_max = QSpinBox()
+        self.motion_max.setRange(1, 999)
+        self.motion_max.setValue(20)
+        self.motion_max.setPrefix("max ")
+        self.motion_max.setSuffix(" shots")
+        for w in (self.chk_motion, self.motion_sens, self.motion_max):
+            mrow.addWidget(w)
+        lv.addLayout(mrow)
+        self.motion_status = QLabel("")
+        lv.addWidget(self.motion_status)
+        self.motion = None             # MotionDetector while armed
+        self.motion_shots = 0
+        self.motion_busy = False
+        self.chk_motion.toggled.connect(self.arm_motion)
+        self.motion_sens.currentTextChanged.connect(
+            lambda t: self.motion and setattr(self.motion, "area", MOTION.SENSITIVITY[t]))
 
         self.grid = QListWidget()
         self.grid.setViewMode(QListWidget.IconMode)
@@ -1462,8 +1503,72 @@ class CameraTab(QWidget):
         self._set_enabled(self.session.cam is not None)
         self.refresh()
 
+    def _live_frame(self, img):
+        self.live_label.setPixmap(QPixmap.fromImage(img).scaledToWidth(260, Qt.SmoothTransformation))
+        if self.motion is None:
+            return
+        g = img.convertToFormat(QImage.Format_Grayscale8)
+        arr = np.frombuffer(g.constBits(), np.uint8, g.bytesPerLine() * g.height())
+        arr = arr.reshape(g.height(), g.bytesPerLine())[:, :g.width()]
+        fire = self.motion.feed(arr, time.monotonic())
+        self.motion_status.setText(f"Motion: {self.motion.score * 100:.1f}% of the frame changed"
+                                   f" · {self.motion_shots} shot(s)")
+        if fire and not self.motion_busy:
+            self._motion_shoot()
+
+    def arm_motion(self, on):
+        if not on:
+            self.motion = None
+            self.motion_status.setText("")
+            return
+        if self.live is None:
+            self.say("Motion trigger: start the live view first (Wi-Fi).")
+            self.chk_motion.setChecked(False)
+            return
+        self.motion = MOTION.MotionDetector(MOTION.SENSITIVITY[self.motion_sens.currentText()])
+        self.motion_shots = 0
+        self._motion_snapshot()
+        self.say("Motion trigger armed: learning the scene for a moment, then a picture "
+                 "whenever something moves.")
+
+    def _motion_snapshot(self):
+        """List the camera now, so a trigger can press at once."""
+        self.motion_snap = None
+
+        def got(snap):
+            self.motion_snap = snap
+        self.session.submit(job_snapshot, on_done=got, on_error=lambda m: None)
+
+    def _motion_shoot(self):
+        exp = self.exposure()
+        plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
+        self.motion_busy = True
+        self.motion_shots += 1
+        n = self.motion_shots
+        self.say(f"Motion trigger: something moved, shooting ({n}/{self.motion_max.value()})…")
+
+        def done(new):
+            self.motion_busy = False
+            self.say(f"Motion shot {n}: {[c.stem for c in new] or 'no new photo found'}")
+            if self.motion is not None:
+                self._motion_snapshot()
+            if new and self.chk_autoimport.isChecked():
+                self.import_caps(new, meta={c.key: {"motion": {"index": n}} for c in new})
+            if self.motion_shots >= self.motion_max.value():
+                self.say("Motion trigger: shot limit reached, disarmed.")
+                self.chk_motion.setChecked(False)
+
+        def failed(msg):
+            self.motion_busy = False
+            self._err(msg)
+
+        self.session.submit(job_shoot, None if plain else exp, exposure_journal(self.serial),
+                            self.chk_dark.isChecked(), snapshot=self.motion_snap,
+                            on_done=done, on_error=failed, on_progress=self._prog)
+
     def toggle_live(self):
         if self.live:
+            self.chk_motion.setChecked(False)
             self.live.stop()
             self.live = None
             self.session.submit(job_liveview, False)
@@ -1473,8 +1578,7 @@ class CameraTab(QWidget):
 
         def started(_):
             self.live = LiveView(self.host.text().strip())
-            self.live.frame.connect(lambda img: self.live_label.setPixmap(
-                QPixmap.fromImage(img).scaledToWidth(260, Qt.SmoothTransformation)))
+            self.live.frame.connect(self._live_frame)
             self.live.stopped.connect(lambda e: self.say("Live view stopped. " + e))
             try:
                 self.live.start()
