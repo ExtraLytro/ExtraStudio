@@ -46,7 +46,7 @@ class FakeCam:
         return camops.Capture("103PHOTO", stem, {e: len(b) for e, b in self.photos[stem].items()})
 
     def download_file(self, path):
-        stem, ext = os.path.basename(path).split(".")
+        stem, ext = path.rsplit("\\", 1)[-1].split(".")   # camera paths use backslashes
         return self.photos[stem][ext]
 
     def shell(self, cmd, **_):
