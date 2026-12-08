@@ -8,6 +8,9 @@ A desktop app for **first-generation Lytro** light-field cameras (the "stick" ca
 model F01). Lytro is gone and Lytro Desktop no longer works; this replaces it and
 does more.
 
+Support for the second Lytro camera, the **Illum**, is planned for when we can get
+hold of one to test with. Until then, everything here is for the F01 only.
+
 ## Run it
 
 On a new PC, double-click **`setup.bat`** once, then **`run.bat`** from then on.
