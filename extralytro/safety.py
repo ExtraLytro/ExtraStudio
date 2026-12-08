@@ -59,6 +59,36 @@ BLOCKED = {
     "cgudis": "disables a hardware clock",
     "cguop": "gets/sets hardware clocks",
     "cmdex": "executes a command file on the camera, bypassing this filter",
+    # raw media access through the flash controller, under the mounted volumes.
+    # `sdread 0 1` (2026-12-07) timed out the FCU ("FCU failed: timed out!")
+    # and reset the USB link; no damage, but it is the live eMMC's controller.
+    "sdread": "raw sector read through the flash controller (stalled it on hardware)",
+    "cfread": "raw sector read through the flash controller",
+    "ideread": "raw sector read through the flash controller",
+    "ataread": "raw sector read through the flash controller",
+    "msread": "raw sector read through the flash controller",
+    "msreadp": "raw sector read through the flash controller",
+    "ssfdcread": "raw sector read through the flash controller",
+    "ssfdcreadp": "raw sector read through the flash controller",
+    "nandread": "raw sector read through the flash controller",
+    "nandreadp": "raw sector read through the flash controller",
+    "nandnsread": "raw sector read through the flash controller",
+    "nandnsreadp": "raw sector read through the flash controller",
+    "noraread": "raw sector read through the flash controller",
+    "noriread": "raw sector read through the flash controller",
+    "norreadp": "raw sector read through the flash controller",
+    "mdirect": "direct media access (can write a byte pattern)",
+    "mspeedtest": "media speed test (has a write mode)",
+    "set_media": "switches the current media under the filesystem",
+    "smed": "switches the current media under the filesystem",
+    "mount": "mounts a media",
+    "mountx": "mounts a media",
+    "mountdram": "creates and mounts a DRAM media",
+    "burstmode": "switches the media read mode",
+    "mretry": "changes the media retry mechanism",
+    "msextra": "writes a file",
+    "nandextra": "writes a file",
+    "ssfdcextra": "writes a file",
 }
 
 # Commands that write memory / lower protections. Allowed, but logged loudly.
