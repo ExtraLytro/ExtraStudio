@@ -205,6 +205,10 @@ class _WinSPTDBackend:
 
 
 def open_backend():
+    if sys.platform == "darwin":
+        raise ConnectionError(
+            "USB isn't supported on macOS: the system claims the camera as a disk. "
+            "Use Wi-Fi instead.")
     errors = []
     if sys.platform == "win32":
         try:
@@ -214,7 +218,10 @@ def open_backend():
     try:
         return _PyUSBBackend()
     except Exception as e:            # noqa: BLE001
-        errors.append(f"libusb: {e}")
+        msg = f"libusb: {e}"
+        if sys.platform.startswith("linux") and "ccess" in str(e):
+            msg += " (install tools/linux/60-extralytro.rules, then replug the camera)"
+        errors.append(msg)
     raise ConnectionError("; ".join(errors))
 
 

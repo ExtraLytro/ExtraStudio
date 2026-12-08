@@ -207,4 +207,7 @@ def main():
     _dark(app)
     w = MainWindow()
     w.show()
+    if os.environ.get("EXTRASTUDIO_SMOKE"):     # packaged-build check: start, then quit
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(500, app.quit)
     return app.exec()

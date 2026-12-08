@@ -155,7 +155,9 @@ class LibraryTab(QWidget):
                 items[0].save_meta()
                 self.refresh()
         elif a == a_show:
-            os.startfile(items[0].path) if hasattr(os, "startfile") else None
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(items[0].path))
         elif a == a_hdr:
             self.merge_hdr(items)
         elif a == a_fm:

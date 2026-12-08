@@ -58,6 +58,9 @@ shot is imported automatically.
 3. Double-click **`setup.bat`** once. It installs everything, including the right
    AI support for your graphics card.
 4. Double-click **`run.bat`** to start ExtraStudio from then on.
+
+On Linux or a Mac, run `./setup.sh` once and `./run.sh` after that (see the
+[user guide](docs/USER_GUIDE.md#linux-and-macos)).
 5. Turn the camera on and plug it in, then open the **Camera** tab and click
    **Connect**.
 
@@ -74,7 +77,7 @@ The **first-generation Lytro** (the "stick" camera, model F01). Support for the
 second Lytro camera, the **Illum**, is planned for when we can get hold of one to
 test with.
 
-Windows only for now; Mac and Linux are planned later.
+Made for Windows. Linux and macOS support is new and not yet tested on a real camera.
 
 ## Learn more
 

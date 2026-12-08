@@ -324,6 +324,17 @@ def test_safety_applies_over_usb():
     raise AssertionError("rfical must be blocked")
 
 
+def test_macos_usb_says_use_wifi():
+    real = sys.platform
+    sys.platform = "darwin"
+    try:
+        U.open_backend()
+        assert False, "should raise"
+    except ConnectionError as e:
+        assert "Wi-Fi" in str(e) and "macOS" in str(e)
+    finally:
+        sys.platform = real
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
