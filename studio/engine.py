@@ -92,6 +92,28 @@ def shift_bilinear(img, dy, dx):
     return (a * (1 - fy) * (1 - fx) + b * (1 - fy) * fx + c * fy * (1 - fx) + d * fy * fx)
 
 
+def _even_tap(img, f, axis):
+    """3-tap blur adding variance 0.25 - f(1-f) along `axis`, so a bilinear shift
+    with fractional part f plus this always smooths by the same amount."""
+    v = 0.25 - f * (1 - f)
+    if v <= 1e-6:
+        return img
+    return (1 - v) * img + 0.5 * v * (np.roll(img, 1, axis) + np.roll(img, -1, axis))
+
+
+def shift_even(img, dy, dx):
+    """shift_bilinear with the same smoothing at every shift.
+
+    Bilinear resampling blurs by f(1-f) (f = fractional part), so integer and
+    half-integer refocus slopes keep the views sharper than the slopes between
+    them. Sharpness measures then snap to multiples of 0.5 (0 above all). Use
+    this for measuring focus, not for display.
+    """
+    out = shift_bilinear(img, dy, dx)
+    out = _even_tap(out, dy - np.floor(dy), 0)
+    return _even_tap(out, dx - np.floor(dx), 1)
+
+
 def despeckle(img, k=4.0):
     """Clamp isolated hot/cold pixels to the 3x3 median (per channel)."""
     H, W = img.shape[:2]
@@ -448,8 +470,10 @@ class LightField:
         return w
 
     # -- rendering -----------------------------------------------------
-    def render_linear(self, view: View):
-        """Fast 1x render (rectified views, fractional shifts)."""
+    def render_linear(self, view: View, even=False):
+        """Fast 1x render (rectified views, fractional shifts). `even`: the same
+        resampling blur at every slope (shift_even), for measuring focus."""
+        shift = shift_even if even else shift_bilinear
         w = self._view_weights(view)
         acc = np.zeros(self.R.shape[2:], np.float32)
         tot = 0.0
@@ -457,7 +481,7 @@ class LightField:
             for b in range(self.S):
                 if w[a, b] <= 0:
                     continue
-                acc += w[a, b] * shift_bilinear(self.R[a, b], view.slope * self.px * (a - self.c),
+                acc += w[a, b] * shift(self.R[a, b], view.slope * self.px * (a - self.c),
                                                 view.slope * self.px * (b - self.c))
                 tot += w[a, b]
         return acc / max(tot, 1e-9)
@@ -529,9 +553,12 @@ class LightField:
             for a in range(self.S):
                 for b in range(self.S):
                     if np.hypot(a - self.c, b - self.c) <= self.c + 0.5:
-                        acc += shift_bilinear(crop[a, b], s * self.px * (a - self.c),
+                        acc += shift_even(crop[a, b], s * self.px * (a - self.c),
                                               s * self.px * (b - self.c))
-            sh = _sharpness(acc)
+            # Smooth before measuring: a fractional shift blurs the views a little and
+            # a zero shift doesn't, so raw detail makes slope 0 look sharpest
+            # everywhere (seen on macro shots: 0.00 at every point).
+            sh = _sharpness(_blur(acc, 3, 2))
             scores.append(sh[max(0, cy - win):cy + win, max(0, cx - win):cx + win].mean())
         scores = np.array(scores)
         k = int(np.argmax(scores))
@@ -555,8 +582,8 @@ class LightField:
         slopes = np.linspace(lo, hi, steps)
         sc = []
         for s in slopes:
-            g = self.render_linear(View(slope=float(s), aperture=99.0)).mean(-1)
-            g = _box(g, 3)
+            g = self.render_linear(View(slope=float(s), aperture=99.0), even=True).mean(-1)
+            g = _blur(g, 3, 2)          # see focus_search: one box pass still favours slope 0
             sc.append(float((_sharpness(g) * wgt).sum() / wgt.sum()))
         sc = np.array(sc)
         k = int(np.argmax(sc))

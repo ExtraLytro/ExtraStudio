@@ -267,6 +267,29 @@ def test_refocus_finds_plane():
     assert abs(s - 0.5) < 0.2, s
 
 
+def test_refocus_not_pulled_to_zero_by_sharp_views():
+    """Real views are sharp (no resampling), so a zero shift keeps them sharper
+    than any fractional shift. That made focus_at return 0 on macro shots."""
+    from extralytro.decode import GridSpec
+    from extralytro import pipeline
+    S, H, W, up, true_slope = 5, 48, 48, 4, 0.75
+    rng = np.random.default_rng(3)
+    fine = np.repeat(rng.random(((H + 24) * up, (W + 24) * up)).astype(np.float32)[..., None], 3, -1)
+    c = (S - 1) // 2
+    L = np.zeros((S, S, H, W, 3), np.float32)
+    for a in range(S):
+        for b in range(S):
+            dy, dx = (int(round(-true_slope * (a - c) * up)), int(round(-true_slope * (b - c) * up)))
+            v = np.roll(fine, (dy, dx), (0, 1))
+            v = v.reshape(H + 24, up, W + 24, up, 3).mean((1, 3))     # sensor pixels: no resampling blur
+            L[a, b] = v[12:12 + H, 12:12 + W] + rng.normal(0, 0.02, (H, W, 3))
+    grid = GridSpec(pitch=10.0, oy=5, ox=5, ny=H, nx=W, samples=S)
+    lf = engine.LightField(pipeline.Capture(L=L, grid=grid, calib=None, color=None))
+    s = lf.focus_at(H // 2, W // 2, win=12)
+    assert abs(s - true_slope) < 0.2, s
+    assert abs(lf.autofocus() - true_slope) < 0.2
+
+
 def test_hq_and_exports():
     lf = _synthetic_lf()
     v, e = engine.View(slope=0.5, aperture=9), engine.Edits()

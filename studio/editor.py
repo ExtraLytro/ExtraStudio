@@ -57,7 +57,7 @@ class FlatSource:
         lo, hi = engine.SLOPE_RANGE
         return int(round((slope - lo) / (hi - lo) * (n - 1))) if n > 1 else 0
 
-    def render_linear(self, view):
+    def render_linear(self, view, even=False):
         return self.frames[max(0, min(len(self.frames) - 1, self._idx(view.slope)))]
 
     def develop(self, img, edits=None, seed=0):

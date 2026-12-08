@@ -292,8 +292,10 @@ Whether this PC's USB port charges the awake camera is not yet measured. Studio 
   says so; at connect it doesn't pause idle power-off if the battery is already low;
 - shows "on USB but draining" when Vbus is present but the current is negative.
 Tested offline (fake camera + offscreen Camera tab); not yet seen on the camera.
-To do when it's charged: read `rfibat` a few times, awake on USB, to see whether
-the current is positive.
+**Measured 2026-12-07:** awake on this PC's USB at 100%, `rfibat` read six times
+over 2 minutes showed +0.13 → +0.11 A (charging, tapering), 4.20 V, 29 → 31 °C.
+So this port does charge the awake camera; the guard matters for weaker ports
+and hubs.
 
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
@@ -378,6 +380,19 @@ Planned features, in order:
      single photos look the same apart from cleaner flat areas. `dff`
      confidence is now 1 + that trust (depth_map uses it the same way). Focus is put back clamped (728, not
      the camera's own 821); the camera re-sets it in the viewfinder anyway.
+     **Fixed: click-to-focus said 0.00 everywhere on the macro shots
+     (2026-12-07).** Bilinear resampling blurs a view by f(1-f) of its
+     fractional shift, so slopes that shift the views by whole or half pixels
+     (0 above all) kept them sharper than any slope between: focus_at and
+     autofocus snapped to multiples of 0.5. They now measure on renders where
+     every view gets the same total smoothing (`engine.shift_even`, a 3-tap
+     top-up to variance 0.25), plus a little more blur against noise. On
+     synthetic planes they land within 0.06 of the true slope (was 0 / 0.5 /
+     1.0); on the macro shots points now differ (frog +0.2..+0.7, printer
+     -0.45..-1.5) and autofocus moved off 0. Display renders are unchanged.
+     The all-in-focus focal stack still uses plain bilinear frames (its slice
+     medians absorb most of it); measuring on even frames would double its
+     render time.
      **Wi-Fi transfers dropped twice** right after shooting: a 1 MB read timed
      out, the client fell back to 64 KB reads, then the camera closed the
      connection (with the idle timeout paused too); reconnecting and

@@ -312,10 +312,12 @@ class FocusMergeLightField(LightField):
         return View(slope=view.slope - float(self.offsets[i]), aperture=view.aperture,
                     u=view.u, v=view.v)
 
-    def render_linear(self, view: View):
+    def render_linear(self, view: View, even=False):
         out = None
         for i, w in self._mix(view.slope):
-            img = self.members[i].render_linear(self._member_view(i, view)) * w
+            mv = self._member_view(i, view)
+            img = (self.members[i].render_linear(mv, even=True) if even
+                   else self.members[i].render_linear(mv)) * w
             out = img if out is None else out + img
         return out
 
