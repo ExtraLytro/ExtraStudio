@@ -20,6 +20,11 @@ How the console commands behave (all verified):
     every value form, and `rfisetsettingex int` on a bool key ADDS a second,
     int-typed entry with the same name (RAM only until the next save; it was
     cleaned up). So every write goes through _set() below and nothing else.
+  * write ExposureCompensation: `rfievcomp <value>` only. A settings write
+    changes the DB but auto exposure reads it only at startup, so it did
+    nothing (2026-12-08: auto, -1 and +1 gave the same 1/60 s ISO 1276).
+    `rfievcomp` saves the setting AND hands it to auto exposure (RfiIq.c; see
+    FINDINGS.md). Its unit is about 2 real stops: see EV_PER_CAMERA_UNIT.
   * The settings are saved to flash when the camera changes UI mode (e.g.
     `rfiusb 0/1`), not on each write. `rfiresetsetting` does not trigger a save.
 
@@ -49,6 +54,11 @@ ISO_MIN, ISO_MAX = 50, 3200
 # nothing offers or counts on them.
 ISO_REAL_MAX = 794
 EV_MIN, EV_MAX = -2.0, 2.0
+# Studio's EV is real stops; the camera's compensation unit is bigger. Measured
+# 2026-12-08 (USB, bright scene, 0 = 1/60 s ISO 1276), camera value -> stops:
+# -1/3 -> -0.74, -0.5 -> -0.88, -1 -> -1.96, -2 -> -3.02, +1 -> +1.77 (ISO hit
+# 3200). So Studio's +-2 EV is sent as +-1.
+EV_PER_CAMERA_UNIT = 2.0
 
 SHUTTER_STOPS = [1 / 250, 1 / 200, 1 / 160, 1 / 125, 1 / 100, 1 / 80, 1 / 60, 1 / 50,
                  1 / 40, 1 / 30, 1 / 25, 1 / 20, 1 / 15, 1 / 13, 1 / 10, 1 / 8, 1 / 6,
@@ -103,7 +113,7 @@ class Exposure:
         self.validate()
         out = {
             "EnableManualControls": self.manual,
-            "ExposureCompensation": 0.0 if self.manual else float(self.ev),
+            "ExposureCompensation": 0.0 if self.manual else float(self.ev) / EV_PER_CAMERA_UNIT,
             "NDFilterManualOverrideEnabled": self.nd != ND_AUTO,
             "NDFilterManualEngaged": self.nd == ND_IN,
         }
@@ -209,12 +219,15 @@ def get(cam, key: str):
 
 def _set(cam, key: str, value):
     kind = KEYS[key]                       # KeyError for anything not allowlisted
-    if kind == "bool":
+    done = "successfully"
+    if key == "ExposureCompensation":
+        cmd, done = f"rfievcomp {float(value):.6f}", "Set exposure compensation"
+    elif kind == "bool":
         cmd = f"rfisetsetting bool {key} {1 if value else 0}"
     else:
         cmd = f"rfisetsettingex float {key} {float(value):.6f}"
     out = _sh(cam, cmd)
-    if "successfully" not in out:
+    if done not in out:
         raise RuntimeError(f"camera refused {cmd!r}: {out.strip()[-120:]!r}")
     back = get(cam, key)
     ok = back == bool(value) if kind == "bool" else abs(back - float(value)) <= 1e-4 * max(1, abs(value))

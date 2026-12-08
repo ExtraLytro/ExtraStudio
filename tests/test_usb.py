@@ -35,6 +35,8 @@ class FakeBackend:
         self.flash_history = []
         self.asleep = asleep      # an idle viewfinder eats the first shutter press
         self.shots = []           # settings in force for each capture
+        self.live_ev = 0.0        # compensation auto exposure really uses
+        self.shot_ev = []         # live_ev at each capture
         self.auto_meter = (16607.66, 15.88)   # what auto exposure picks (us, gain)
         self.auto_nd = False
         self.lens_zoom, self.lens_focus = 973, 617
@@ -84,6 +86,12 @@ class FakeBackend:
                 self.flash = dict(self.settings)
                 self.flash_history.append(dict(self.flash))
                 self._queue("ok\r\nMON> ")
+            elif cmd.startswith("rfievcomp "):
+                # saves the setting AND hands it to auto exposure (RfiIq.c);
+                # a plain settings write only takes effect after a reboot
+                v = float(cmd.split()[1])
+                self.settings["ExposureCompensation"] = self.live_ev = v
+                self._queue(f"Set exposure compensation to {v:.2f}\r\nMON> ")
             elif cmd.startswith(("rfigetsetting ", "rfisetsetting", "rfiresetsetting")):
                 self._queue(self._setting_cmd(cmd) + "\r\nMON> ")
             elif cmd == "rficapture":
@@ -93,6 +101,7 @@ class FakeBackend:
                                 "BOOT: Entering main view mode\r\n")
                 else:
                     self.shots.append(dict(self.settings))
+                    self.shot_ev.append(self.live_ev)
                     self.shot_focus.append(self.lens_focus)
                     st = self.settings
                     if st["EnableManualControls"]:
@@ -135,6 +144,8 @@ class FakeBackend:
             return "Setting set successfully"
         if w[0] == "rfisetsettingex" and w[1] == "float":
             assert isinstance(self.settings[w[2]], float)
+            # on the real camera this write never reaches auto exposure
+            assert w[2] != "ExposureCompensation", "use rfievcomp for compensation"
             self.settings[w[2]] = float(w[3])
             return "Setting set successfully"
         if w[0] == "rfisetsettingex" and w[1] == "bool":

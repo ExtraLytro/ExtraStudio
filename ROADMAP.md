@@ -53,11 +53,55 @@ commands are blocked or flagged, e.g. `rfical`, `lsccal`, `rfimcusetserno`,
 `gpioset`, `shmoo`, the erase commands, and `cmdex` / `!script`, which would run
 commands later without the safety check. Studio's console can't override a block.
 
+**Verified 2026-12-08 (USB, 103PHOTO/IMG_0004-0013, test shots):**
+- **Photo dates:** the clock was 27 s off (no sync needed) and IMG_0004's `.TXT`
+  says 2026-12-08T06:42:34Z, today.
+- **Auto-rotate:** upside down (USB port up) reads gravity on -y and shows
+  upright at 180. Sideways (+x) came out upside down at 90, so the 90/270 in
+  `lfp_meta.rotation_from_accel` were swapped; +x is now 270. Checked through
+  the Camera tab's own jobs (`job_bracket` + `job_import`): the sideways frames
+  103PHOTO/IMG_0017-0019 show upright in the Library.
+- **Auto bracket follows compensation** (after the `rfievcomp` fix): Auto -1 EV,
+  3 frames, 1 EV step → the metering frame 1/60 s ISO 698 (plain auto: ISO
+  1276), then 1/121 s and 1/30 s at ISO 698; no journal left, settings restored.
+
+**Bug found 2026-12-08: the Library mixes up photos when the camera reuses a
+name.** Items are keyed only by `<folder>_<stem>`, and the camera hands out
+`IMG_xxxx` numbers again after photos are deleted. Importing today's
+103PHOTO/IMG_0004-0005 into the existing items from 2026-12-07 kept the old RAW
+and previews (`fetch` skips files of the expected size, and every RAW is the
+same size) but overwrote `.TXT`/`.JPG`/`.INF`. Repaired by hand: the original
+`.TXT` (and IMG_0004's `.JPG`/`.INF`) came back from the copies in
+`103PHOTO_IMG_0004_FOCUS`, matched by RAW sha1 and capture time; IMG_0005 has
+no `.JPG`/`.INF` now. The same key also makes the Camera tab show reused names
+as "in library", and `verified_locally` (delete from camera) compares sizes
+against the wrong item.
+
+**Fixed 2026-12-08** (`studio/library.py`, `studio/camera_tab.py`,
+`tests/test_library.py`): the first photo with a camera name keeps
+`<folder>_<stem>`; a different later one gets `<folder>_<stem>~<capture time>`
+(e.g. `103PHOTO_IMG_0004~20261208T064234`).
+- Import reads the camera's `.TXT` first and reuses an item only if its `.TXT`
+  is byte-identical (so an interrupted import resumes), else makes a new one.
+  "Import from a folder" does the same with the folder's `.TXT`.
+- "In library" (`Library.holding`) means every file at the camera's size in one
+  of that name's items. Delete needs that AND the camera's `.TXT` byte-identical
+  to the library copy.
+- `find()` returns the most recently imported item for a name (dark-frame
+  pairing). Photos record their dark frame's folder (`dark_dir`).
+- Merges (`_FOCUS`, `_HDR`) are named after their reference item's folder, so
+  merging a reused name can't replace the older merge (which, as here, may hold
+  the only copies of the older frames).
+- Verified on the camera: the 11 reused names (IMG_0004-0014) were imported into
+  new `~` items, and IMG_0015-0016 into plain ones. Every photo-specific file of
+  the older items stayed byte-identical; the only changes were 2 `.INF` files the
+  camera had rewritten, their `item.json`, and new `.STK` files. 19/19 camera photos
+  now have an item whose `.TXT` matches the camera's byte for byte. Note: the
+  camera adds `.STK` and rewrites `.INF` after a shot (in the viewfinder), so a
+  photo imported before that shows as "not imported" until it's imported again,
+  which only fetches those files.
+
 Still to verify on the camera:
-- **Auto-rotate for portrait shots.** No sideways photo exists yet. Take one held
-  sideways and open it; if it comes out upside down, swap the 90/270 in
-  `extralytro/lfp_meta.py: rotation_from_accel`.
-- **New photos dated correctly** after the clock sync (Info tab should show today).
 - **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
 - **`.STK` after a USB shot: explained.** The camera builds `.STK` (its 12-slice
   refocus preview) in the background only while it is in the viewfinder: the
@@ -178,9 +222,19 @@ flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
 - Not verified: **over Wi-Fi** (same code; the shot-started check and re-press
   are USB-only because the capture log is only verified there, and Wi-Fi waits
   up to 5 s for the capture to finish before restoring);
-  **EV compensation's effect**: the -1 EV test was in a dark room where auto
-  exposure was already at its limit (1/16 s, ISO 3200), and where the `.TXT`
-  records the bias is unknown.
+  **EV compensation does nothing as written (found 2026-12-08).** Writing
+  `ExposureCompensation` with `rfisetsettingex` changes the setting but not the
+  shot: auto, -1 and +1 EV in a bright scene all came out 1/60 s ISO 1276 with
+  equally bright JPGs. The firmware only reads that setting at startup.
+  `rfievcomp <ev>` saves it AND hands it to auto exposure at once (RfiIq.c, see
+  FINDINGS.md), and works: measured against 0 (1/60 s ISO 1276), -1/3 → -0.74
+  stops, -0.5 → -0.88, -1 → -1.96, -2 → -3.02, +1 → +1.77 (stopped by ISO 3200).
+  So one camera "EV" is roughly 1.5-2 real stops here. The `.TXT` doesn't record
+  it (no field changed except white balance). **Fixed:** `shooting._set` now
+  sets and restores compensation with `rfievcomp`, and Studio's EV (real stops)
+  is halved for the camera (`EV_PER_CAMERA_UNIT`). Verified through
+  `capture()`, same scene: auto 1/60 s ISO 1276, -1 EV → ISO 698 (-0.87 stops),
+  +1 EV → ISO 2433 (+0.93 stops); all six settings back to their originals.
 - Seen once: right after an in-app USB shot + import, the next listing failed
   with `[Errno 121] SCSI pass-through failed` (Windows timeout, camera busy);
   "Refresh list" worked straight after. USB reads now retry twice on errno 121;

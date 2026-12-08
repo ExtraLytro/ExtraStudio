@@ -36,7 +36,7 @@ MEANING = {
     "LogWarnings": "Write warnings to the camera log",
     "SensorGainManualValue": "Manual-mode sensor gain; ISO = 50 × gain (measured)",
     "ExposureManualValue": "Manual-mode shutter time in seconds (measured)",
-    "ExposureCompensation": "Exposure compensation (EV) for auto exposure (measured)",
+    "ExposureCompensation": "Exposure compensation for auto exposure; 1 = about 2 stops; only rfievcomp applies it at once (measured)",
     "NDFilterManualOverrideEnabled": "ND filter forced by hand instead of auto (measured)",
     "NDFilterManualEngaged": "With the override on: ND filter in (true) or out (measured)",
     "EnableBipos": "Factory option (BIPOS calibration; name only)",

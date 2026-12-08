@@ -219,8 +219,9 @@ def test_rotation_from_accel():
     from extralytro.lfp_meta import rotation_from_accel
     assert rotation_from_accel(0.02, 0.95, 0.03) == 0      # level (real F01 data)
     assert rotation_from_accel(0.04, 0.38, 0.85) == 0      # pointing down (real)
-    assert rotation_from_accel(0.0, -0.95, 0.1) == 180
-    assert rotation_from_accel(0.95, 0.05, 0.1) in (90, 270)
+    assert rotation_from_accel(0.02, -1.06, -0.06) == 180  # USB port up (real)
+    assert rotation_from_accel(1.05, -0.05, -0.09) == 270  # sideways (real, 2026-12-08)
+    assert rotation_from_accel(-0.95, 0.05, 0.1) == 90
 
 
 def test_capture_info():
