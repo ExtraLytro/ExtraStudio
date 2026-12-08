@@ -567,7 +567,19 @@ Nice to have:
   settings (23 SETTINGS, 11 USER, 7 STATE). The one flag is a stray RAM-only
   duplicate `EnableManualControls: 0` (an int; the real entry is the bool in
   USER.TXT). The files are clean, so it should go at the next reboot.
-- A status message on the camera's screen via Lua `rfi.layer.*`.
+- ~~A status message on the camera's screen via Lua `rfi.layer.*`.~~ **Not
+  possible on stock firmware 1.0a208 (checked 2026-12-07).** The text API
+  exists (`rfi.layer.new/size/fill/hline/text2/show/hide/free`, used by the
+  firmware's own script menu `menu.lua`), but it is only bound in the GUI Lua
+  state that `rfiluagui` starts; `rfilua3` (what Studio uses) has no
+  `rfi.layer`. `rfiluagui` asks the current UI mode to run Lua through its
+  mode command callback (table slot +0x34, command 0, `RfiUiMode.c`
+  0x80076850); on hardware it answered "Current mode does not support Lua" on
+  the USB screen and in the viewfinder. Statically, of the ~60 UI mode tables
+  passed to the mode switch (0x80076a84), none handles command 0: the only
+  real callback is the USB-connected mode's, and it only handles command 1,
+  which **enters firmware-update mode** (0x8005954c) — never send that. So
+  on-camera text needs custom firmware (a mode that accepts command 0).
 - Remote button presses via `rfi.input.btn`.
 
 ## From the research roadmap (`F:\ExtraLytro\ROADMAP.md`)
