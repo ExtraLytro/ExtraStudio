@@ -11,7 +11,7 @@ plug the camera in, copy your photos off, and refocus them after the fact, just 
 the camera promised.
 
 <p align="center">
-  <img src="docs/images/refocus-cat.gif" width="420" alt="A Lytro photo of a cat being refocused after the shot, from blurry to sharp and back">
+  <img src="docs/images/refocus-cat.gif" width="420" alt="A Lytro photo of a cat looking up at the camera, refocused after the shot from blurry to sharp and back">
   <br><sub>One Lytro photo, refocused after the shot in ExtraStudio.</sub>
 </p>
 
@@ -31,7 +31,7 @@ camera, including the calibration files that are unique to your unit.
 Change the depth of field, shift the viewpoint slightly, or make everything sharp
 at once.
 
-<img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a photo of a cat with focus, aperture and viewpoint sliders beside it">
+<img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
 **Make them look better.** AI upscaling doubles the resolution while keeping
 refocus working. Colour, exposure, contrast and the usual adjustments are all
