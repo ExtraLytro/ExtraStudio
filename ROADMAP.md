@@ -711,17 +711,50 @@ the emulator gets (up to the mutex, before the media id is used).
 **Sent to the camera 2026-12-07 over USB: `sdread 0 1` printed nothing.** No
 sector dump, no "FsMediaOpen failed", nothing in the console afterwards
 either. The camera was fine afterwards (battery, `dir I:\DCIM`, console all
-normal). Possible reasons: its output goes to the physical UART rather than
-the buffer `read_uart` drains, or media id 5 isn't present and it fails
-silently. The call leaks its 4 KB buffer and handle (no `FsMediaClose`) until
-the next reboot. Selectors 1 and 2 (`sdread 0 1 1` / `0 1 2`) weren't tried:
-the trace doesn't reach the point where the id matters, so they aren't
-known to be as harmless. Next step is static: follow `FsMediaRead` and the
-dump routine to see where the bytes are printed, before sending anything
-else. First test: `sdread 0 1` (sector 0,
-one sector) over USB. Even if it works, 8 GB as console text is days of
-transfer, so the realistic first goal is the boot area and the partition
-table, not the whole chip.
+normal).
+
+**Where the output goes (2026-12-07): not the explanation.** The sector bytes
+print through the dump helper 0x807e9f7c with `fprintf` on newlib's
+`stdout`, while the errors use `LogPrintf`. The guess was that `stdout`
+doesn't reach Studio. **Disproved on the camera:** `dump c 2147487744 16`
+(same helper, same `stdout`) came back over USB at once (`0x00001000: 00 00
+… ................` and the prompt; the bytes match the image). So both
+print paths reach the console.
+
+Every way out of the reader prints: open failure → "FsMediaOpen failed",
+read failure → "FsMediaRead failed" + "FAILURE !!!", success → the hex dump;
+the flagged second path (byte 0x808143e4 == 1, reads all sectors in one call)
+is the same. The only silent exit is a sector count of 0, and the count was 1.
+And `sdread` never printed its prompt: the USB shell got only the echoed
+line break and then nothing for 3 s (`ver` prints only a line break and
+`\DCIM>` over USB,
+so the console itself was normal afterwards). So `sdread 0 1` hadn't finished ~8 s
+after it was sent.
+
+**`txt` (2026-12-07, after the `sdread`): nothing is stuck.** The ThreadX
+table shows 73 threads and none waiting on a mutex or semaphore; USB
+commands run on `RfiUsbMonitor`, which was ready (it was running `txt`). So
+`sdread` did finish later. Its output was most likely thrown away:
+`LytroUSBClient.unlock()` drops whatever is buffered on the console (meant
+for the boot log), and the next check for late output ran right after an
+unlock. Best reading: the SD driver's open or read on port 0 took a long time
+(card-init timeouts on an empty or idle port would do it), then printed an
+error or the dump after nobody was listening. To find out, send it again with
+one connection kept open and the console polled for a minute or two, without
+unlocking in between.
+
+What the media ids are: `0x803f19cc` maps id → driver open stub. **Id 5 is
+the SD/MMC driver (`Os/Fs/Media/Sd/Fx_sd.c`, FUN_80399998 with port 0), id
+20 the same driver with port 1, id 12 another driver (0x8039ac8c), id 0 "no
+media".** The SD open first sets a hardware clock (`Os/Cgu/Cgu.c`). The eMMC
+is on one of the SD ports. Opening the port the filesystem already uses may
+re-initialise the card under the mounted volumes; port 0 being slow hints
+that `sdread … 1` (port 1) is the eMMC, so it stays untried (selector 1 → id 20 is port 1;
+selector 2 → id 12). When it finishes, the reader closes the media (FUN_80388838, `fx_mc.c`)
+and frees both buffers. Even with its output
+visible, 8 GB as hex text would be days of transfer: the realistic goal for
+`sdread` is the boot area and partition table, and a RAM module writing
+sectors to a file is the route to a full image.
 
 ## Platforms and license
 
