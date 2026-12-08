@@ -33,7 +33,9 @@ from . import darkframe, hotpixel, lfp_meta, rawfmt
 
 CLIP = 0.92          # normalised level treated as (near) clipped
 DARK = 0.015         # below this a value is mostly noise
-GRID_METHOD = "fold"  # calib_refine method behind a .GRID.json sidecar
+# calib_refine method behind a .GRID.json sidecar; "fold" sidecars predate the
+# pupil-magnified pitch (lfp_meta.CameraCalib.pupil_mag), so their origin is off
+GRID_METHOD = "fold-pupil"
 
 
 def load_bayer(raw_path, txt_path):

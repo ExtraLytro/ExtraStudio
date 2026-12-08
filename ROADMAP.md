@@ -261,12 +261,27 @@ ambiguous.
 - Cached light fields carry a decoder version (`pipeline.DECODE_VERSION = 2`)
   and are rebuilt on next open; cached AI upscales of the old decode are deleted
   then (re-run "Upscale" if you used it). HDR `.GRID.json` sidecars now record
-  `"method": "fold"`; older ones are ignored.
+  `"method": "fold"`; older ones are ignored (now `"fold-pupil"`, see below).
 - Residual across the frame, fitted per photo from 3×3 folds (64 photos):
   x scale +0.20 px per 1000 px (std 0.09), y scale ≈ 0 (std 0.13), rotation
-  ≈ 0.08 mrad — at most ~0.3 px at the frame edge. The per-photo estimate is as
-  noisy as the effect, so it is **not** corrected; a per-camera fit from many
-  photos (or the camera's own white image in the backup) could do it later.
+  ≈ 0.08 mrad.
+- **Fixed (2026-12-07): the lenslet pitch is magnified by the exit pupil.** The
+  lenslet images are projections of the exit pupil through the MLA, which sits
+  `mla.sensorOffset.z` = 25 µm above the sensor, so their spacing is the lens
+  pitch × (1 + z / `lens.exitPupilOffset.z`), both in every photo's metadata.
+  This reproduces the factory `MLACALIBRATION.TXT` x step at every zoom/focus
+  position to 0.05 per mille (9.9996–10.008 px for pupils from infinity to
+  29 mm). Refitting 97 frames: the x scale residual went from +0.27 ± 0.21 to
+  +0.01 ± 0.10 px per 1000 px (it had correlated 0.87 with the predicted
+  magnification); y went from +0.09 ± 0.26 to −0.16 ± 0.15 and no longer
+  follows the magnification. The constant −0.16 is the metadata y scale
+  (1.0003) being slightly high on this camera, ≤ 0.26 px at the frame edge;
+  not corrected (one camera, nothing in the metadata predicts it).
+  The earlier "≤ 0.3 px" understated it for close focus: at magnification
+  0.84 per mille the grid was off by ~2.7 px from left to right edge. On
+  real photos the brightest view drifted 1.8–2.2 views between the left and
+  right edges of close-focus shots; now 0.25–0.4. `DECODE_VERSION` 5 rebuilds
+  cached light fields; HDR grid sidecars from before are refined afresh.
 - Not checked: other cameras' metadata offsets (only one camera in the library).
 - HDR thumbnails are now rotated like the editor shows them (they were sideways
   for photos held in portrait).
@@ -279,8 +294,9 @@ ambiguous.
   (+2.67 / −0.14 from photos).
 - `T1CALIB\MLACALIBRATION.TXT` has the factory grid per zoom/focus position (disc
   origin, step vectors, rotation, scale). x step is 9.9996–10.008 px depending on
-  focus, which matches the small x-scale residual above; a per-photo lookup could
-  correct it later.
+  focus; the pupil magnification above reproduces it from the photo's own
+  metadata, so no lookup is needed. (Its y step is ~0.2 % larger than hex ×
+  scale and doesn't match the photos; its convention is unclear.)
 - **Flat-fielding with the white image does NOT work** for these photos: its lenslet
   discs fall off much faster than the photos' (only one white image is on the
   camera, presumably for one zoom/focus), so dividing by it made the outer views
@@ -406,9 +422,10 @@ Planned features, in order:
      synthetic planes they land within 0.06 of the true slope (was 0 / 0.5 /
      1.0); on the macro shots points now differ (frog +0.2..+0.7, printer
      -0.45..-1.5) and autofocus moved off 0. Display renders are unchanged.
-     The all-in-focus focal stack still uses plain bilinear frames (its slice
-     medians absorb most of it); measuring on even frames would double its
-     render time.
+     The all-in-focus focal stack still uses plain bilinear frames: measured on
+     two photos (17 slices), even frames moved the confident depth picks by a
+     median 0.036 slope (p90 ~0.1, a fifth of a slice) with no clear loss of
+     clustering, for twice the render time (2.5 -> 5.4 s). Not worth it.
      **Wi-Fi transfers dropped twice** right after shooting: a 1 MB read timed
      out, the client fell back to 64 KB reads, then the camera closed the
      connection (with the idle timeout paused too); reconnecting and

@@ -44,6 +44,12 @@ class CameraCalib:
     bayer: str              # e.g. "bggr"
     width: int
     height: int
+    # The lenslet images are projections of the exit pupil through the MLA,
+    # which sits sensorOffset.z (25 um) above the sensor, so their spacing is
+    # the lens pitch magnified by 1 + z / exitPupilOffset.z (0.02-0.08 %
+    # across zoom and focus). Matches the factory MLACALIBRATION step to
+    # 0.05 per mille and the scale residual measured on 96 frames.
+    pupil_mag: float = 0.0
 
     @property
     def pitch_px(self) -> float:
@@ -60,7 +66,7 @@ class CameraCalib:
         the sensor offset about the image centre and is good to ~1 microlens
         (refine against the lenslet grid for sub-pixel depth work).
         """
-        px = self.pitch_px * self.scale_x
+        px = self.pitch_px * self.scale_x * (1.0 + self.pupil_mag)
         row = px * (_SQRT3_2 if self.is_hex else 1.0) * (self.scale_y / self.scale_x)
         cx = self.width / 2.0 + self.offset_x / self.pixel_pitch
         cy = self.height / 2.0 + self.offset_y / self.pixel_pitch
@@ -85,6 +91,10 @@ def parse(meta_txt_path: str) -> CameraCalib:
     sc = mla.get("scaleFactor", {"x": 1.0, "y": 1.0})
     off = mla.get("sensorOffset", {"x": 0.0, "y": 0.0})
     mosaic = sensor.get("mosaic", {})
+    z = float(off.get("z", 0.0) or 0.0)
+    epd = float(dev.get("lens", {}).get("exitPupilOffset", {}).get("z", 0.0) or 0.0)
+    # infinite pupil distance (the factory table's 1e4 m) means no magnification
+    mag = z / epd if z > 0 and 0 < epd < 1e3 else 0.0
     # Bayer: "upperLeftPixel" names the (0,0) colour; map to a 4-char pattern.
     ulp = str(mosaic.get("upperLeftPixel", "b")).lower()
     bayer = {"b": "bggr", "r": "rggb", "gr": "grbg", "gb": "gbrg"}.get(ulp, "bggr")
@@ -101,6 +111,7 @@ def parse(meta_txt_path: str) -> CameraCalib:
         tiling=str(mla.get("tiling", "hexUniformRowMajor")),
         bayer=bayer,
         width=w, height=h,
+        pupil_mag=mag,
     )
 
 

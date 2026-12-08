@@ -21,7 +21,8 @@ from . import color as _color
 # (studio engine) are rebuilt. 2: grid origin from calib_refine's folding method.
 # 3: clipped highlights neutralised before slicing (no magenta lamps/windows).
 # 4: factory hot pixels repaired (extralytro.hotpixel) when the camera's map is known.
-DECODE_VERSION = 4
+# 5: lenslet pitch magnified by the exit-pupil projection (lfp_meta pupil_mag).
+DECODE_VERSION = 5
 
 
 def find_txt(raw_path: str):
