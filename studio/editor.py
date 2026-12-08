@@ -174,7 +174,7 @@ class Editor(QWidget):
         f.addRow("Aperture (deep ↔ shallow)", self.s_aperture)
         f.addRow("Viewpoint ↕", self.s_u)
         f.addRow("Viewpoint ↔", self.s_v)
-        b_reset = QPushButton("Reset focus & viewpoint")
+        b_reset = QPushButton("Reset focus && viewpoint")
         b_reset.clicked.connect(self.reset_view)
         self.b_cam_focus = QPushButton("Auto-focus")
         self.b_cam_focus.clicked.connect(self.camera_focus)
@@ -221,7 +221,7 @@ class Editor(QWidget):
             s.setToolTip("Double-click the label to reset")
             self.adj[key] = s
             f.addRow(label, s)
-        self.chk_bw = QCheckBox("Black & white")
+        self.chk_bw = QCheckBox("Black && white")
         self.chk_bw.toggled.connect(lambda b: self._set_edit("bw", b))
         f.addRow(self.chk_bw)
         self.chk_match = QCheckBox("Match the camera's colours")
