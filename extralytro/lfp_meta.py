@@ -156,14 +156,16 @@ def rotation_from_accel(ax, ay, az):
     """Display rotation (degrees clockwise) from the accelerometer sample.
 
     Verified on a real F01: held level, gravity reads along +y (42 photos); pointed
-    up/down, z dominates (rotation undefined -> 0). The sideways (portrait) signs
-    follow the usual right-handed convention and are NOT yet confirmed on hardware.
+    up/down, z dominates (rotation undefined -> 0). Verified 2026-12-08: upside
+    down (USB port up) reads -y and needs 180; held sideways with gravity along
+    +x the picture needs 270 (the usual right-handed guess, 90, showed it upside
+    down), so -x needs 90.
     """
     if max(abs(ax), abs(ay)) < 0.5 * abs(az) or max(abs(ax), abs(ay)) < 0.35:
         return 0                                   # pointing up/down: keep as-is
     if abs(ay) >= abs(ax):
         return 0 if ay > 0 else 180
-    return 90 if ax > 0 else 270
+    return 270 if ax > 0 else 90
 
 
 def capture_info(meta_txt_path: str) -> dict:
