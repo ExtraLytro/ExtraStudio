@@ -2,7 +2,7 @@
 
 <img src="studio/assets/brand/github/extrastudio-banner.png" alt="ExtraStudio: the desktop studio for Lytro cameras">
 
-Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ZeddicusZull/ExtraLytroCompanion) (phone) and the [ExtraLytro](https://github.com/ZeddicusZull/ExtraLytro) research repo.
+Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ZeddicusZull/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ZeddicusZull/ExtraLytro) research repo.
 
 A desktop app for **first-generation Lytro** light-field cameras (the "stick" camera,
 model F01). Lytro is gone and Lytro Desktop no longer works; this replaces it and
