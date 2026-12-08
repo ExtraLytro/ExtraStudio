@@ -382,8 +382,11 @@ def bracket_meta(new, frames, when):
     return out
 
 
-def job_focus_bracket(cam, table, count, base, journal=None, macro=False, progress=None):
-    """Shoot a focus bracket at the current zoom; returns (new captures, frames)."""
+def job_focus_bracket(cam, table, count, base, journal=None, macro=False, dark=False,
+                      progress=None):
+    """Shoot a focus bracket at the current zoom; returns (new captures, frames,
+    zoom, dark frames as [(capture, photo key)]). With `dark`, a dark frame per
+    photo after the whole bracket (the shutter is closed, so focus doesn't matter)."""
     since = camops.folders(cam)[-1]
     before = {c.key for c in camops.list_captures(cam, since)}
     zoom = lens.state(cam)[0]
@@ -400,7 +403,7 @@ def job_focus_bracket(cam, table, count, base, journal=None, macro=False, progre
             break
         time.sleep(1.5)
     check_focus(cam, new, frames, progress)
-    return new, frames, zoom
+    return new, frames, zoom, (shoot_darks(cam, new, journal, progress) if dark else [])
 
 
 FOCUS_TOLERANCE = 6      # steps between the focus asked for and the one recorded
@@ -621,8 +624,9 @@ class CameraTab(QWidget):
             "and ISO with its shutter kept closed (no lens cap needed). Decoding then "
             "uses the real black level of that exposure, per colour channel, and "
             "repairs the extra hot pixels of long exposures. Worth it for long or "
-            "high-ISO shots in low light; doubles the shooting time. Exposure brackets "
-            "get one per frame, shot after the bracket (the HDR merge uses them).")
+            "high-ISO shots in low light; doubles the shooting time. Exposure and focus "
+            "brackets get one per frame, shot after the bracket (the merges use them); "
+            "a time-lapse gets one right after each frame.")
         self.chk_dark.setChecked(str(self.settings.value("shoot/dark", False)).lower()
                                  in ("true", "1"))
         self.chk_dark.toggled.connect(lambda on: self.settings.setValue("shoot/dark", on))
@@ -1251,7 +1255,7 @@ class CameraTab(QWidget):
             self._set_enabled(True)
 
         def done(res):
-            new, frames, zoom = res
+            new, frames, zoom, darks = res
             finish()
             steps = ", ".join(str(f["focus"]) for f in frames)
             self.say(f"Focus bracket at zoom {zoom}: {len(frames)} frames (focus {steps}) → "
@@ -1263,8 +1267,12 @@ class CameraTab(QWidget):
             if new and not meta:
                 self.say("Couldn't match the new photos to the bracket frames one-to-one, "
                          "so they're imported without focus-bracket labels.")
+            if darks:
+                self.say(f"  dark frames: {[d.stem for d, _ in darks]}")
+            for d, key in darks:
+                meta[d.key] = {"dark_of": key}        # "folder/stem"
             if new and self.chk_autoimport.isChecked():
-                self.import_caps(new, meta=meta)
+                self.import_caps(new + [d for d, _ in darks], meta=meta)
             self.refresh()
 
         def failed(msg):
@@ -1273,7 +1281,7 @@ class CameraTab(QWidget):
 
         self.session.submit(job_focus_bracket, self.lens_table, count, self.exposure(),
                             exposure_journal(self.serial), self.chk_macro.isChecked(),
-                            on_done=done, on_error=failed,
+                            self.chk_dark.isChecked(), on_done=done, on_error=failed,
                             on_progress=self._prog)
 
     # -- time-lapse ----------------------------------------------------
@@ -1294,11 +1302,16 @@ class CameraTab(QWidget):
         plain = not exp.manual and exp.ev == 0 and exp.nd == S.ND_AUTO
         self._tl_exposure = None if plain else exp
         self.tl = TL.Timelapse(self.tl_interval.currentData(), self.tl_count.value())
+        self._tl_dark = self.chk_dark.isChecked()
         if not self._awake:
             self.say("Note: the camera's idle power-off is on, so it may switch itself "
                      "off between frames (Keep the camera awake is off, or the battery is low).")
         self.say(f"Time-lapse started: {self.tl.describe()}, "
-                 f"{'auto exposure' if plain else exp.describe()}.")
+                 f"{'auto exposure' if plain else exp.describe()}"
+                 f"{', a dark frame after each frame' if self._tl_dark else ''}.")
+        if self._tl_dark and self.tl.interval < TL.DARK_MIN_INTERVAL:
+            self.say("Note: a frame with its dark frame takes longer than "
+                     f"{TL.interval_label(int(self.tl.interval))}, so frames will run late.")
         self.btn_tl.setText("Stop time-lapse")
         self._set_enabled(True)
         self.tl.begin()
@@ -1326,7 +1339,7 @@ class CameraTab(QWidget):
         tl.frame_started()
         self.tl_status.setText(f"Frame {tl.attempts + 1}{total}: shooting…")
         self.session.submit(TL.job_frame, self._tl_exposure, exposure_journal(self.serial),
-                            on_done=self._timelapse_frame, on_error=self._timelapse_failed,
+                            dark=self._tl_dark, on_done=self._timelapse_frame, on_error=self._timelapse_failed,
                             on_progress=lambda p: None)
 
     def _timelapse_frame(self, r):
@@ -1346,8 +1359,13 @@ class CameraTab(QWidget):
             index = tl.attempts
             self.say(f"Time-lapse frame {index + 1}: "
                      f"{', '.join(c.stem for c in new) or 'no new photo found'}")
+            darks = r.get("darks") or []
+            if darks:
+                self.say(f"  dark frame: {', '.join(d.stem for d, _ in darks)}")
             if new and self.chk_autoimport.isChecked():
-                self.import_caps(new, meta={c.key: tl.frame_meta(index) for c in new})
+                meta = {c.key: tl.frame_meta(index) for c in new}
+                meta.update({d.key: {"dark_of": key} for d, key in darks})
+                self.import_caps(new + [d for d, _ in darks], meta=meta)
             reason = tl.frame_done(len(new), None if new else "no new photo found")
             if reason and reason != "done":
                 self.say(f"Time-lapse: stopping, {reason}.")

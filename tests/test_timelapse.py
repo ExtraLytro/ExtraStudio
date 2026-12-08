@@ -95,8 +95,30 @@ def test_job_frame_checks_before_shooting():
         camops.battery_status = lambda cam: {"percent": 70.0}
         r = T.job_frame(object(), progress=print)
         assert r["new"] == ["IMG"] and shots == [1] and r["free"] == 4_000_000_000
+        assert r["darks"] == []
     finally:
         camera_tab.job_shoot, camops.battery_status, camops.storage_free = real
+
+
+def test_job_frame_dark_after_the_frame():
+    """With dark frames on, each frame gets its own, shot right after it; the
+    dark is returned apart from the frame so it isn't counted as one."""
+    from studio import camera_tab
+    from extralytro import camops
+    calls = []
+    real = (camera_tab.job_shoot, camera_tab.shoot_darks)
+    try:
+        camera_tab.job_shoot = lambda cam, exp, journal, progress=None: calls.append("shoot") or ["IMG1"]
+        camera_tab.shoot_darks = (lambda cam, photos, journal=None, progress=None:
+                                  calls.append(("dark", photos)) or [("DARK", "103PHOTO/IMG_0001")])
+        r = T.job_frame(object(), check=False, dark=True, progress=print)
+        assert calls == ["shoot", ("dark", ["IMG1"])]
+        assert r["new"] == ["IMG1"] and r["darks"] == [("DARK", "103PHOTO/IMG_0001")]
+        calls.clear()
+        r = T.job_frame(object(), check=False, progress=print)
+        assert calls == ["shoot"] and r["darks"] == []
+    finally:
+        camera_tab.job_shoot, camera_tab.shoot_darks = real
 
 
 def test_labels_and_meta():

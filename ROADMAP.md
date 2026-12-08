@@ -514,9 +514,24 @@ Planned features, in order:
    levels on the short frames and +7..+15 on the 1 s frame, whose shadows the
    HDR uses. A USB reset hit mid-run once (camera did not reboot: uptime
    continuous); dark frames now stop on an error, clear the flag and keep the
-   photos. Not done: dark frames for time-lapses and focus brackets, and a
-   master dark averaged over many frames (needed for per-pixel subtraction to
-   pay off).
+   photos.
+   **Focus brackets and time-lapses too (2026-12-07)**, same checkbox. A focus
+   bracket gets one dark per frame after the bracket (shutter closed, so focus
+   doesn't matter); a time-lapse gets one right after each frame (same sensor
+   temperature), returned apart so it isn't counted as a frame. With darks a
+   frame needs ~32 s over USB, so 30 s intervals run late (Studio says so).
+   The focus merge now copies each frame's dark beside its `_F<i>` copy (only
+   frame 0's came along before, so frames 2.. decoded without). Verified over
+   USB: 3-frame bracket + 3 darks in 71 s, each paired on import, all three
+   merge frames decoded with their own dark; one time-lapse frame + dark,
+   decoded with it (black 168-171). Test shots deleted afterwards.
+   **ISO above 794 is not real sensor gain:** every photo in the library with
+   `.TXT` iso above 794 (auto up to 3200, and a manual ISO 3200 dark) records
+   `analogGain` gr 15.875, the same as manual ISO 794. So a dark shot at the
+   `.TXT` ISO has the photo's real gain; and manual ISO above 800 likely adds
+   nothing to the RAW (not checked on a lit scene).
+   Not done: a master dark averaged over many frames (needed for per-pixel
+   subtraction to pay off).
 
 Nice to have:
 - ~~A read-only settings browser.~~ **Done 2026-12-07**: Camera tab →

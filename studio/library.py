@@ -379,6 +379,11 @@ class Library:
                 name = f"{stem}_F{i}"
                 for ext in ("RAW", "TXT"):
                     shutil.copy2(it.file(ext), os.path.join(d, f"{name}.{ext}"))
+                dark = darkframe.path_for(it.raw)       # its dark frame goes along
+                if dark:
+                    for src, ext in ((dark, "DARK.RAW"), (dark[:-4] + ".TXT", "DARK.TXT")):
+                        if os.path.exists(src):
+                            shutil.copy2(src, os.path.join(d, f"{name}.{ext}"))
             files.append((f"{name}.RAW", f"{name}.TXT"))
             for name in ("lightfield", "views"):    # decoded + rectified already (the
                 cache = os.path.join(it.cache_dir, f"{name}.npz")   # merge just loaded

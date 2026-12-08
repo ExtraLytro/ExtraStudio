@@ -224,6 +224,67 @@ def test_dark_frame_failure_keeps_photos():
     assert any("stopped" in m for m in msgs)
 
 
+def test_focus_merge_keeps_every_frames_dark():
+    """The merged item holds copies of the frames; each frame's dark frame must
+    go along, or frames 2.. decode without theirs."""
+    from studio.library import Library
+    from studio import engine, focusmerge
+    with tempfile.TemporaryDirectory() as root:
+        lib = Library(root)
+        photos = [_capture(lib, f"IMG_00{n}", False) for n in (40, 41, 42)]
+        for n, ph in zip((43, 44, 45), photos):
+            dk = _capture(lib, f"IMG_00{n}", True)
+            dk.meta["dark_of"] = f"103PHOTO/{ph.stem}"
+            dk.save_meta()
+            assert lib.link_dark(dk) is not None
+        photos = [lib.find("A1", "103PHOTO", p.stem) for p in photos]
+        saved = (engine.load, focusmerge.measure, lib._render_thumb)
+        engine.load = lambda *a, **k: None
+        focusmerge.measure = lambda lfs, lams, progress=None: [
+            {"offset": float(i), "how": "test"} for i in range(len(lfs))]
+        lib._render_thumb = lambda item: None
+        try:
+            m = lib.merge_focus(photos)
+        finally:
+            engine.load, focusmerge.measure, lib._render_thumb = saved
+        for i, src in enumerate(("IMG_0043", "IMG_0044", "IMG_0045")):
+            raw = os.path.join(m.path, "IMG_0040_FOCUS" + (f"_F{i}" if i else "") + ".RAW")
+            dark = DF.path_for(raw)
+            assert dark and open(dark, "rb").read() == src.encode() * 4, (i, dark)
+            assert os.path.exists(dark[:-4] + ".TXT")
+
+
+def test_focus_bracket_shoots_darks_after_the_bracket():
+    from studio import camera_tab as CT
+    from extralytro import camops
+    photos = [camops.Capture("104PHOTO", f"IMG_000{n}", {"RAW": 1, "TXT": 1}) for n in (1, 2, 3)]
+    order = []
+    listed = iter([[], photos])
+    saved = (CT.camops.folders, CT.camops.list_captures, CT.lens.state, CT.capmod.focus_positions,
+             CT.capmod.focus_bracket, CT.check_focus, CT.shoot_darks)
+    CT.camops.folders = lambda cam_: ["104PHOTO"]
+    CT.camops.list_captures = lambda cam_, since=None: next(listed, photos)
+    CT.lens.state = lambda cam_: (957, 700)
+    CT.capmod.focus_positions = lambda table, zoom, count, macro=False: [620, 680, 740]
+    CT.capmod.focus_bracket = (lambda cam_, table, pos, base, journal=None, macro=False, progress=None:
+                               order.append("bracket") or [{"focus": p, "exposure": None} for p in pos])
+    CT.check_focus = lambda cam_, new, frames, progress: order.append("check")
+    CT.shoot_darks = (lambda cam_, ph, journal=None, progress=None:
+                      order.append(("darks", [c.stem for c in ph])) or [("D", c.key) for c in ph])
+    try:
+        new, frames, zoom, darks = CT.job_focus_bracket(FakeCam(), {}, 3, None, dark=True,
+                                                        progress=lambda *_: None)
+        assert order == ["bracket", "check", ("darks", ["IMG_0001", "IMG_0002", "IMG_0003"])]
+        assert zoom == 957 and len(new) == 3 and [k for _, k in darks] == [c.key for c in photos]
+        order.clear()
+        listed = iter([[], photos])
+        *_, darks = CT.job_focus_bracket(FakeCam(), {}, 3, None, progress=lambda *_: None)
+        assert darks == [] and ("darks" not in [o[0] for o in order if isinstance(o, tuple)])
+    finally:
+        (CT.camops.folders, CT.camops.list_captures, CT.lens.state, CT.capmod.focus_positions,
+         CT.capmod.focus_bracket, CT.check_focus, CT.shoot_darks) = saved
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

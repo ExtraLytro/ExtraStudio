@@ -24,6 +24,8 @@ from extralytro import camops
 # seconds. Over USB a frame (wake the viewfinder, shoot, find it, download
 # ~17 MB) takes ~22 s (measured 2026-12-07), so 30 s is the shortest that keeps up.
 INTERVALS = (30, 60, 120, 300, 600, 900, 1800, 3600)
+# a frame plus its dark frame (shoot both, find them, download ~34 MB)
+DARK_MIN_INTERVAL = 60
 MIN_FREE_BYTES = 200_000_000     # a RAW + its files is ~17 MB; leave room
 MAX_FAILURES = 3
 
@@ -129,12 +131,15 @@ class Timelapse:
         return s
 
 
-def job_frame(cam, exposure=None, journal=None, check=True, progress=None):
-    """One time-lapse frame: check battery/storage, shoot, find the new photo(s).
+def job_frame(cam, exposure=None, journal=None, check=True, dark=False, progress=None):
+    """One time-lapse frame: check battery/storage, shoot, find the new photo(s);
+    with `dark`, a dark frame at the frame's exposure right after it (same sensor
+    temperature).
 
-    Returns {"battery", "free", "new"}; "new" is None when the checks were the
-    only thing done (the caller decides whether to stop)."""
-    from .camera_tab import job_shoot
+    Returns {"battery", "free", "new", "darks"}; "new" is None when the checks were
+    the only thing done (the caller decides whether to stop). "darks" is
+    [(dark capture, photo key "folder/stem")]."""
+    from .camera_tab import job_shoot, shoot_darks
     battery, free = {}, None
     if check:
         try:
@@ -148,4 +153,5 @@ def job_frame(cam, exposure=None, journal=None, check=True, progress=None):
         if not camops.awake_ok(battery) or (free is not None and free < MIN_FREE_BYTES):
             return {"battery": battery, "free": free, "new": None}
     new = job_shoot(cam, exposure, journal, progress=progress)
-    return {"battery": battery, "free": free, "new": new}
+    darks = shoot_darks(cam, new[-1:], journal, progress) if dark and new else []
+    return {"battery": battery, "free": free, "new": new, "darks": darks}
