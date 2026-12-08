@@ -99,9 +99,19 @@ def test_auto_ev_and_nd():
     _, be = _shoot(exposure=S.Exposure(ev=-1.0, nd=S.ND_IN))
     shot = be.shots[0]
     assert shot["EnableManualControls"] is False
-    assert shot["ExposureCompensation"] == -1.0
+    # -1 real stop is -0.5 in the camera's unit, and it went through rfievcomp,
+    # so auto exposure used it (a settings write would not have)
+    assert shot["ExposureCompensation"] == -0.5
+    assert be.shot_ev == [-0.5]
+    assert "rfievcomp -0.500000" in be.sent
     assert shot["NDFilterManualOverrideEnabled"] and shot["NDFilterManualEngaged"]
     assert be.settings == ORIGINAL
+    assert be.live_ev == 0.0                         # restored with rfievcomp too
+
+
+def test_ev_scaled_to_camera_units():
+    assert S.Exposure(ev=2).settings()["ExposureCompensation"] == 1.0
+    assert abs(S.Exposure(ev=-1 / 3).settings()["ExposureCompensation"] + 1 / 6) < 1e-12
 
 
 def test_no_exposure_touches_no_settings():
