@@ -254,6 +254,61 @@ def test_focus_merge_keeps_every_frames_dark():
             assert os.path.exists(dark[:-4] + ".TXT")
 
 
+def _pattern_darks(n, size=256, fixed=20.0, noise=18.0, seed=0):
+    """Darks sharing one per-pixel fixed pattern (as measured on the F01: random
+    noise ~18, fixed pattern ~20 at 1/16 s ISO 794) plus fresh noise each."""
+    rng = np.random.default_rng(seed)
+    fp = rng.normal(0, fixed, (size, size)).astype(np.float32)
+    base = np.full((size, size), 169.0, np.float32)
+    return fp, [base + fp + rng.normal(0, noise, (size, size)).astype(np.float32)
+                 for _ in range(n)]
+
+
+def test_master_dark_beats_level_only():
+    fp_true, darks = _pattern_darks(17)
+    fp, level, hot = DF.build_master(darks[:16])
+    test = darks[16]
+    level_only = (test - DF.level_map(test))[8:-8, 8:-8].std()
+    with_master = (test - DF.level_map(test) - fp)[8:-8, 8:-8].std()
+    assert level_only > 25 and with_master < 20, (level_only, with_master)
+    assert np.corrcoef(fp.ravel(), fp_true.ravel())[0, 1] > 0.95
+
+
+def test_master_dark_saved_found_and_applied():
+    from extralytro import pipeline, hotpixel
+    _, darks = _pattern_darks(9)
+    with tempfile.TemporaryDirectory() as root:
+        fp, level, hot = DF.build_master(darks[:8])
+        name = DF.master_name(0.0625, 15.875)
+        path = os.path.join(root, "A1", DF.MASTER_DIR, name)
+        DF.save_master(path, fp, level, hot, {"frames": 8})
+        assert DF.parse_master_name(name) == (0.0625, 15.875)
+        assert DF.find_master([root], "A1", 0.0625, 15.875) == path
+        assert DF.find_master([root], "A1", 0.0625, 7.9) is None       # other gain
+        assert DF.find_master([root], "A1", 0.125, 15.875) is None     # other shutter
+        assert DF.find_master([root], "B2", 0.0625, 15.875) is None    # other camera
+        # decode: master alone (no live dark) uses its level and pattern
+        out, info = DF.prepare(darks[8], 168.0, master_path=path)
+        assert info["master"] == name and info["master_frames"] == 8 and "path" not in info
+        assert out[8:-8, 8:-8].std() < 0.8 * (darks[8] - DF.level_map(darks[8]))[8:-8, 8:-8].std()
+        assert abs(float(np.median(out)) - 168.0) < 1.0
+        # lookup from a photo's .TXT (serial, shutter, analog gain)
+        txt = os.path.join(root, "p.TXT")
+        _txt(txt, False, shutter=0.0625, iso=3200)
+        j = json.load(open(txt))
+        fr = j["master"]["picture"]["frameArray"][0]["frame"]
+        fr["metadata"]["devices"]["sensor"]["analogGain"] = {"gr": 15.875}
+        json.dump(j, open(txt, "w"))
+        hotpixel.register_dir(root)
+        try:
+            assert pipeline.auto_master(txt) == path
+            _txt(txt, True, shutter=0.0625)
+            assert pipeline.auto_master(txt) is None                 # never on a dark itself
+        finally:
+            hotpixel._DIRS.remove(os.path.abspath(root))
+            hotpixel._CACHE.clear()
+
+
 def test_focus_bracket_shoots_darks_after_the_bracket():
     from studio import camera_tab as CT
     from extralytro import camops

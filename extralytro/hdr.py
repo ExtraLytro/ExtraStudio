@@ -41,8 +41,10 @@ def load_bayer(raw_path, txt_path):
     A frame's live dark frame (<stem>.DARK.RAW, extralytro.darkframe) sets its
     black level and adds its hot pixels, as in the normal decoder."""
     cc = lfp_meta.parse_color(txt_path)
+    from .pipeline import auto_master
     b, _ = darkframe.prepare(darkframe.read_bayer(raw_path), cc.black,
-                             _factory_hot(txt_path), darkframe.path_for(raw_path))
+                             _factory_hot(txt_path), darkframe.path_for(raw_path),
+                             master_path=auto_master(txt_path))
     return (b - cc.black) / (cc.white - cc.black)
 
 

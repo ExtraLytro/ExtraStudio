@@ -118,6 +118,84 @@ def hot_pixels(dark: np.ndarray, level: np.ndarray | None = None,
     return np.flatnonzero(ex > thr).astype(np.uint32)
 
 
+# -- master darks ------------------------------------------------------------
+# The mean of many dark frames at one shutter time and sensor gain. Averaging N
+# frames cuts the random noise by sqrt(N), so its per-pixel fixed pattern can be
+# subtracted without adding noise (one frame's can't; see the module notes).
+MASTER_DIR = "darks"          # <calibration dir>/<serial>/darks/
+MASTER_MIN = 8                # fewer frames leave too much noise in the pattern
+GAIN_MATCH = 0.01
+
+
+def master_name(shutter_s: float, gain: float) -> str:
+    return f"master_{int(round(shutter_s * 1e6))}us_g{gain:.3f}.npz"
+
+
+def parse_master_name(name: str):
+    """(shutter seconds, gain) from master_name(), or None."""
+    import re
+    m = re.fullmatch(r"master_(\d+)us_g(\d+\.\d+)\.npz", name)
+    return (int(m.group(1)) / 1e6, float(m.group(2))) if m else None
+
+
+def build_master(frames, order="msb"):
+    """Average dark frames (RAW paths or Bayer arrays) into a master: (fixed
+    pattern, level map, hot pixels). The fixed pattern is the mean minus its own
+    smoothed level, with hot pixels zeroed (decode repairs them instead)."""
+    acc, n = None, 0
+    for f in frames:
+        d = (read_bayer(f, order) if isinstance(f, (str, os.PathLike)) else f).astype(np.float64)
+        acc = d if acc is None else acc + d
+        n += 1
+    mean = (acc / n).astype(np.float32)
+    level = level_map(mean)
+    hot = hot_pixels(mean, level)
+    fp = mean - level
+    fp.flat[hot] = 0.0
+    return fp, level, hot
+
+
+def save_master(path, fp, level, hot, meta: dict):
+    import json
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp.npz"
+    np.savez_compressed(tmp, fp=fp.astype(np.float16), level=level.astype(np.float16),
+                        hot=np.asarray(hot, np.uint32), meta=np.array(json.dumps(meta)))
+    os.replace(tmp, path)
+
+
+_MASTERS: dict = {}
+
+
+def load_master(path) -> dict:
+    """{"fp", "level" (float32), "hot", "meta"}; cached per file version."""
+    import json
+    key = (path, os.path.getmtime(path))
+    if key not in _MASTERS:
+        with np.load(path) as z:
+            _MASTERS.clear()
+            _MASTERS[key] = {"fp": z["fp"].astype(np.float32),
+                             "level": z["level"].astype(np.float32),
+                             "hot": z["hot"], "meta": json.loads(str(z["meta"]))}
+    return _MASTERS[key]
+
+
+def find_master(roots, serial, shutter_s, gain):
+    """Path of a master dark for this camera at this shutter and gain, or None.
+    `roots`: calibration directories (as registered for hot-pixel maps)."""
+    if not (serial and shutter_s and gain):
+        return None
+    for root in roots:
+        d = os.path.join(root, serial, MASTER_DIR)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            k = parse_master_name(name)
+            if k and abs(k[0] - shutter_s) <= MATCH * shutter_s and abs(k[1] - gain) <= GAIN_MATCH * gain:
+                return os.path.join(d, name)
+    return None
+
+
 def correct(bayer: np.ndarray, level: np.ndarray, black: float) -> np.ndarray:
     """Replace the nominal black level with the measured one: the result has
     black at `black` everywhere, so the rest of decode is unchanged."""
@@ -134,10 +212,13 @@ def read_bayer(raw_path, order="msb") -> np.ndarray:
     return b.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
 
 
-def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb"):
+def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb", master_path=None):
     """The cleanup every decoder applies to a sensor frame before anything else:
     with a dark frame, its smoothed level replaces the nominal `black` and its
-    own hot pixels are repaired too; the factory hot pixels always are.
+    own hot pixels are repaired too; the factory hot pixels always are. With a
+    master dark (same shutter and gain), its fixed pattern is subtracted per
+    pixel and its hot pixels repaired; without a live dark its level is used
+    (taken at another time, so it may be a few levels off).
     Returns (bayer float32, info dict or None)."""
     from . import hotpixel
     bayer = np.asarray(bayer, np.float32)
@@ -145,13 +226,26 @@ def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb"):
         factory_hot = None
     info = None
     repair = factory_hot
-    if dark_path:
-        dk = read_bayer(dark_path, order)
-        level = level_map(dk)
-        live = hot_pixels(dk, level)
+    master = load_master(master_path) if master_path else None
+    if dark_path or master is not None:
+        live = np.zeros(0, np.uint32)
+        if dark_path:
+            dk = read_bayer(dark_path, order)
+            level = level_map(dk)
+            live = hot_pixels(dk, level)
+        else:
+            level = master["level"]
         bayer = correct(bayer, level, black)
+        if master is not None:
+            bayer = bayer - master["fp"]
+            live = np.union1d(live, master["hot"]).astype(np.uint32)
         extra = live if factory_hot is None else np.setdiff1d(live, factory_hot)
-        info = dict(summary(level), hot=int(len(extra)), path=os.path.basename(dark_path))
+        info = dict(summary(level), hot=int(len(extra)))
+        if dark_path:
+            info["path"] = os.path.basename(dark_path)
+        if master is not None:
+            info["master"] = os.path.basename(master_path)
+            info["master_frames"] = master["meta"].get("frames")
         repair = extra if factory_hot is None else np.union1d(factory_hot, extra)
     if repair is not None and len(repair):
         bayer = hotpixel.repair(bayer, np.asarray(repair, np.uint32))

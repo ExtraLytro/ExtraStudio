@@ -535,8 +535,25 @@ Planned features, in order:
    `analogGain` gr 15.875, the same as manual ISO 794. So a dark shot at the
    `.TXT` ISO has the photo's real gain; and manual ISO above 800 likely adds
    nothing to the RAW (not checked on a lit scene).
-   Not done: a master dark averaged over many frames (needed for per-pixel
-   subtraction to pay off).
+   **Master darks (2026-12-07):** Camera tab → Exposure → "Build master
+   dark…" shoots N dark frames (default 16) at the manual shutter and ISO,
+   downloads each, deletes it from the camera once its RAW and TXT are here at
+   the camera's sizes, and averages them into
+   `_calibration/<serial>/darks/master_<µs>us_g<gain>.npz` (fixed pattern +
+   level, float16, ~20 MB). Decode looks one up by camera, shutter (2%) and
+   real sensor gain (`analogGain`), subtracts its per-pixel pattern after the
+   level correction, and repairs its hot pixels; with no live dark its level
+   is used. The decode cache notices a master being added or removed.
+   Measured (16 darks at 1/16 s ISO 794, the exposure auto lands on in low
+   light, 12 library photos): per-pixel random noise ~21, fixed pattern ~17.
+   On a held-out dark, residual 30.0 → 26.5 with a master of 8 (2: 30.5,
+   worse; 4: 27.9). On 5 real library photos at that exposure, shadow noise in
+   the raw went 32.8 → 27.7 (~15%), stable across days; after demosaic and
+   develop the centre view's shadows only improved ~3%, hard to see. So: a
+   small, free gain once built, not a big one. Masters made: 1/16 s (16
+   frames) and 1/60 s (8 frames, built by the Studio job over USB in 201 s,
+   through a USB reset) at gain 15.875; together they cover 24 library
+   photos.
 
 Nice to have:
 - ~~A read-only settings browser.~~ **Done 2026-12-07**: Camera tab →

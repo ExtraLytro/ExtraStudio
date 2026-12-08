@@ -65,7 +65,7 @@ class Capture:
 
 def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
                      develop_color=True, drop_ring=1, order="msb", hot_pixels="auto",
-                     dark="auto") -> Capture:
+                     dark="auto", master="auto") -> Capture:
     """Decode a .RAW into a Capture. Needs the .TXT for calibration/colour.
 
     Without a .TXT it cannot know the grid, so it raises; pass one explicitly or
@@ -77,6 +77,8 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     <stem>.DARK.RAW beside the raw if there is one; None ignores it. Its
     smoothed level replaces the nominal black level and its hot pixels are
     repaired with the factory ones.
+    `master`: a master dark's path; "auto" looks one up for this camera,
+    shutter and sensor gain (darkframe.find_master); None ignores it.
     """
     txt_path = txt_path or find_txt(raw_path)
     if not txt_path:
@@ -107,8 +109,10 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
             hot_pixels = None
         if dark == "auto":
             dark = darkframe.path_for(raw_path)
+        if master == "auto":
+            master = auto_master(txt_path)
         bayer, dark_info = darkframe.prepare(bayer, cc.black if cc is not None else 168.0,
-                                             hot_pixels, dark, order)
+                                             hot_pixels, dark, order, master)
 
     grid = calib.to_gridspec(samples=samples)
     fixed = hdr_grid(raw_path) if hdr else None
@@ -135,6 +139,19 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     return Capture(L=L, grid=grid, calib=calib, color=cc, hdr=hdr,
                    hot=0 if hdr or hot_pixels is None else len(hot_pixels), dark=dark_info)
 
+
+
+def auto_master(txt_path):
+    """The registered master dark for this capture's camera, shutter and gain."""
+    from . import hotpixel
+    try:
+        i = lfp_meta.capture_info(txt_path)
+    except Exception:          # noqa: BLE001
+        return None
+    if darkframe.is_dark_txt(txt_path):
+        return None
+    return darkframe.find_master(hotpixel._DIRS, i.get("serial"), i.get("shutter_s"),
+                                 i.get("analog_gain"))
 
 
 def auto_hot_pixels(txt_path):

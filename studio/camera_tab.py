@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
                                QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox,
-                               QScrollArea)
+                               QScrollArea, QInputDialog)
 
 from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as P
 from extralytro import capture as capmod
@@ -367,6 +367,71 @@ def _shoot_darks(cam, photos, journal, progress, out):
     return out
 
 
+def job_master_dark(cam, exposure, count, calib_dir, serial, journal=None, progress=None):
+    """Build a master dark (extralytro.darkframe) for one manual exposure:
+    shoot `count` dark frames, download each one's RAW and TXT, delete it from
+    the camera once both are here at the camera's sizes, then average them
+    into <calib_dir>/<serial>/darks/. Returns (path, frames used, notes)."""
+    import shutil
+    import tempfile
+    from extralytro import darkframe, lfp_meta
+    notes, raws, info = [], [], None
+    tmp = tempfile.mkdtemp(prefix="masterdark_")
+    try:
+        capmod.clear_dark_flag(cam)
+        for i in range(count):
+            progress(f"Dark frame {i + 1}/{count} ({exposure.describe()})…")
+            since = camops.folders(cam)[-1]
+            before = {c.key for c in camops.list_captures(cam, since)}
+            try:
+                capmod.dark_frame(cam, exposure, journal=journal, settle=3.0)
+                got = _new_captures(cam, since, before)
+            except Exception as e:        # noqa: BLE001 - keep what we have
+                _clear_flag_quietly(cam)
+                notes.append(f"stopped at frame {i + 1}: {e}")
+                break
+            for c in got:
+                d = os.path.join(tmp, f"{i:03d}")
+                os.makedirs(d)
+                camops.pull(cam, c, d, exts=("RAW", "TXT"))
+                sub = camops.Capture(c.folder, c.stem,
+                                     {k: v for k, v in c.files.items() if k in ("RAW", "TXT")})
+                txt = os.path.join(d, f"{c.stem}.TXT")
+                if not camops.verified_locally(sub, d) or not darkframe.is_dark_txt(txt):
+                    notes.append(f"{c.key}: not a complete dark frame; left on the camera")
+                    continue
+                fi = lfp_meta.capture_info(txt)
+                if info is None:
+                    info = fi
+                elif not darkframe.exposure_matches(info, fi):
+                    notes.append(f"{c.key}: different exposure; left out")
+                    continue
+                raws.append(os.path.join(d, f"{c.stem}.RAW"))
+                for ext in c.files:       # ours, and safely here: tidy the camera
+                    p = c.cam_path(ext)
+                    if camops.DELETABLE.match(p):
+                        cam.shell(f"del {p}", allow_dangerous=True)
+            progress((i + 1) / (count + 1))
+        if len(raws) < darkframe.MASTER_MIN:
+            raise RuntimeError(f"only {len(raws)} dark frame(s) came out; a master needs "
+                               f"at least {darkframe.MASTER_MIN}" + (f" ({notes[-1]})" if notes else ""))
+        progress(f"Averaging {len(raws)} dark frames…")
+        fp, level, hot = darkframe.build_master(raws)
+        gain = info.get("analog_gain") or (info["iso"] / 50.0)
+        path = os.path.join(calib_dir, serial, darkframe.MASTER_DIR,
+                            darkframe.master_name(info["shutter_s"], gain))
+        darkframe.save_master(path, fp, level, hot, {
+            "frames": len(raws), "shutter_s": info["shutter_s"], "gain": gain,
+            "iso": info.get("iso"), "date": info.get("date"),
+            "temp_c": info.get("soc_temp_c"), "summary": darkframe.summary(level),
+            "hot": int(len(hot))})
+        progress(1.0)
+        return path, len(raws), notes
+    finally:
+        _clear_flag_quietly(cam)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def bracket_meta(new, frames, when):
     """item.json 'bracket' entries, or {} if the photos can't be matched 1:1."""
     if len(new) != len(frames):
@@ -631,6 +696,14 @@ class CameraTab(QWidget):
                                  in ("true", "1"))
         self.chk_dark.toggled.connect(lambda on: self.settings.setValue("shoot/dark", on))
         ef.addRow("", self.chk_dark)
+        self.btn_master = QPushButton("Build master dark…")
+        self.btn_master.setToolTip(
+            "Average many dark frames at the manual shutter and ISO set above. Photos "
+            "at that exposure then get the sensor's fixed noise pattern subtracted "
+            "pixel by pixel (a single dark frame is too noisy for that). The dark "
+            "frames are deleted from the camera once downloaded.")
+        self.btn_master.clicked.connect(self.build_master_dark)
+        ef.addRow("", self.btn_master)
         self._load_exposure()
         for w in (self.exp_mode, self.exp_shutter, self.exp_iso, self.exp_ev, self.exp_nd,
                   self.exp_bracket, self.exp_step):
@@ -805,7 +878,8 @@ class CameraTab(QWidget):
     def _set_enabled(self, on):
         busy = self.tl is not None and not self.tl.stopped    # a time-lapse owns the camera
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
-                  self.btn_delete, self.btn_shoot, self.btn_live, self.btn_settings):
+                  self.btn_delete, self.btn_shoot, self.btn_live, self.btn_settings,
+                  self.btn_master):
             b.setEnabled(on and not busy)
         self.btn_tl.setEnabled(on)
         lens_ok = on and not busy and self.lens_table is not None and not self._zoom_busy
@@ -1409,6 +1483,39 @@ class CameraTab(QWidget):
                 self._err(f"Could not start ffmpeg: {e}")
 
         self.session.submit(job_liveview, True, on_done=started, on_error=self._err)
+
+    def build_master_dark(self):
+        from extralytro import darkframe
+        exp = self.exposure()
+        if not exp.manual:
+            QMessageBox.information(self, "Master dark", "Set Exposure to Manual first: a "
+                                    "master dark is for one shutter time and ISO.")
+            return
+        count, ok = QInputDialog.getInt(
+            self, "Build master dark",
+            f"Dark frames to average at {exp.describe()}.\n\nEach takes about a minute "
+            "over USB (shoot, then download 17 MB); they're deleted from the camera "
+            "once downloaded. 16 gives most of the benefit.",
+            16, darkframe.MASTER_MIN, 64)
+        if not ok:
+            return
+        self.say(f"Master dark: {count} dark frames at {exp.describe()}…")
+
+        def done(res):
+            path, n, notes = res
+            for n_ in notes:
+                self.say(f"  {n_}")
+            self.say(f"Master dark saved from {n} frames: {path}. Photos at this exposure "
+                     "use it from their next decode.")
+            self.refresh()
+
+        def failed(msg):
+            self._err(msg)
+            self.refresh()
+
+        self.session.submit(job_master_dark, exp, count, self.library.calibration_dir,
+                            self.serial, exposure_journal(self.serial),
+                            on_done=done, on_error=failed, on_progress=self._prog)
 
     def show_settings(self):
         from .settings_dialog import SettingsDialog

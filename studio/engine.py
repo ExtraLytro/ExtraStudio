@@ -772,7 +772,9 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
     views = os.path.join(cache_dir, cache_name.replace("lightfield", "views")) if cache_dir else None
     from extralytro import darkframe
     dark = None if pipeline.is_hdr(raw_path) else darkframe.path_for(raw_path)
-    newest = max(os.path.getmtime(raw_path), os.path.getmtime(dark) if dark else 0)
+    master = None if pipeline.is_hdr(raw_path) else pipeline.auto_master(
+        txt_path or pipeline.find_txt(raw_path))
+    newest = max([os.path.getmtime(raw_path)] + [os.path.getmtime(p) for p in (dark, master) if p])
     if cache and os.path.exists(cache) and os.path.getmtime(cache) >= newest:
         try:
             if views and os.path.exists(views) and os.path.getmtime(views) < os.path.getmtime(cache):
@@ -821,6 +823,10 @@ def _load_cache(cache, raw_path, txt_path, views=None):
         had = str(z["dark"]) if "dark" in z.files else ""
         if bool(had) != bool(darkframe.path_for(raw_path)):
             raise ValueError("dark frame added or removed since decoding")
+        master = pipeline.auto_master(txt)
+        used = (json.loads(had) if had else {}).get("master")
+        if used != (os.path.basename(master) if master else None):
+            raise ValueError("master dark added or removed since decoding")
     p = z["grid"]
     grid = GridSpec(pitch=p[0], oy=p[1], ox=p[2], ny=int(p[3]), nx=int(p[4]),
                     samples=int(p[5]), rotation=p[6], hexgrid=bool(p[7]),

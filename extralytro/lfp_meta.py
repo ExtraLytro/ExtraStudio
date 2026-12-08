@@ -172,6 +172,8 @@ def capture_info(meta_txt_path: str) -> dict:
         "shutter_s": exp_s,
         "shutter": shutter_text(exp_s),
         "iso": _get(dev, "sensor", "iso"),
+        # the sensor's real gain (green): ISO above ~794 still records 15.875
+        "analog_gain": _get(dev, "sensor", "analogGain", "gr"),
         "nd_stops": nd,
         "exposure_bias": _get(m, "image", "modulationExposureBias"),
         "mode": _get(m, "modes", "creative"),
