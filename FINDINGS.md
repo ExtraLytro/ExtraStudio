@@ -110,6 +110,23 @@ Downloaded from the Lytro Meltdown archive for **offline, data-only analysis**
   protection) — native code from RAM via built-ins, no exploit, wiped on reboot.
 - `dumpf` (dump memory to file) + `wl` — a way to materialise a file on storage.
 
+### Exposure compensation and panorama (decompiled 2026-12-08)
+Read from the research repo's Ghidra project (main image, elf_0002940), read-only.
+- **`rfievcomp <ev>`** (`cmd_rfievcomp` 0x8013d154) parses a float, then
+  `RfiIq::FUN_80022b64` (src/control/iq/RfiIq.c) saves `ExposureCompensation`
+  in the settings DB (asserts on failure) **and** calls `FUN_800fb798`, which
+  scales the value to a 0-32 step and passes it to the auto-exposure code
+  (`FUN_805c6c84` → `FUN_805c78e4`). The DB value is otherwise read only by
+  `FUN_8002312c` ← `FUN_80023208` ← `FUN_800688a4`, i.e. at startup. So writing
+  the setting with `rfisetsettingex` does nothing until a reboot, while
+  `rfievcomp` takes effect for the next shot (verified on hardware, see
+  ROADMAP.md). One unit came out as about 1.5-2 real stops.
+- **`passistcr` / `passistds` ("Panorama Assist") are stubs.** `passistcr` parses
+  its 5 numbers, logs `MonitorPanoramaAssistEnable …` and calls `FUN_801270b4`,
+  which only returns 0. `passistds` only logs. They sit in the Zoran SDK debug
+  commands, and the firmware has no stitching or panorama format, so a
+  panorama would have to be made on the PC.
+
 ## Recovery (important)
 - **No non-JTAG recovery method is known.** No documented power-on button combo,
   USB recovery mode, or backup firmware bank.
