@@ -42,14 +42,19 @@ ISO_PER_GAIN = 50.0
 # because auto exposure uses it in bright light and bracketing meters from it.
 SHUTTER_MIN, SHUTTER_MAX = 1 / 250, 8.0
 ISO_MIN, ISO_MAX = 50, 3200
+# The sensor's analog gain tops out at 15.875 (ISO 794): measured 2026-12-07 at
+# 1/60 s, manual ISO 794, 1600 and 3200 gave the same gain and the same raw
+# (mean 20.8 above black), and every auto shot recorded above 794 has that gain.
+# The camera still accepts higher values, so ISO_MAX stays for validation, but
+# nothing offers or counts on them.
+ISO_REAL_MAX = 794
 EV_MIN, EV_MAX = -2.0, 2.0
 
 SHUTTER_STOPS = [1 / 250, 1 / 200, 1 / 160, 1 / 125, 1 / 100, 1 / 80, 1 / 60, 1 / 50,
                  1 / 40, 1 / 30, 1 / 25, 1 / 20, 1 / 15, 1 / 13, 1 / 10, 1 / 8, 1 / 6,
                  1 / 5, 1 / 4, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.2,
                  4.0, 5.0, 6.0, 8.0]
-ISO_STOPS = [80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600,
-             2000, 2500, 3200]
+ISO_STOPS = [80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800]   # see ISO_REAL_MAX
 
 # Only these keys may ever be written, each with its one known-good setter.
 KEYS = {
@@ -136,15 +141,17 @@ def shift(base: Exposure, ev: float):
     """A manual exposure `ev` stops brighter than `base` (negative = darker).
 
     The shutter takes the change first; whatever the shutter range can't absorb
-    goes into ISO. Returns (exposure, ev actually achieved): at the limits of
-    both the result is clamped and the achieved EV is smaller."""
+    goes into ISO, up to ISO_REAL_MAX (higher ISO doesn't brighten the raw).
+    Returns (exposure, ev actually achieved): at the limits of both the result
+    is clamped and the achieved EV is smaller."""
     if not base.manual:
         raise ValueError("shift() needs a manual base exposure")
     want = base.shutter * 2 ** ev
     shutter = min(max(want, SHUTTER_MIN), SHUTTER_MAX)
     rest = want / shutter                       # factor left for the ISO
-    iso = int(round(min(max(base.iso * rest, ISO_MIN), ISO_MAX)))
-    got = math.log2((shutter * iso) / (base.shutter * base.iso))
+    real = min(base.iso, ISO_REAL_MAX)          # what the sensor really used
+    iso = int(round(min(max(real * rest, ISO_MIN), ISO_REAL_MAX)))
+    got = math.log2((shutter * iso) / (base.shutter * real))
     return Exposure(manual=True, shutter=shutter, iso=iso, nd=base.nd), round(got, 3)
 
 

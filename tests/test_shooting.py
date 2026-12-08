@@ -5,6 +5,7 @@ hardware (2026-12-06).
     python tests/test_shooting.py
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -197,6 +198,12 @@ def test_shift_uses_shutter_then_iso_and_reports_clamping():
     assert e.iso == 50 and got == 0                # nothing left to give
     e, got = S.shift(S.Exposure(manual=True, shutter=8, iso=3200), 1)
     assert got == 0
+    # ISO above 794 adds no sensor gain: a bracket can't count on it
+    e, got = S.shift(S.Exposure(manual=True, shutter=8, iso=400), 2)
+    assert e.iso == S.ISO_REAL_MAX and abs(got - math.log2(794 / 400)) < 1e-3
+    e, got = S.shift(S.Exposure(manual=True, shutter=1 / 250, iso=3200), -1)   # really 794
+    assert e.iso == 397 and abs(got + 1) < 1e-2
+    assert max(S.ISO_STOPS) <= 800
 
 
 def test_metering_parse_and_base():

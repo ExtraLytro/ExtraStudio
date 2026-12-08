@@ -533,8 +533,12 @@ Planned features, in order:
    **ISO above 794 is not real sensor gain:** every photo in the library with
    `.TXT` iso above 794 (auto up to 3200, and a manual ISO 3200 dark) records
    `analogGain` gr 15.875, the same as manual ISO 794. So a dark shot at the
-   `.TXT` ISO has the photo's real gain; and manual ISO above 800 likely adds
-   nothing to the RAW (not checked on a lit scene).
+   `.TXT` ISO has the photo's real gain. **Checked on a lit scene
+   (2026-12-07):** manual 1/60 s at ISO 400 / 794 / 1600 / 3200 gave raw means
+   9.9 / 20.8 / 20.9 / 20.8 above black (same gain 15.875 for the last three).
+   So the ISO list now stops at 800, and exposure brackets no longer count on
+   ISO above 794 for extra stops (`shooting.ISO_REAL_MAX`; before, a +2 EV
+   frame at the slowest shutter claimed stops it didn't get).
    **Master darks (2026-12-07):** Camera tab → Exposure → "Build master
    dark…" shoots N dark frames (default 16) at the manual shutter and ISO,
    downloads each, deletes it from the camera once its RAW and TXT are here at
