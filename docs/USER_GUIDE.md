@@ -1,0 +1,158 @@
+# ExtraStudio user guide
+
+The full reference for what ExtraStudio does and how. For the short version, see
+the [README](../README.md). For hardware and protocol notes, see
+[FINDINGS.md](../FINDINGS.md); for what's being worked on, [ROADMAP.md](../ROADMAP.md).
+
+ExtraStudio supports the **first-generation Lytro** (the "stick" camera, model
+F01). Support for the Lytro **Illum** is planned for when we can get hold of one
+to test with.
+
+## Install and run
+
+On a new PC, double-click **`setup.bat`** once, then **`run.bat`** from then on.
+(`run.bat` runs setup automatically the first time.) You need Python 3.12 from
+[python.org](https://www.python.org/downloads/) installed first.
+
+Setup creates `.venv` and installs everything. It picks the AI back-end that fits
+the machine:
+
+| Hardware | AI back-end |
+|---|---|
+| NVIDIA GPU | CUDA |
+| Any other Windows GPU (AMD Radeon, Intel Arc/iGPU, NVIDIA without CUDA) | DirectML |
+| Apple silicon | MPS |
+| No usable GPU | CPU (multi-threaded) |
+
+At run time the app picks the best device automatically. If a GPU can't run a
+particular step, it **falls back to the CPU** on its own, so you always get a
+result. To override the choice, use **Settings → AI processing device**. The device
+in use is shown at the bottom right of the window.
+
+## Connecting the camera
+
+- **USB** needs no driver and no admin rights. Windows sees the camera as a CD
+  drive ("Lytro 8GB Camera"); ExtraStudio talks to it through that drive. A
+  16 MB photo copies in about 2 seconds.
+- **Wi-Fi**: turn on the camera's Wi-Fi and join its network (`lytro.camera.…`)
+  from the PC. About 1.5 MB/s, so a photo takes around 10 seconds.
+- **Auto** (the default) tries USB first, then Wi-Fi.
+
+On connect, ExtraStudio unlocks the camera with a per-connection handshake.
+Nothing is installed on or written to the camera to do this.
+
+## Camera tab
+
+- Shows serial, firmware, battery and free space; browses photos using the
+  camera's own small thumbnails; double-click for the camera's 12-slice refocus
+  preview.
+- **Sets the camera's clock** from the PC on connect. The F01's clock resets to
+  2011 when it loses power, which dates new photos 2011.
+- **Keeps the camera awake** while connected (pauses its idle power-off, which
+  also drops Wi-Fi), and restores it when you disconnect.
+- **Import selected / import all new**, byte-for-byte verified and resumable. If
+  the Wi-Fi link drops mid-download, it reconnects and retries.
+- **Back up everything**: all photos, every log and crash file, and the camera's
+  internal system files. Those include this camera's own calibration (white
+  image, microlens calibration, hot pixels, device configs), kept under
+  `system\A`, `system\B` and `system\C` in the backup folder.
+- **Delete from camera**: only photos that are verified in your library.
+- **Read-only settings browser** for the camera's settings database, with secrets
+  hidden unless you ask.
+- **Console**: camera shell and Lua. Dangerous commands are always blocked.
+
+### Shooting from the PC
+
+- **Take a picture** over USB or Wi-Fi; it's imported automatically.
+- **Exposure**: manual shutter (1/250–8 s) and ISO (80–800; the F01 adds no sensor
+  gain above 800), EV compensation and the ND filter, using the camera's own
+  manual mode for that shot only.
+- **Exposure bracketing**: 3 or 5 shots, 1/3–2 EV apart, labelled as a set in the
+  library. **Merge to HDR** turns a bracket into one refocusable high-dynamic-range
+  light field.
+- **Focus bracketing**: shots at several lens focus positions, including a macro
+  mode for subjects touching the lens, merged into one light field with a much
+  longer refocus range.
+- **Remote zoom** slider.
+- **Time-lapse**: interval capture with auto-import, using the Exposure settings.
+- **Dark frames**: optionally shoots a dark frame after a picture (or a bracket or
+  time-lapse) and subtracts it in decode, removing hot pixels and lifting shadows.
+  Master dark frames can be built from many darks.
+- **Live view** (experimental, Wi-Fi only: the camera streams it on its own
+  network).
+
+## Library
+
+- One folder per photo with the untouched camera originals plus your settings.
+- Imports camera backups, folders of RAW+TXT, and **old Lytro Desktop libraries
+  (`.lfp`)**: raw light fields become fully editable; processed `-stk.lfp`
+  files come in as focal stacks.
+- Favourites, rename, search, batch export.
+
+## Edit
+
+All edits are non-destructive and saved per photo.
+
+- **Click anything to focus on it**, focus slider, aperture (depth of field),
+  viewpoint shift (perspective), all-in-focus.
+- AI light-field upscaling (x2/x4), with refocus still working afterwards.
+- Match the camera's own JPG colours with one checkbox.
+- Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
+  saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
+  rotate/flip, presets.
+- Depth map from the light field, optionally sharpened with Depth Anything v2.
+
+## Export
+
+Each export keeps as much of the light field as the format allows.
+
+| Export | Keeps |
+|---|---|
+| Picture (JPG / PNG / 16-bit TIFF) | chosen focus |
+| Living picture (.html) | click-to-refocus, opens in any browser |
+| JPEG with depth map | depth (Google depth-photo XMP) |
+| Depth maps (16-bit PNG, float TIFF) | depth |
+| Focus sweep / 3D wiggle (GIF, MP4) | focus / parallax as motion |
+| Stereo pair + anaglyph | parallax |
+| Raw `.lfp` | everything (PlenoptiCam, MATLAB LF Toolbox) |
+| Light-field package (.zip) | everything: originals, all sub-aperture views, focal stack, depth, settings |
+
+## Upscaling
+
+The F01 resolves about 330×330 per view. The recommended method is
+**AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
+*every view of the light field* together, so refocus, viewpoint and depth keep
+working at 654×654. Turn it on per photo with **Edit → Focus → Upscale the light
+field**, or pick it in **Export → Size**. It takes about a minute per photo on a
+Radeon RX 9070 XT (DirectML) and several minutes on the CPU, and the result is
+cached. x4 adds resolution but also grain.
+
+Other options:
+- "x2 + Swin2SR 2x": an extra image upscale, for big prints (~1300 px).
+- "Light field 2x (no AI)": fast, and needs no AI install.
+
+The weights (14 MB each) live in `~/.extralytro/models` and download on first use.
+
+## What's verified on real hardware
+
+| Area | Verified? |
+|---|---|
+| Wi-Fi and USB: connect, unlock, list, download, backup | yes (fw 1.0a208) |
+| Decode, colour, refocus, exports, AI x2 upscaling | yes, on real captures |
+| Delete on camera, battery, free space, clock sync, keep-awake | yes |
+| Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |
+| HDR and focus-bracket merges, dark frames | yes, on real brackets |
+| Manual exposure over Wi-Fi | **not yet** (verified over USB) |
+| Auto-rotate for portrait shots | **not yet**: level and pointing-down shots verified; sideways direction unconfirmed |
+| Live view | **not yet** |
+| USB on PCs other than the development machine | **not yet** |
+
+[ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
+
+## Safety
+
+The first-gen Lytro has no known way to recover from a bad firmware write short
+of JTAG. ExtraStudio never installs or changes firmware, and its console refuses
+the commands that could damage the camera (format, NAND erase, firmware update,
+calibration writes and about 50 more). The full list is in ROADMAP.md under
+"Never use from Studio".
