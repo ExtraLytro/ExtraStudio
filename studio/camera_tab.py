@@ -223,7 +223,16 @@ def job_import(cam, caps, library, serial, meta=None, progress=None):
     done = []
     caps = sorted(caps, key=lambda c: c.key)     # a photo before its dark frame
     for i, cap in enumerate(caps):
-        d = library.item_dir(serial, cap.folder, cap.stem)
+        # the camera reuses names: its .TXT says which photo this really is
+        txt = _camera_txt(cam, cap)
+        d = library.dir_for_capture(serial, cap, txt)
+        if txt is not None:
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, f"{cap.stem}.TXT")
+            if not os.path.exists(p):
+                with open(p + ".part", "wb") as f:
+                    f.write(txt)
+                os.replace(p + ".part", p)
         res = camops.pull(cam, cap, d,
                           progress=lambda c, ext, r: progress(f"{c.stem}.{ext}: {r[0]}"))
         item = library.finalize(d, cap.stem, serial, cap.folder)
@@ -254,14 +263,38 @@ def job_backup(cam, dst, progress=None):
 def job_delete(cam, caps, library, serial, progress=None):
     out = []
     for i, cap in enumerate(caps):
-        d = library.item_dir(serial, cap.folder, cap.stem)
         try:
+            d = library.holding(serial, cap)
+            if d is None:
+                raise RuntimeError("not fully imported; refusing to delete")
+            # same name and sizes isn't proof enough to delete: the .TXT must match
+            txt = _camera_txt(cam, cap)
+            with open(os.path.join(d, f"{cap.stem}.TXT"), "rb") as f:
+                if txt is None or f.read() != txt:
+                    raise RuntimeError("the library copy is a different photo with the "
+                                       "same name; refusing to delete")
             camops.delete_capture(cam, cap, d)
             out.append((cap, None))
         except Exception as e:            # noqa: BLE001
             out.append((cap, str(e)))
         progress((i + 1) / len(caps))
     return out
+
+
+def _camera_txt(cam, cap, retries=3):
+    """The capture's .TXT from the camera (bytes, at its listed size), or None."""
+    size = cap.files.get("TXT")
+    if size is None:
+        return None
+    for _ in range(retries):
+        try:
+            data = cam.download_file(cap.cam_path("TXT"))
+            if len(data) == size:
+                return data
+        except Exception:                 # noqa: BLE001 - retried, then sizes decide
+            pass
+        time.sleep(0.5)
+    return None
 
 
 def _new_captures(cam, since, before):
@@ -995,7 +1028,8 @@ class CameraTab(QWidget):
         return (self.info or {}).get("serial") or "Camera"
 
     def in_library(self, cap):
-        return self.library.find(self.serial, cap.folder, cap.stem) is not None
+        # every file at the camera's size: an older photo with a reused name differs
+        return self.library.holding(self.serial, cap) is not None
 
     def selected(self):
         return [it.data(Qt.UserRole) for it in self.grid.selectedItems()]
@@ -1285,8 +1319,7 @@ class CameraTab(QWidget):
         caps = self.selected()
         if not caps:
             return
-        not_backed = [c for c in caps if not camops.verified_locally(
-            c, self.library.item_dir(self.serial, c.folder, c.stem))]
+        not_backed = [c for c in caps if self.library.holding(self.serial, c) is None]
         if not_backed:
             QMessageBox.warning(self, "Delete", "These photos are not fully imported yet, so they "
                                 "will not be deleted:\n" + ", ".join(c.stem for c in not_backed)

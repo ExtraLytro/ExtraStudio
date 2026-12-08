@@ -22,13 +22,14 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 
 import numpy as np
 
 from PIL import Image
 
-from extralytro import darkframe, formats, hotpixel, lfp_meta
+from extralytro import camops, darkframe, formats, hotpixel, lfp_meta
 
 THUMB = 256
 
@@ -133,11 +134,64 @@ class Library:
         return out
 
     def item_dir(self, serial, folder, stem):
+        """The first item folder for a camera name. See capture_dirs()."""
         return os.path.join(self.root, serial or "Imported", f"{folder}_{stem}")
 
+    # -- camera names ----------------------------------------------------------
+    # The camera hands out IMG numbers again after photos are deleted, so a name
+    # doesn't identify a photo. The first photo with a name gets <folder>_<stem>;
+    # a later, different photo with the same name gets <folder>_<stem>~<capture
+    # time>. (Found 2026-12-08: importing a reused name into the old item kept
+    # the old RAW, which has the same size, and overwrote the old .TXT.)
+    def capture_dirs(self, serial, folder, stem):
+        """Every item folder for this camera name, oldest name first."""
+        base = self.item_dir(serial, folder, stem)
+        out = [base] if os.path.isdir(base) else []
+        more = glob.glob(glob.escape(base) + REUSE_SEP + "*")
+        return out + sorted(d for d in more if REUSE_TAG.fullmatch(
+            os.path.basename(d)[len(os.path.basename(base)) + 1:]))   # not "…~tag_FOCUS"
+
     def find(self, serial, folder, stem):
-        d = self.item_dir(serial, folder, stem)
-        return Item(d) if os.path.exists(os.path.join(d, "item.json")) else None
+        """The item for a camera name; if the camera reused the name, the most
+        recently imported one (the one a just-imported dark frame belongs to)."""
+        items = [Item(d) for d in self.capture_dirs(serial, folder, stem)
+                 if os.path.exists(os.path.join(d, "item.json"))]
+        if not items:
+            return None
+        # "imported" has 1 s resolution; on a tie the later name is the newer photo
+        return max(enumerate(items), key=lambda p: (p[1].meta.get("imported", ""), p[0]))[1]
+
+    def holding(self, serial, cap):
+        """The item folder holding every file of camera capture `cap` at the
+        camera's sizes, or None. Photos differ in their .TXT/.JPG/.INF sizes, so
+        an older photo with the same name doesn't count."""
+        for d in self.capture_dirs(serial, cap.folder, cap.stem):
+            if camops.verified_locally(cap, d):
+                return d
+        return None
+
+    def dir_for_capture(self, serial, cap, txt=None):
+        """Where to import camera capture `cap`: the folder that already holds
+        this photo (so an interrupted import resumes), else a new one. `txt` is
+        the camera's .TXT; it tells two photos apart for certain. Without it,
+        the sizes of the files both sides have decide."""
+        for d in self.capture_dirs(serial, cap.folder, cap.stem):
+            local = os.path.join(d, f"{cap.stem}.TXT")
+            if txt is not None and os.path.exists(local):
+                with open(local, "rb") as f:
+                    if f.read() == txt:
+                        return d
+                continue
+            if _sizes_agree(cap, d):
+                return d
+        base = self.item_dir(serial, cap.folder, cap.stem)
+        if not os.path.exists(base):
+            return base
+        tag = _capture_tag(txt)
+        d, n = f"{base}{REUSE_SEP}{tag}", 2
+        while os.path.exists(d):
+            d, n = f"{base}{REUSE_SEP}{tag}-{n}", n + 1
+        return d
 
     # -- finalize / import -------------------------------------------------
     def finalize(self, d, stem, serial="", folder="", source="camera"):
@@ -170,9 +224,16 @@ class Library:
     def import_capture_folder(self, src_dir, stem, serial="Imported", folder="LOCAL",
                               move=False):
         """Copy every IMG_xxxx.* original from a folder (e.g. a camera backup)."""
-        d = self.item_dir(serial, folder, stem)
+        srcs = glob.glob(os.path.join(src_dir, stem + ".*"))
+        cap = camops.Capture(folder, stem, {os.path.splitext(f)[1][1:].upper():
+                                            os.path.getsize(f) for f in srcs})
+        txt = next((f for f in srcs if f.upper().endswith(".TXT")), None)
+        if txt:
+            with open(txt, "rb") as fh:
+                txt = fh.read()
+        d = self.dir_for_capture(serial, cap, txt)
         os.makedirs(d, exist_ok=True)
-        for f in glob.glob(os.path.join(src_dir, stem + ".*")):
+        for f in srcs:
             dst = os.path.join(d, os.path.basename(f).upper().replace(stem.upper(), stem))
             if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(f):
                 (shutil.move if move else shutil.copy2)(f, dst)
@@ -236,7 +297,9 @@ class Library:
         shutil.rmtree(item.path)
         dk = item.meta.get("dark_frame")
         if dk:                      # its dark frame lives on only as a hidden item
-            d = self.item_dir(item.meta.get("serial"), item.meta.get("cam_folder"), dk)
+            dd = item.meta.get("dark_dir")
+            d = (os.path.join(os.path.dirname(item.path), dd) if dd else
+                 self.item_dir(item.meta.get("serial"), item.meta.get("cam_folder"), dk))
             if os.path.exists(d) and Item(d).meta.get("dark_for") == item.stem:
                 shutil.rmtree(d)
 
@@ -288,6 +351,7 @@ class Library:
             except OSError:
                 shutil.copy2(src, dst)
         photo.meta["dark_frame"] = dark.stem
+        photo.meta["dark_dir"] = os.path.basename(dark.path)    # the name may be reused
         photo.save_meta()
         dark.meta["dark_for"] = photo.stem
         dark.save_meta()
@@ -364,7 +428,7 @@ class Library:
         serial = ref.meta.get("serial") or "Imported"
         folder = ref.meta.get("cam_folder") or "LOCAL"
         stem = f"{ref.stem}_FOCUS"
-        d = self.item_dir(serial, folder, stem)
+        d = _merged_dir(ref, "_FOCUS")
         if os.path.exists(d):
             shutil.rmtree(d)
         os.makedirs(os.path.join(d, "cache"))
@@ -422,7 +486,7 @@ class Library:
         serial = ref.meta.get("serial") or "Imported"
         folder = ref.meta.get("cam_folder") or "LOCAL"
         stem = f"{ref.stem}_HDR"
-        d = self.item_dir(serial, folder, stem)
+        d = _merged_dir(ref, "_HDR")
         if os.path.exists(d):
             shutil.rmtree(d)
         say("Finding the reference frame's microlens grid…")
@@ -462,6 +526,40 @@ class Library:
             item.save_meta()
         except Exception:          # noqa: BLE001 - a missing thumbnail isn't fatal
             pass
+
+
+REUSE_SEP = "~"
+REUSE_TAG = re.compile(r"\d{8}T\d{6}(-\d+)?")
+
+
+def _merged_dir(ref, suffix):
+    """A merge's folder, next to and named after its reference item's own folder
+    (not its camera name, which another photo may reuse), so re-merging the same
+    bracket replaces only its own earlier merge."""
+    return ref.path.rstrip("\\/") + suffix
+
+
+def _sizes_agree(cap, d):
+    """True if `d` has at least one of the capture's files and every one it has
+    is the camera's size."""
+    seen = False
+    for ext, size in cap.files.items():
+        p = os.path.join(d, f"{cap.stem}.{ext}")
+        if os.path.exists(p):
+            if os.path.getsize(p) != size:
+                return False
+            seen = True
+    return seen
+
+
+def _capture_tag(txt):
+    """'20261208T064234' from a .TXT's capture time (UTC), else the time now."""
+    try:
+        md = json.loads(txt)["master"]["picture"]["frameArray"][0]["frame"]["metadata"]
+        z = md["devices"]["clock"]["zuluTime"]
+        return dt.datetime.strptime(z[:19], "%Y-%m-%dT%H:%M:%S").strftime("%Y%m%dT%H%M%S")
+    except Exception:              # noqa: BLE001 - no or odd .TXT
+        return dt.datetime.now().strftime("%Y%m%dT%H%M%S")
 
 
 def _guess_serial(path):
