@@ -102,14 +102,48 @@ def first_token(cmd: str) -> str:
     return cmd.split()[0] if cmd else ""
 
 
-def classify(cmd: str) -> str:
-    """Return 'blocked', 'risky', or 'ok'."""
+def _inject_rule(cmd: str):
+    """`rfiinject` is safe or not depending on its event (fw 1.0a208, RE'd
+    2026-12-07 from cmd_rfiinject @0x80138ea4). Returns (kind, reason) or None.
+
+    Usage: rfiinject ["verbose"] <event> [args]. Events: touch-down/touch-up
+    <x> <y>, slider-down/slider-up <x 0..100>, button-down/button-up <id 0|1>,
+    usb <a> <b>. Button 0 is the shutter (rficapture presses it); button 1 is
+    power, whose press runs the long-hold power-off handling. A fake USB event
+    changes what the camera thinks the cable is doing, and the USB-connected
+    screen's only command enters firmware-update mode, so it is never sent."""
+    toks = cmd.strip().lower().split()
+    if not toks or toks[0] != "rfiinject":
+        return None
+    args = toks[1:]
+    if args and args[0] == "verbose":
+        args = args[1:]
+    event = args[0] if args else ""
+    if event in ("touch-down", "touch-up", "slider-down", "slider-up"):
+        return None
+    if event in ("button-down", "button-up"):
+        if args[1:2] == ["0"]:
+            return None
+        return ("risky", "presses the power button (can switch the camera off)")
+    return ("blocked", f"injects an unknown or USB event ({event or 'none'})")
+
+
+def _rule(cmd: str):
+    """(kind, reason) for a command; kind is 'blocked', 'risky' or 'ok'."""
+    rule = _inject_rule(cmd)
+    if rule:
+        return rule
     tok = first_token(cmd).lower()
     if tok in BLOCKED:
-        return "blocked"
+        return "blocked", BLOCKED[tok]
     if tok in RISKY:
-        return "risky"
-    return "ok"
+        return "risky", RISKY[tok]
+    return "ok", ""
+
+
+def classify(cmd: str) -> str:
+    """Return 'blocked', 'risky', or 'ok'."""
+    return _rule(cmd)[0]
 
 
 def check(cmd: str, allow_dangerous: bool = False) -> str:
@@ -117,11 +151,11 @@ def check(cmd: str, allow_dangerous: bool = False) -> str:
 
     Returns the classification so the caller can log risky commands.
     """
-    kind = classify(cmd)
+    kind, reason = _rule(cmd)
     if kind == "blocked" and not allow_dangerous:
         tok = first_token(cmd)
         raise BlockedCommand(
-            f"'{tok}' is blocked: {BLOCKED[tok]}. "
+            f"'{tok}' is blocked: {reason}. "
             f"Pass allow_dangerous=True only if you are certain."
         )
     return kind
