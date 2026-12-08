@@ -626,7 +626,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | Research item | In Studio |
 |---|---|
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
-| 2. Phone app | **Started** in its own repo, `F:\ExtraLytroCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
+| 2. Phone app | **Started** in its own repo, `F:\ExtraCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
 | 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
