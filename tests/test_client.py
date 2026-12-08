@@ -63,6 +63,12 @@ def test_safety_risky_and_ok():
     assert safety.classify("rfilua3 print(1)") == "ok"
 
 
+def test_safety_blocks_raw_media_reads():
+    for c in ["sdread 0 1", "sdread 0 1 1", "nandread 0", "mdirect 5 0 0 1 0", "smed FLASH"]:
+        assert safety.classify(c) == "blocked", c
+    assert safety.classify("dump c 2147487744 16") == "ok"
+    assert safety.classify("txt") == "ok"
+
 def test_safety_rfiinject_by_event():
     ok = ["rfiinject touch-down 64 64", "rfiinject verbose touch-up 1 2",
           "rfiinject slider-down 50", "rfiinject button-down 0", "rfiinject button-up 0"]

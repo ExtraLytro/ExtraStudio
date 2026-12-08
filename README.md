@@ -4,7 +4,7 @@
 
 [![Tests](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-E9A23B?style=flat-square)](LICENSE)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-15171A?style=flat-square)
+![Platform: Windows, Linux, macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-15171A?style=flat-square)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-15171A?style=flat-square&logo=python&logoColor=white)
 ![Camera: Lytro F01](https://img.shields.io/badge/camera-Lytro%20F01-15171A?style=flat-square)
 
@@ -12,7 +12,7 @@
 
 Lytro is gone. Its desktop software no longer works and its online service shut
 down, which left a lot of first-generation Lytro cameras holding photos nobody
-could get to. ExtraStudio is a free, open-source Windows app that brings them back:
+could get to. ExtraStudio is a free, open-source app that brings them back:
 plug the camera in, copy your photos off, and refocus them after the fact, just as
 the camera promised.
 
@@ -58,18 +58,21 @@ shot is imported automatically.
 3. Double-click **`setup.bat`** once. It installs everything, including the right
    AI support for your graphics card.
 4. Double-click **`run.bat`** to start ExtraStudio from then on.
-
-On Linux or a Mac, run `./setup.sh` once and `./run.sh` after that (see the
-[user guide](docs/USER_GUIDE.md#linux-and-macos)).
 5. Turn the camera on and plug it in, then open the **Camera** tab and click
    **Connect**.
+
+On Linux or a Mac, install Python 3.12, then run `./setup.sh` once and
+`./run.sh` after that. Linux needs a one-time USB rule; a Mac connects over
+Wi-Fi only. The [user guide](docs/USER_GUIDE.md#linux-and-macos) has the details.
 
 ## Is it safe for my camera?
 
 Yes, as far as anyone can make it. ExtraStudio installs nothing on the camera and
 never touches its firmware. The first-gen Lytro can't be recovered if its firmware
 is damaged, so the commands that could do that are blocked, with no way to turn
-the block off.
+the block off. So are the low-level storage commands that bypass the camera's
+filesystem: one of them stalled the storage controller in testing (the camera
+recovered on its own, with nothing lost).
 
 ## Which cameras?
 
@@ -77,7 +80,9 @@ The **first-generation Lytro** (the "stick" camera, model F01). Support for the
 second Lytro camera, the **Illum**, is planned for when we can get hold of one to
 test with.
 
-Made for Windows. Linux and macOS support is new and not yet tested on a real camera.
+Windows 10 and 11 are the main platforms and have been tested with the camera.
+Linux and macOS run from source and pass the automated tests, but haven't been
+tried with a real camera yet.
 
 ## Learn more
 

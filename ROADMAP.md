@@ -743,6 +743,32 @@ error or the dump after nobody was listening. To find out, send it again with
 one connection kept open and the console polled for a minute or two, without
 unlocking in between.
 
+**Resent 2026-12-07 on one connection, polled: it stalls the flash
+controller. `sdread` and the other raw media commands are now BLOCKED in
+`safety.py`.** Within seconds the camera's USB link reset (Studio: "the
+camera's USB connection reset"). Read back without discarding the buffer,
+the console showed `Mass Storage CBW read - failed`, then `FCU failed: timed
+out!` / `FCU failed while waiting for End of Transfer` (V8 Addr 0xFA, Start
+Sector 13624373, 1 sector), then the USB mode bouncing to the viewfinder and
+back (`USB callback returned in 5128ms [1 -> 5]`). FCU is the flash
+controller unit: port 0 is the live eMMC's controller, and the raw read
+fought the filesystem and USB mass storage for it. **No reboot** (uptime kept
+counting, ~8,860 s), and afterwards the filesystem read back normally: 37
+captures, `B:\SETTINGS.TXT` / `USER.TXT` / `STATE.TXT`, free space unchanged
+(5,951,651,840 bytes). Blocked now: `sdread`, `cfread`, `ideread`, `ataread`,
+`msread(p)`, `ssfdcread(p)`, `nandread(p)`, `nandnsread(p)`, `noraread`,
+`noriread`, `norreadp`, `mdirect`, `mspeedtest`, `set_media`/`smed`, `mount`,
+`mountx`, `mountdram`, `burstmode`, `mretry` and the `*extra` file writers.
+**Raw eMMC image: only by a RAM module that reads through the filesystem's
+own locked media calls, or with an external reader.** Not through the
+monitor.
+
+`I:\CRASH005.LOG` (new since the 2026-12-06 backup) is **not** from this:
+it is from an earlier power-on (uptime 124 s, over Wi-Fi, battery 90 %
+discharging), "Allocator - pool not found" in `RfiUsbMonitor`, right after a
+raw memory read (`0x803BE334 = 0xAFBF009C`): the RAM-loader test noted under
+Status, already in Studio's backup.
+
 What the media ids are: `0x803f19cc` maps id → driver open stub. **Id 5 is
 the SD/MMC driver (`Os/Fs/Media/Sd/Fx_sd.c`, FUN_80399998 with port 0), id
 20 the same driver with port 1, id 12 another driver (0x8039ac8c), id 0 "no
