@@ -22,14 +22,19 @@ def _resp(cmd_class, cmd_sub, payload=b""):
 
 
 class FakeCamera(threading.Thread):
-    def __init__(self, host="127.0.0.1", port=0, max_read=None, blob=None):
+    def __init__(self, host="127.0.0.1", port=0, max_read=None, blob=None, drop_after=None):
         """max_read: biggest Read the fake honours; bigger ones get an empty
         reply (a guess at how the real camera might refuse). blob: bytes served
-        by LOAD_CAMERA_INFO instead of the info block, to test big downloads."""
+        by LOAD_CAMERA_INFO (and any file load) instead of the info block, to test
+        big downloads. drop_after: close the connection once, without replying,
+        at that Read (like the camera right after shooting over Wi-Fi); the fake
+        then takes a new connection."""
         super().__init__(daemon=True)
         self.max_read = max_read
         self.blob = blob
         self.read_sizes = []
+        self.drop_after = drop_after
+        self.connections = 0
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind((host, port))
@@ -52,22 +57,34 @@ class FakeCamera(threading.Thread):
         return bytes(blob)
 
     def run(self):
-        conn, _ = self.srv.accept()
-        with conn:
-            while True:
-                hdr = self._recvn(conn, BASE)
-                if not hdr:
+        while True:
+            conn, _ = self.srv.accept()
+            self.connections += 1
+            with conn:
+                if not self._serve(conn):
                     return
-                sync, length, flags, cclass, csub = struct.unpack("<IIIHB", hdr[:15])
-                hdr_extra = hdr[15:]
-                # read trailing payload for requests that carry one
-                payload = b""
-                if not flags & 0x01:
-                    payload = self._recvn(conn, length) or b""
-                self._handle(conn, cclass, csub, length, payload, hdr_extra)
+
+    def _serve(self, conn):
+        """False when the client closed; True after a deliberate drop."""
+        while True:
+            hdr = self._recvn(conn, BASE)
+            if not hdr:
+                return False
+            sync, length, flags, cclass, csub = struct.unpack("<IIIHB", hdr[:15])
+            hdr_extra = hdr[15:]
+            # read trailing payload for requests that carry one
+            payload = b""
+            if not flags & 0x01:
+                payload = self._recvn(conn, length) or b""
+            if (cclass == P.CMD_READ and csub == P.READ_READ and self.drop_after is not None
+                    and len(self.read_sizes) + 1 == self.drop_after):
+                self.read_sizes.append(length)
+                self.drop_after = None
+                return True
+            self._handle(conn, cclass, csub, length, payload, hdr_extra)
 
     def _handle(self, conn, cclass, csub, length, payload, hdr_extra=b""):
-        if cclass == P.CMD_LOAD and csub == P.LOAD_CAMERA_INFO:
+        if cclass == P.CMD_LOAD and (csub == P.LOAD_CAMERA_INFO or self.blob is not None):
             self._pending_stream = self.blob if self.blob is not None else self._info_blob()
             self._stream_off = 0
             conn.sendall(_resp(cclass, csub))

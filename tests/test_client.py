@@ -121,6 +121,24 @@ def test_big_chunk_falls_back_when_camera_refuses():
     assert srv.read_sizes[0] > 0xFFFF and all(s <= 0xFFFF for s in srv.read_sizes[1:])
 
 
+def test_dropped_download_reconnects_and_retries():
+    """Over Wi-Fi the camera twice closed the connection mid-download right
+    after a shot; a fresh connection read the file fine."""
+    import os
+    blob = os.urandom(2 * 1024 * 1024 + 99)
+    srv = FakeCamera(blob=blob)
+    srv.start()
+    time.sleep(0.1)
+    with LytroClient(host="127.0.0.1", port=srv.port, keepalive=False, timeout=3) as cam:
+        cam.unlock()
+        srv.unlocked = False
+        srv.drop_after = len(srv.read_sizes) + 2              # mid-file
+        data = cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.RAW")
+        assert data == blob
+        assert srv.connections == 2 and srv.unlocked        # unlocked again after reconnecting
+        assert len(cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.TXT")) == len(blob)
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

@@ -242,13 +242,43 @@ class LytroClient:
         one_line = " ".join(chunk.splitlines())
         return self.shell("rfilua3 " + one_line)
 
-    def download_file(self, cam_path: str) -> bytes:
-        """Read a file off the camera (e.g. 'I:\\DCIM\\...' or a Lua script)."""
+    def download_file(self, cam_path: str, retries=1) -> bytes:
+        """Read a file off the camera (e.g. 'I:\\DCIM\\...' or a Lua script).
+
+        Seen twice right after shooting over Wi-Fi: a read timed out, then the
+        camera closed the connection; a fresh connection then read the file
+        fine. So a dropped download reconnects and starts the file again
+        (reads change nothing on the camera)."""
         log.info("download %s", cam_path)
         with self._lock:
-            self._send(P.load_file(cam_path))
-            self._recv()
-            return self._read_stream()
+            for attempt in range(retries + 1):
+                try:
+                    self._send(P.load_file(cam_path))
+                    self._recv()
+                    return self._read_stream()
+                except (socket.timeout, ConnectionError, OSError) as e:
+                    if attempt >= retries:
+                        raise
+                    log.warning("download of %s dropped (%s); reconnecting to retry", cam_path, e)
+                    self._reconnect()
+
+    def _reconnect(self):
+        """A new connection in place of a broken one (unlocked again if it was).
+        Holds the lock, so the keep-alive waits instead of using the old socket."""
+        with self._lock:
+            if self._sock:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
+            time.sleep(1.0)
+            self._sock = socket.create_connection((self.host, self.port), self.timeout)
+            if self._unlocked:
+                if self._serial is None:
+                    self.info()
+                self._transact(P.exec_cmd(sha1_hex(self._serial + " please")))
+            log.info("reconnected to %s:%d", self.host, self.port)
 
     def battery(self) -> bytes:
         return self._transact(P.battery()).payload

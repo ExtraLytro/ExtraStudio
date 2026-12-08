@@ -396,7 +396,12 @@ Planned features, in order:
      **Wi-Fi transfers dropped twice** right after shooting: a 1 MB read timed
      out, the client fell back to 64 KB reads, then the camera closed the
      connection (with the idle timeout paused too); reconnecting and
-     importing again worked both times. Not investigated yet.
+     importing again worked both times. **Handled (2026-12-07):** a dropped
+     Wi-Fi download now reconnects (unlocking again) and starts that file
+     over, once (`LytroClient.download_file` / `_reconnect`; reads change
+     nothing on the camera). Tested against the fake camera dropping the
+     link mid-file; not yet seen on the camera (it wasn't on Wi-Fi). The
+     cause is still unknown.
    - **Faster opening (2026-12-07):** every open used to despeckle and rectify
      each frame's views (~7 s per frame; a 5-frame merge took ~90 s in the
      editor). Now the decode cache stores the views already despeckled
