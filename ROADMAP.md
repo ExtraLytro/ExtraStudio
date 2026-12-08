@@ -433,8 +433,11 @@ Planned features, in order:
      Wi-Fi download now reconnects (unlocking again) and starts that file
      over, once (`LytroClient.download_file` / `_reconnect`; reads change
      nothing on the camera). Tested against the fake camera dropping the
-     link mid-file; not yet seen on the camera (it wasn't on Wi-Fi). The
-     cause is still unknown.
+     link mid-file. **Verified on the camera 2026-12-07** (Wi-Fi): a 16 MB RAW
+     with the PC's socket cut 4 s in reconnected, unlocked again and
+     restarted; the copy was byte-identical to a clean download (16.6 s
+     against 10.0 s). That was a drop from the PC's side; the camera's own
+     drop after shooting hasn't recurred since. Its cause is still unknown.
    - **Faster opening (2026-12-07):** every open used to despeckle and rectify
      each frame's views (~7 s per frame; a 5-frame merge took ~90 s in the
      editor). Now the decode cache stores the views already despeckled
@@ -467,7 +470,10 @@ Planned features, in order:
    moves and ~20 viewfinder round-trips didn't reproduce it. The USB client now
    reopens and unlocks the camera on errno 55/1167/6 and raises `DeviceReset`;
    lens moves (absolute, so harmless to repeat) run once more, nothing else is
-   repeated. Not tried over Wi-Fi (`protocol.set_zoom` is the app's Wi-Fi zoom).
+   repeated. **Verified over Wi-Fi too (2026-12-07):** `lens.set_zoom` 957 → 860
+   in 1.7 s (focus to 706, the infinity focus there) and back in 1.8 s; the
+   lens is powered in the Wi-Fi viewfinder, so no screen switch is needed.
+   Putting focus back with `set_focus` landed on 728 for a start of 729.
 5. ~~Time-lapse: interval capture plus auto-import, driven from Studio.~~ Built
    and **run on the camera 2026-12-07** over USB. Camera tab → Time-lapse: every
    30 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
@@ -617,7 +623,32 @@ Nice to have:
   real callback is the USB-connected mode's, and it only handles command 1,
   which **enters firmware-update mode** (0x8005954c) — never send that. So
   on-camera text needs custom firmware (a mode that accepts command 0).
-- Remote button presses via `rfi.input.btn`.
+- Remote button presses. **Mapped 2026-12-07; no UI yet.** `rfi.input` only
+  *reads* buttons (`wait`/`mask`/`unmask`/`clear`), it can't press them. The
+  firmware's way in is `rfiinject ["verbose"] <event> [args]`
+  (`cmd_rfiinject` @0x80138ea4, RfiConsole.c), which feeds RfiGestures.c:
+  - `touch-down` / `touch-up <x> <y>`: the touchscreen. **Verified over USB:**
+    an injected tap in the viewfinder made the camera autofocus ("AF-SML
+    complete at focus position 703"). The coordinate range isn't known yet
+    (accepted 0..65535; 64,64 worked).
+  - `slider-down` / `slider-up <x 0..100>`: the zoom slider.
+  - `button-down` / `button-up <0|1>`: 0 is the shutter (`rficapture` is
+    exactly an injected button-0 press), 1 is power (its press starts the
+    long-hold power-off handling).
+  - `usb <a> <b>`: a fake cable event.
+  `extralytro/safety.py` now checks the event: touch, slider and button 0 pass;
+  button 1 (power) is "risky"; `usb` and unknown events are blocked (the
+  USB-connected screen's only command enters firmware-update mode).
+  Open: what Studio should offer. The obvious one is tap-to-focus by clicking
+  the live view (Wi-Fi), once the touch coordinate range is mapped.
+
+## Later
+
+Features the user wants eventually, not now:
+
+- **Persistent Wi-Fi:** have the camera auto-join a home network through its
+  settings DB, so Studio and the phone app can reach it without switching
+  networks. It writes settings, so it needs its own safety review first.
 
 ## From the research roadmap (`F:\ExtraLytro\ROADMAP.md`)
 
@@ -630,33 +661,117 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
-| 6. Persistent Wi-Fi: auto-join a home network via the settings DB | To do, after the settings probe. This would let Studio and the phone app reach the camera without switching networks. |
+| 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" below). |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
-| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. Flat-field not started. |
+| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: blocked on a matching white image** (see "Flat field" below). |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 
 The research repo's backup is complete (2026-12-06), and Studio's "Back up
 everything" now does the same, including the system files (see Status).
 
+### Flat field (2026-12-07)
+
+The only white image on the camera is `C:\T1CALIB\MOD_0002.RAW` (in the backup
+under `system/C/T1CALIB/`); dividing by it already failed (see "Factory
+calibration files" above). Decoded like a photo, its views fall off far more
+steeply than real photos': two views left of centre it is 0.61 of the centre
+view, against 0.78–0.84 in every library photo (zoom 697–982, 8 photos
+checked); the corner view is 0.16 against 0.35–0.44. Its centre view also
+varies 0.61–1.10 across the frame. Most likely `0002` is entry 2 of
+`MLACALIBRATION.TXT`'s zoom/focus table, i.e. **zoom 100 (wide), focus 1224**,
+where the exit pupil is much closer (43.9 mm against effectively infinite at
+the first focus). So dividing tele shots by it would over-brighten their outer
+views; it hasn't been wired into decode. Next: shoot one plain, evenly lit
+scene at zoom 100, focus ~1224 and check its view falloff against the white
+image. If they match, apply it to photos near that zoom only; for other zooms
+a per-zoom falloff model (from this camera's own photos, or new white shots
+against a diffuser) would be needed.
+
+### Raw eMMC image (2026-12-07)
+
 USB opens up a research gate too: OPEN_FIRMWARE.md lists a **raw eMMC image**
-as still missing, because it needs "a USB transport". The transport now works,
-but the vendor commands found so far read files, not raw blocks. A raw image
-still needs a block-level read command found in the firmware.
+as still missing, because it needs "a USB transport". The transport works.
+The firmware's own debug table @0x807fab20 has generic sector reads, all
+`<sector number> [num of sectors]`: `sdread`, `nandread`, `nandreadp`,
+`ataread`, `cfread`, `msread`, `ssfdcread` and others (Zcam/Zmisc/Monitor/Fs.c).
+`cmd_sdread` (0x80815a38) parses `%li %li %li`; the third number picks the
+media (0 → id 5, 1 → id 0x14, 2 → id 0xc) and all of them go to one reader
+(0x808155a4) that allocates from the "FLASH" pool. Which id is the 8 GB eMMC,
+and whether the sectors come back as a console hex dump, isn't known.
+**Emulator trace (2026-12-07, Unicorn with the stock image, `sscanf` and two
+allocators stubbed):** `sdread 0 1` allocates a 4 KB buffer and a 0x1230-byte
+handle, then calls `FsMediaOpen(handle, "FLASH", …)`, which takes the
+filesystem's ThreadX mutex before touching the media driver; the emulator
+stops there (no RTOS). So it goes through the normal filesystem media layer,
+not straight to the controller. Its only own strings are "FsMediaOpen failed
+( 0x%x )", "FsMediaRead failed ( 0x%x )" and "FAILURE !!!"; the dump format
+needs the camera. All three selectors (0, 1, 2) take the same path as far as
+the emulator gets (up to the mutex, before the media id is used).
+**Sent to the camera 2026-12-07 over USB: `sdread 0 1` printed nothing.** No
+sector dump, no "FsMediaOpen failed", nothing in the console afterwards
+either. The camera was fine afterwards (battery, `dir I:\DCIM`, console all
+normal).
+
+**Where the output goes (2026-12-07): not the explanation.** The sector bytes
+print through the dump helper 0x807e9f7c with `fprintf` on newlib's
+`stdout`, while the errors use `LogPrintf`. The guess was that `stdout`
+doesn't reach Studio. **Disproved on the camera:** `dump c 2147487744 16`
+(same helper, same `stdout`) came back over USB at once (`0x00001000: 00 00
+… ................` and the prompt; the bytes match the image). So both
+print paths reach the console.
+
+Every way out of the reader prints: open failure → "FsMediaOpen failed",
+read failure → "FsMediaRead failed" + "FAILURE !!!", success → the hex dump;
+the flagged second path (byte 0x808143e4 == 1, reads all sectors in one call)
+is the same. The only silent exit is a sector count of 0, and the count was 1.
+And `sdread` never printed its prompt: the USB shell got only the echoed
+line break and then nothing for 3 s (`ver` prints only a line break and
+`\DCIM>` over USB,
+so the console itself was normal afterwards). So `sdread 0 1` hadn't finished ~8 s
+after it was sent.
+
+**`txt` (2026-12-07, after the `sdread`): nothing is stuck.** The ThreadX
+table shows 73 threads and none waiting on a mutex or semaphore; USB
+commands run on `RfiUsbMonitor`, which was ready (it was running `txt`). So
+`sdread` did finish later. Its output was most likely thrown away:
+`LytroUSBClient.unlock()` drops whatever is buffered on the console (meant
+for the boot log), and the next check for late output ran right after an
+unlock. Best reading: the SD driver's open or read on port 0 took a long time
+(card-init timeouts on an empty or idle port would do it), then printed an
+error or the dump after nobody was listening. To find out, send it again with
+one connection kept open and the console polled for a minute or two, without
+unlocking in between.
+
+What the media ids are: `0x803f19cc` maps id → driver open stub. **Id 5 is
+the SD/MMC driver (`Os/Fs/Media/Sd/Fx_sd.c`, FUN_80399998 with port 0), id
+20 the same driver with port 1, id 12 another driver (0x8039ac8c), id 0 "no
+media".** The SD open first sets a hardware clock (`Os/Cgu/Cgu.c`). The eMMC
+is on one of the SD ports. Opening the port the filesystem already uses may
+re-initialise the card under the mounted volumes; port 0 being slow hints
+that `sdread … 1` (port 1) is the eMMC, so it stays untried (selector 1 → id 20 is port 1;
+selector 2 → id 12). When it finishes, the reader closes the media (FUN_80388838, `fx_mc.c`)
+and frees both buffers. Even with its output
+visible, 8 GB as hex text would be days of transfer: the realistic goal for
+`sdread` is the boot area and partition table, and a RAM module writing
+sectors to a file is the route to a full image.
 
 ## Platforms and license
 
-- **Windows only for now.** Mac and Linux support is deferred on purpose, to keep
-  setup and support simple while features are still moving. When it is picked up:
-  - Add `.sh` launchers next to `setup.bat` / `run.bat`.
-  - Replace `os.startfile` (`studio/library_tab.py`) with `QDesktopServices.openUrl`.
-  - Add a Linux udev rule for USB (VID 24cf, PID 00a1).
-  - Expect macOS to be Wi-Fi only: the OS claims the camera as a storage device.
-  - torch 2.4.1 (pinned for DirectML) has no Intel-Mac build, so AI on a Mac
-    needs Apple silicon.
-  - Packaged builds (PyInstaller via GitHub Actions) need a GitHub repo first. Keep
-    torch out of the bundle (download it on first use), and don't bundle the
-    Depth Anything Base/Large weights (CC-BY-NC).
+- **Linux and macOS: from source, added 2026-12-07, not yet run on either.**
+  `setup.sh` / `run.sh`; the library's "Show in folder" uses
+  `QDesktopServices.openUrl`; `tools/linux/60-extralytro.rules` (udev, VID 24cf
+  PID 00a1, `uaccess`) for USB without root; macOS refuses USB with a "use
+  Wi-Fi" message, since the OS claims the camera as a disk; the installer skips
+  AI on Intel Macs (torch 2.4.1 has no Intel-Mac build). CI now runs the tests
+  on Windows, Ubuntu and macOS (`tests.yml`).
+- **Packaged builds, added 2026-12-07.** `packaging/extrastudio.spec`
+  (PyInstaller) and `.github/workflows/build.yml` (all three OSes, by hand or on
+  a `v*` tag; uploads a zip/tarball per OS). Core app only: torch is left out,
+  so AI shows as unavailable in a packaged build. Built and started on this PC
+  (260 MB, starts and quits cleanly with `EXTRASTUDIO_SMOKE=1`). Still to do:
+  download torch on first use inside a packaged build; never bundle the Depth
+  Anything Base/Large weights (CC-BY-NC).
 - **License: GPL-3.0-or-later**, applied 2026-12-07 (`LICENSE`). All dependencies are
   compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache,
   DistgSSR MIT (keep its notice). Keep `firmware/` from the research repo private.

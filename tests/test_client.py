@@ -63,6 +63,21 @@ def test_safety_risky_and_ok():
     assert safety.classify("rfilua3 print(1)") == "ok"
 
 
+def test_safety_rfiinject_by_event():
+    ok = ["rfiinject touch-down 64 64", "rfiinject verbose touch-up 1 2",
+          "rfiinject slider-down 50", "rfiinject button-down 0", "rfiinject button-up 0"]
+    for c in ok:
+        assert safety.classify(c) == "ok", c
+    assert safety.classify("rfiinject button-down 1") == "risky"
+    assert safety.classify("rfiinject verbose button-up 1") == "risky"
+    for c in ["rfiinject usb 1 0", "rfiinject verbose usb 0 1", "rfiinject", "rfiinject bogus"]:
+        assert safety.classify(c) == "blocked", c
+    try:
+        safety.check("rfiinject usb 1 0")
+        assert False, "should be blocked"
+    except safety.BlockedCommand as e:
+        assert "USB" in str(e)
+
 def test_end_to_end_fake_camera():
     cam_srv = FakeCamera()
     cam_srv.start()

@@ -26,5 +26,14 @@ Each `tests/test_*.py` runs on its own the same way.
 
 ## Platforms
 
-Windows only for now. ROADMAP.md, under "Platforms and license", lists what Mac
-and Linux support would need.
+Windows is the main platform. Linux and macOS run from source with `setup.sh` /
+`run.sh`; CI runs the tests on all three (`.github/workflows/tests.yml`).
+`packaging/extrastudio.spec` builds a packaged app with PyInstaller (core app
+only, no torch); `.github/workflows/build.yml` builds it on all three when run
+by hand or on a `v*` tag. Locally:
+
+    .venv/Scripts/python -m pip install pyinstaller
+    .venv/Scripts/python -m PyInstaller packaging/extrastudio.spec --noconfirm
+
+Set `EXTRASTUDIO_SMOKE=1` to make the app quit half a second after it opens
+(the build workflow uses it to check that the bundle starts).

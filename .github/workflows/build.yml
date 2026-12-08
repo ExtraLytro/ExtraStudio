@@ -1,0 +1,48 @@
+name: Build
+
+# Packaged builds (core app, no AI). Run by hand or by pushing a v* tag.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install "PySide6>=6.6" "numpy>=1.26" "pillow>=10" tifffile imageio imageio-ffmpeg pyusb libusb-package pyinstaller
+      - name: Build
+        run: python -m PyInstaller packaging/extrastudio.spec --noconfirm
+      - name: Smoke test (imports only)
+        if: runner.os != 'macOS'
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          EXTRASTUDIO_SMOKE: "1"
+        run: |
+          exe=dist/ExtraStudio/ExtraStudio
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe"
+      - name: Archive
+        shell: bash
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = "macOS" ]; then ditto -c -k --keepParent ExtraStudio.app ../ExtraStudio-macOS.zip
+          elif [ "$RUNNER_OS" = "Windows" ]; then 7z a ../ExtraStudio-Windows.zip ExtraStudio
+          else tar czf ../ExtraStudio-Linux.tar.gz ExtraStudio; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExtraStudio-${{ runner.os }}
+          path: ExtraStudio-*.*

@@ -72,6 +72,11 @@ def main():
         print("Core app installed (AI features disabled).")
         return
 
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        print("Core app installed. AI features need an Apple-silicon Mac: "
+              f"{TORCH} has no Intel-Mac build.")
+        return
+
     names = gpu_names()
     print("GPUs found:", names or "none reported")
     if not a.cpu and has_nvidia():
@@ -97,7 +102,8 @@ def main():
             "from extralytro.device import available_devices, describe, get_device; "
             "print('available:', available_devices()); print('auto ->', describe(get_device()))")
     subprocess.call([sys.executable, "-c", code])
-    print(f"\nDone ({backend}). Start the app with run.bat")
+    launcher = "run.bat" if sys.platform == "win32" else "./run.sh"
+    print(f"\nDone ({backend}). Start the app with {launcher}")
 
 
 if __name__ == "__main__":

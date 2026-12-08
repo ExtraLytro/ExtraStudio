@@ -1,0 +1,6 @@
+# Lets the logged-in user talk to a first-generation Lytro (F01) over USB
+# without root. Install once:
+#   sudo cp tools/linux/60-extralytro.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger
+# then unplug and replug the camera.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="24cf", ATTRS{idProduct}=="00a1", MODE="0660", TAG+="uaccess"

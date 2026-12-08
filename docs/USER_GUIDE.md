@@ -38,6 +38,21 @@ in use is shown at the bottom right of the window.
   from the PC. About 1.5 MB/s, so a photo takes around 10 seconds.
 - **Auto** (the default) tries USB first, then Wi-Fi.
 
+### Linux and macOS
+
+Run `./setup.sh` once, then `./run.sh`. You need Python 3.12 (on Linux, also its
+`venv` package). This is new and hasn't been tried on a real camera yet.
+
+- **Linux USB:** install the udev rule once so you don't need root, then unplug
+  and replug the camera:
+
+      sudo cp tools/linux/60-extralytro.rules /etc/udev/rules.d/
+      sudo udevadm control --reload && sudo udevadm trigger
+
+- **macOS: Wi-Fi only.** macOS claims the camera as a disk, so ExtraStudio can't
+  talk to it over USB.
+- **AI on a Mac** needs Apple silicon; Intel Macs get the app without AI.
+
 On connect, ExtraStudio unlocks the camera with a per-connection handshake.
 Nothing is installed on or written to the camera to do this.
 
