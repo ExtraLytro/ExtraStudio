@@ -657,7 +657,7 @@ still needs a block-level read command found in the firmware.
   - Packaged builds (PyInstaller via GitHub Actions) need a GitHub repo first. Keep
     torch out of the bundle (download it on first use), and don't bundle the
     Depth Anything Base/Large weights (CC-BY-NC).
-- **License: planned GPL-3.0-or-later**, not yet applied. All dependencies are
+- **License: GPL-3.0-or-later**, applied 2026-12-07 (`LICENSE`). All dependencies are
   compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache,
   DistgSSR MIT (keep its notice). Keep `firmware/` from the research repo private.
 

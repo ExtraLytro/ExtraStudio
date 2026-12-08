@@ -2,6 +2,12 @@
 
 <img src="studio/assets/brand/github/extrastudio-banner.png" alt="ExtraStudio: the desktop studio for Lytro cameras">
 
+[![Tests](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-E9A23B?style=flat-square)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-15171A?style=flat-square)
+![Python 3.12](https://img.shields.io/badge/python-3.12-15171A?style=flat-square&logo=python&logoColor=white)
+![Camera: Lytro F01](https://img.shields.io/badge/camera-Lytro%20F01-15171A?style=flat-square)
+
 **Get your photos off your Lytro camera, and do more with them than Lytro ever let you.**
 
 Lytro is gone. Its desktop software no longer works and its online service shut
@@ -80,7 +86,17 @@ Windows only for now; Mac and Linux are planned later.
 
 ## License
 
-Free and open source, planned under **GPL-3.0-or-later**.
+Copyright © 2026 the ExtraLytro contributors.
+
+ExtraStudio is free software: you can redistribute it and/or modify it under the
+terms of the [GNU General Public License](LICENSE) as published by the Free
+Software Foundation, either **version 3 of the License, or (at your option) any
+later version** (GPL-3.0-or-later). It comes with no warranty.
+
+The DistgSSR network in `extralytro/third_party/` keeps its MIT license
+([LICENSE-BasicLFSR.txt](extralytro/third_party/LICENSE-BasicLFSR.txt)). Every
+dependency is GPL-compatible: PySide6 is LGPL, torch BSD, transformers and
+Swin2SR Apache-2.0.
 
 Builds on [lytro_unlock](https://github.com/ea/lytro_unlock) and
 [lytroctrl](https://github.com/ea/lytroctrl), DistgSSR ([BasicLFSR](https://github.com/ZhengyuLiang24/BasicLFSR), MIT) and
