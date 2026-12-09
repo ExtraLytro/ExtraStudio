@@ -19,6 +19,7 @@ from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as 
 from extralytro import capture as capmod
 from extralytro import shooting as S
 from . import motion as MOTION
+from .oncamera import OnCameraBox
 from . import timelapse as TL
 from .workers import CameraSession
 
@@ -881,6 +882,9 @@ class CameraTab(QWidget):
         lv.addWidget(expo)
         lv.addWidget(tlbox)
         lv.addWidget(lensbox)
+        self.oncam = OnCameraBox(lambda fn, *a, **k: self.session.submit(fn, *a, **k),
+                                 self.say, lambda: self.lens_table, self)
+        lv.addWidget(self.oncam)
         lv.addWidget(actions)
         self.live_label = QLabel()
         self.live_label.setMinimumHeight(0)
@@ -956,6 +960,8 @@ class CameraTab(QWidget):
                   self.btn_master):
             b.setEnabled(on and not busy)
         self.btn_tl.setEnabled(on)
+        if hasattr(self, "oncam"):
+            self.oncam.set_enabled(on and not busy)
         lens_ok = on and not busy and self.lens_table is not None and not self._zoom_busy
         self.zoom.setEnabled(lens_ok)
         self.focus.setEnabled(lens_ok and self.lens_pos[0] is not None)
