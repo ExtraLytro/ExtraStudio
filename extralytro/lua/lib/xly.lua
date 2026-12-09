@@ -161,6 +161,35 @@ function xly.config(defaults)
     end
     c[k] = v
   end
+  -- Launch arguments override the packed settings: `rfilua2 <path> k=v k=v`
+  -- makes the firmware run `rfi.argstr = "<path> k=v k=v"` before the script
+  -- (RfiLua.c FUN_8067be74, decompiled 2026-12-09), so a phone can set a
+  -- tool's settings at launch without uploading anything.
+  if type(rfi.argstr) == "string" then
+    local first = true
+    for tok in string.gmatch(rfi.argstr, "%S+") do
+      if first then
+        first = false                 -- the script path
+      else
+        local _, _, k, v = string.find(tok, "^([%a_][%w_]*)=(.*)$")
+        if not k then error("bad launch argument " .. tok) end
+        local d = defaults[k]
+        if d == nil then error("unknown setting " .. k) end
+        if type(d) == "number" then
+          local n = tonumber(v)
+          if not n then error(string.format("setting %s must be a number", k)) end
+          c[k] = n
+        elseif type(d) == "boolean" then
+          if v ~= "true" and v ~= "false" then
+            error(string.format("setting %s must be true or false", k))
+          end
+          c[k] = (v == "true")
+        else
+          c[k] = v
+        end
+      end
+    end
+  end
   xly.USB = c.usb
   return c
 end

@@ -226,6 +226,14 @@ def export_bundle(out_dir: str) -> list[str]:
         "value_rules": "numbers finite; bools true/false; strings in double quotes and "
                        "free of \\\" \\\\ newline NUL; keys [a-z][a-z0-9_]{0,30}; "
                        "set usb=true when connected over USB",
+        "launch": {
+            "command": "rfilua2 " + CAMERA_DIR + "/<tool>.lua k=v ...",
+            "value_pattern": ARG_VALUE.pattern,
+            "key_pattern": _NAME.pattern,
+            "max_length": MAX_LAUNCH,
+            "note": "the tool must already be installed (ExtraStudio or luatools.deploy); "
+                    "launch values override its packed settings",
+        },
         "tools": infos,
     }
     path = os.path.join(out_dir, "tools.json")
@@ -245,6 +253,40 @@ def read_log(cam, name: str) -> str:
 
 def camera_path(name: str) -> str:
     return f"{CAMERA_DIR}/{name}.lua"
+
+
+# Launch arguments end up inside a Lua string literal (rfi.argstr = "<line>",
+# built by the firmware with plain %s), so they must never hold a quote,
+# backslash, newline or other control character. ExtraCompanion's safety.dart
+# enforces the same pattern.
+ARG_VALUE = re.compile(r"[A-Za-z0-9_.,:/+-]{1,64}")
+MAX_LAUNCH = 240
+
+
+def launch_command(name: str, settings: dict | None = None) -> str:
+    """`rfilua2 i:/lua/<name>.lua k=v ...`: run an installed tool with settings
+    given at launch (they override the packed ones; see xly.config).
+    NEEDS-HW: rfi.argstr is read from the firmware code, not yet seen live."""
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"bad tool name {name!r}")
+    parts = [f"rfilua2 {camera_path(name)}"]
+    for k, v in sorted((settings or {}).items()):
+        if not _NAME.fullmatch(k):
+            raise ValueError(f"bad setting name {k!r}")
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        elif isinstance(v, (int, float)):
+            if v != v or v in (float("inf"), float("-inf")):
+                raise ValueError("settings must be finite numbers")
+            v = repr(v)
+        v = str(v)
+        if not ARG_VALUE.fullmatch(v):
+            raise ValueError(f"setting {k}={v!r} has characters a launch line can't carry")
+        parts.append(f"{k}={v}")
+    cmd = " ".join(parts)
+    if len(cmd) > MAX_LAUNCH:
+        raise ValueError(f"launch line is {len(cmd)} chars (max {MAX_LAUNCH})")
+    return cmd
 
 
 def camera_file(name: str) -> str:

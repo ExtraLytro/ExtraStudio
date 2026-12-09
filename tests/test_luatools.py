@@ -205,6 +205,40 @@ def test_bundle_template_filled_matches_pack():
 
 
 @needs_lua
+def test_launch_arguments_override_packed_settings():
+    cmd = luatools.launch_command("intervalometer", {"count": 3, "interval": 2.5})
+    assert cmd == "rfilua2 i:/lua/intervalometer.lua count=3 interval=2.5"
+    # what the firmware does with that line: rfi.argstr = "<everything after rfilua2>"
+    line = cmd[len("rfilua2 "):]
+    mock, err = run_tool("intervalometer", {"count": 9, "interval": 5},
+                         f'rfi.argstr = "{line}"')
+    assert err is None, err
+    shots = [mock.shots[i + 1].t for i in range(len(mock.shots))]
+    assert len(shots) == 3 and abs((shots[1] - shots[0]) - 2.5) < 0.2
+    mock, err = run_tool("focusbracket", {}, 'rfi.argstr = "i:/lua/f.lua positions=1190,1210"')
+    assert err is None and [mock.shots[i + 1].focus for i in range(2)] == [1190, 1210]
+
+
+@needs_lua
+def test_bad_launch_arguments_stop_before_anything_happens():
+    for argstr in ("x.lua count=many", "x.lua bogus=1", "x.lua count", "x.lua usb=yes"):
+        mock, err = run_tool("intervalometer", {}, f'rfi.argstr = "{argstr}"')
+        assert err and len(mock.shots) == 0 and len(mock.monitor) == 0, argstr
+
+
+def test_launch_command_refuses_unsafe_values():
+    ok = luatools.launch_command("focusbracket", {"positions": "600,620", "usb": True, "settle": 0.5})
+    assert ok == "rfilua2 i:/lua/focusbracket.lua positions=600,620 settle=0.5 usb=true"
+    for bad in ({"log": 'a"b'}, {"log": "a b"}, {"log": "a\\b"}, {"log": ""},
+                {"count": float("nan")}, {"Bad": 1}):
+        try:
+            luatools.launch_command("intervalometer", bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+@needs_lua
 def test_darkframes_sets_and_restores_the_flag():
     mock, err = run_tool("darkframes", {"count": 2, "delay": 1})
     assert err is None, err
