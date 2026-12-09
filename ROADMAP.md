@@ -677,6 +677,10 @@ Nice to have:
   real callback is the USB-connected mode's, and it only handles command 1,
   which **enters firmware-update mode** (0x8005954c) — never send that. So
   on-camera text needs custom firmware (a mode that accepts command 0).
+  **Refined 2026-12-09 (research repo):** the image has no binding for `rfi.layer` at all
+  (no `new`/`text2`/`hline`/`show` names anywhere, while every `___inspect*` name is
+  there), so the scripts that call it are leftovers. Custom firmware would have to add the
+  drawing functions too, not only a mode. `rfi.inspect` only reads UI state.
 - Remote button presses. **Mapped 2026-12-07; no UI yet.** `rfi.input` only
   *reads* buttons (`wait`/`mask`/`unmask`/`clear`), it can't press them. The
   firmware's way in is `rfiinject ["verbose"] <event> [args]`
