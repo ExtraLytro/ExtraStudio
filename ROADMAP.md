@@ -532,7 +532,7 @@ Planned features, in order:
    and **run on the camera 2026-12-07** over USB. Camera tab → Time-lapse: every
    30 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
    (the verified `capture()` path, with the Exposure box's settings; bracketing
-   must be off) plus an import when "Import after shooting" is on; imports are
+   must be off) plus an import when "Import new photos" (was "Import after shooting") is on; imports are
    tagged `item.json` → `timelapse: {id, index, interval, count}` and the Library
    shows "Time-lapse 3/30". Schedule: frame k at start + k × interval; a frame that
    overruns is followed by one immediate frame, never a burst. Stops by itself
@@ -677,6 +677,10 @@ Nice to have:
   real callback is the USB-connected mode's, and it only handles command 1,
   which **enters firmware-update mode** (0x8005954c) — never send that. So
   on-camera text needs custom firmware (a mode that accepts command 0).
+  **Refined 2026-12-09 (research repo):** the image has no binding for `rfi.layer` at all
+  (no `new`/`text2`/`hline`/`show` names anywhere, while every `___inspect*` name is
+  there), so the scripts that call it are leftovers. Custom firmware would have to add the
+  drawing functions too, not only a mode. `rfi.inspect` only reads UI state.
 - Remote button presses. **Mapped 2026-12-07; no UI yet.** `rfi.input` only
   *reads* buttons (`wait`/`mask`/`unmask`/`clear`), it can't press them. The
   firmware's way in is `rfiinject ["verbose"] <event> [args]`
@@ -696,6 +700,19 @@ Nice to have:
   Open: what Studio should offer. The obvious one is tap-to-focus by clicking
   the live view (Wi-Fi), once the touch coordinate range is mapped.
 
+**Auto-import from the camera's own shutter (2026-12-09, built, NEEDS-HW).** Over
+Wi-Fi, `studio/events.py` listens on the camera's event port (TCP 5677, one
+`[Name] detail\r` line per event, heartbeats every 100 ms). After a
+`NewPictureAvailable` or `PictureDeleted` event and a 1.5 s quiet period, Studio
+lists the card again. Photos that weren't in the last listing, and aren't already
+being imported, get imported when "Import new photos" is on. Nothing happens before
+the first listing after connecting. If the link drops, the watcher reconnects with
+a growing pause (2–30 s); if the port never answers, it says so in the log. USB has
+no event port, so nothing changes there. Tests: `tests/test_events.py` (fake event
+server, line endings, reconnect, the tab's import decision). **On hardware:** check
+that 5677 answers while Studio holds 5678, and that a shutter press on the camera
+brings the photo in.
+
 ## Later
 
 Features the user wants eventually, not now:
@@ -712,7 +729,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 |---|---|
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
 | 2. Phone app | **Started** in its own repo, `F:\ExtraCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
-| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). |
+| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). **On-camera scripts (2026-12-09):** Camera tab → "On-camera scripts" sends a packed, linted Lua tool (time-lapse, focus bracket at Studio's focus spacing, dark frames, a read-only check) to `I:\LUA\` and starts it with `rfilua2`; it keeps running after disconnecting. Tools and packer are shared with the research repo (`extralytro/lua`, `extralytro/luatools.py`). Not yet run on hardware. |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" below). |
