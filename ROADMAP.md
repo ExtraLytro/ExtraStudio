@@ -696,6 +696,19 @@ Nice to have:
   Open: what Studio should offer. The obvious one is tap-to-focus by clicking
   the live view (Wi-Fi), once the touch coordinate range is mapped.
 
+**Auto-import from the camera's own shutter (2026-12-09, built, NEEDS-HW).** Over
+Wi-Fi, `studio/events.py` listens on the camera's event port (TCP 5677, one
+`[Name] detail\r` line per event, heartbeats every 100 ms). After a
+`NewPictureAvailable` or `PictureDeleted` event and a 1.5 s quiet period, Studio
+lists the card again. Photos that weren't in the last listing, and aren't already
+being imported, get imported when "Import new photos" is on. Nothing happens before
+the first listing after connecting. If the link drops, the watcher reconnects with
+a growing pause (2–30 s); if the port never answers, it says so in the log. USB has
+no event port, so nothing changes there. Tests: `tests/test_events.py` (fake event
+server, line endings, reconnect, the tab's import decision). **On hardware:** check
+that 5677 answers while Studio holds 5678, and that a shutter press on the camera
+brings the photo in.
+
 ## Later
 
 Features the user wants eventually, not now:
