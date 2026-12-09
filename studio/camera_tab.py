@@ -19,6 +19,7 @@ from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as 
 from extralytro import capture as capmod
 from extralytro import shooting as S
 from . import motion as MOTION
+from .events import EventWatcher, new_captures
 from .oncamera import OnCameraBox
 from . import timelapse as TL
 from .workers import CameraSession
@@ -648,6 +649,14 @@ class CameraTab(QWidget):
         self._awake = False            # idle power-off currently paused by Studio
         self._polling = False
         self._low_warned = False
+        self._events = None             # EventWatcher while connected over Wi-Fi
+        self._known = set()             # capture keys in the last listing
+        self._handled = set()           # capture keys already sent to import
+        self._listed = False
+        self._event_timer = QTimer(self)    # one listing per burst of events
+        self._event_timer.setSingleShot(True)
+        self._event_timer.setInterval(1500)
+        self._event_timer.timeout.connect(self._pictures_changed)
         self._poll = QTimer(self)
         self._poll.setInterval(BATTERY_POLL_MS)
         self._poll.timeout.connect(self._poll_battery)
@@ -856,7 +865,9 @@ class CameraTab(QWidget):
         self.btn_live = QPushButton("Live view (experimental)")
         self.btn_settings = QPushButton("Camera settings…")
         self.btn_settings.setToolTip("Browse the camera's settings database (read-only)")
-        self.chk_autoimport = QCheckBox("Import after shooting")
+        self.chk_autoimport = QCheckBox("Import new photos")
+        self.chk_autoimport.setToolTip("Import photos taken from Studio, and over Wi-Fi also photos "
+                                       "taken with the camera's own shutter button")
         self.chk_autoimport.setChecked(True)
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
                   self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live,
@@ -1065,7 +1076,9 @@ class CameraTab(QWidget):
                                 on_done=self._show_recovered,
                                 on_error=lambda m: self.say("Exposure settings: " + m))
             self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
+            self._listed = False
             self.refresh()
+            self._watch_events(link)
             serial = info.get("serial", "")
             if serial:
                 self.session.submit(job_lens, self.library.calibration_dir, serial,
@@ -1236,6 +1249,41 @@ class CameraTab(QWidget):
         self.session.submit(job_list, on_done=self._show_list, on_error=self._err)
         self.session.submit(job_status, on_done=self._show_status, on_error=self.say)
 
+    # -- push events (Wi-Fi) ---------------------------------------------
+    def _watch_events(self, link):
+        if self._events is not None:
+            self._events.stop()
+            self._events = None
+        if link != "Wi-Fi":
+            return
+        w = EventWatcher(self.host.text().strip())
+        w.picturesChanged.connect(lambda _name: self._event_timer.start())
+        w.state.connect(self._event_state)
+        w.start()
+        self._events = w
+
+    def _event_state(self, what):
+        if what == "listening":
+            self.say("Listening for new pictures from the camera")
+        else:
+            self.say("Camera events: " + what)
+
+    def _pictures_changed(self):
+        """A picture was taken or deleted on the camera: list again and import
+        the new ones (if auto-import is on). Waits for the first listing."""
+        if not self._listed or self.session.worker.cam is None:
+            return
+
+        def done(caps):
+            new = new_captures(caps, self._known, self._handled)
+            self._show_list(caps)
+            if new:
+                self.say(f"New on the camera: {[c.stem for c in new]}")
+                if self.chk_autoimport.isChecked():
+                    self.import_caps(new)
+
+        self.session.submit(job_list, on_done=done, on_error=self._err)
+
     def preview(self, it):
         cap = it.data(Qt.UserRole)
         self.status.setText(f"Fetching the camera's preview of {cap.stem}…")
@@ -1249,6 +1297,8 @@ class CameraTab(QWidget):
 
     def _show_list(self, caps):
         self.caps = caps
+        self._known = {c.key for c in caps}
+        self._listed = True
         self.grid.clear()
         self._items = {}
         self.lbl["photos"].setText(str(len(caps)))
@@ -1292,6 +1342,7 @@ class CameraTab(QWidget):
         if not caps:
             self.say("Nothing to import.")
             return
+        self._handled.update(c.key for c in caps)
         self.say(f"Importing {len(caps)} photo(s) into {self.library.root}")
 
         def done(res):
@@ -1707,6 +1758,8 @@ class CameraTab(QWidget):
     def shutdown(self):
         if self.live:
             self.live.stop()
+        if self._events is not None:
+            self._events.stop()
         restore = (lambda cam: camops.set_idle_timeout(cam, True)) \
             if self.chk_awake.isChecked() else None     # normal power-saving back
         self.session.shutdown(before_close=restore)

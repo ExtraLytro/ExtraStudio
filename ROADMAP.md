@@ -532,7 +532,7 @@ Planned features, in order:
    and **run on the camera 2026-12-07** over USB. Camera tab → Time-lapse: every
    30 s–1 h, N frames or until stopped. Each frame is an ordinary tethered shot
    (the verified `capture()` path, with the Exposure box's settings; bracketing
-   must be off) plus an import when "Import after shooting" is on; imports are
+   must be off) plus an import when "Import new photos" (was "Import after shooting") is on; imports are
    tagged `item.json` → `timelapse: {id, index, interval, count}` and the Library
    shows "Time-lapse 3/30". Schedule: frame k at start + k × interval; a frame that
    overruns is followed by one immediate frame, never a burst. Stops by itself
