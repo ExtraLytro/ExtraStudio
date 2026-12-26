@@ -128,6 +128,14 @@ been tried with a real camera yet.
 - [FINDINGS.md](FINDINGS.md): hardware and protocol notes
 - [ROADMAP.md](ROADMAP.md): what's done, what's being tested, what's next
 
+## How this was made
+
+**Directed by a human, tested by a human, brought to life with
+[Claude Code](https://claude.com/claude-code).** I could have written this by hand, but it
+would have taken me years. I decide what gets built, Claude writes most of the code, and
+I try it on my own Lytro. The [user guide](docs/USER_GUIDE.md) says what has been verified on
+real hardware.
+
 ## Contact
 
 Report bugs on [GitHub](https://github.com/ExtraLytro/ExtraStudio/issues). For anything
