@@ -72,8 +72,10 @@ deleted at the end. An Intel Mac can't use the AI features.
 
 **What has been tested:** one Windows 11 PC with an AMD RX 9070 XT, running on the
 graphics card (DirectML). On the same PC the processor-only set works, and the NVIDIA set
-installs and loads, but it has never run on an actual NVIDIA card. Intel graphics and
-Apple GPUs haven't been tried either.
+installs and loads, but it has never run on an actual NVIDIA card. On GitHub's
+build machines, the Linux processor-only set and the Mac set (on an Apple GPU) install and
+pass a short calculation, but the AI features themselves haven't been tried there. Intel
+graphics and NVIDIA on Linux are untested.
 
 ### From source
 

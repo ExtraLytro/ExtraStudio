@@ -175,7 +175,10 @@ from the RAM-loader test after that backup. No errors in the app log.
     install, cancel, continue, use without a restart (DistgSSR, Depth Anything v2 Small,
     Swin2SR), removal. The processor-only set works too. The CUDA set downloads, verifies
     and loads, but only ran on the processor: there's no NVIDIA card here.
-  - **Still to do:** a real NVIDIA card (Windows and Linux) and a real Apple GPU;
+    The Build workflow installs the Linux processor-only and Mac sets and runs a short
+    calculation (on the Apple GPU on the Mac), not the AI features.
+  - **Still to do:** a real NVIDIA card (Windows and Linux), Intel graphics, and the AI
+    features on a Mac;
     `setup.bat` still picks CUDA for RTX 50 cards. Never bundle Depth Anything Base/Large
     (CC-BY-NC).
 
