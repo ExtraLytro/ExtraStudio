@@ -622,8 +622,10 @@ class Editor(QWidget):
             return
         from extralytro import superres
         if not superres.available():
-            QMessageBox.information(self, "AI upscaling", "AI upscaling needs torch and einops "
-                                    "(install with: pip install -e .[ai]).")
+            QMessageBox.information(self, "AI upscaling", "This copy of ExtraStudio has no AI "
+                                    "support. The packaged download leaves it out; install "
+                                    "from source with setup.bat (setup.sh on Linux/macOS) "
+                                    "to get it.")
             self.cmb_enhance.setCurrentIndex(0)
             return
         self.cmb_enhance.setEnabled(False)

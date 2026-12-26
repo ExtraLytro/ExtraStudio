@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in ExtraStudio didn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ExtraStudio version
+      description: Help → About, and whether you use the download or run from source.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: Camera connection
+      options: [USB, Wi-Fi, No camera involved]
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Camera firmware
+      description: Shown on the Camera tab after connecting.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >
+        Help → Open log folder, then paste the last part of studio.log. The log can
+        contain your camera's serial number and folder names that include your user
+        name. Remove those first: the camera's Wi-Fi unlock is derived from the serial.
+      render: text

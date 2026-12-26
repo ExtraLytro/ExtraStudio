@@ -867,7 +867,8 @@ class CameraTab(QWidget):
         self.btn_settings.setToolTip("Browse the camera's settings database (read-only)")
         self.chk_autoimport = QCheckBox("Import new photos")
         self.chk_autoimport.setToolTip("Import photos taken from Studio, and over Wi-Fi also photos "
-                                       "taken with the camera's own shutter button")
+                                       "taken with the camera's own shutter button "
+                                       "(that part is experimental)")
         self.chk_autoimport.setChecked(True)
         for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
                   self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live,

@@ -1,7 +1,7 @@
 """Zoom and focus motors (`rfitamron`), kept inside the factory-calibrated range.
 
 `rfitamron ?` reads the lens driver; `rfitamron az <step>` / `af <step>` move the
-zoom / focus motors (verified on <serial>, 2026-12-07: 929 -> 860 in < 1.5 s,
+zoom / focus motors (verified on the test camera, 2026-12-07: 929 -> 860 in < 1.5 s,
 motors stopped on target, positions kept when the camera goes back to its USB
 screen). Lower zoom steps are telephoto; 982 is the wide end.
 

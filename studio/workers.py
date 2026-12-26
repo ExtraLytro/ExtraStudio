@@ -7,9 +7,12 @@ CameraSession owns the single camera connection on its own thread; every
 camera operation is queued onto it so commands never interleave.
 """
 from __future__ import annotations
-import traceback
+import logging
 
 from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, Signal, Slot
+
+
+log = logging.getLogger("extralytro.studio")
 
 
 class _Signals(QObject):
@@ -46,7 +49,7 @@ class Task(QRunnable):
             self._report(e)
 
     def _report(self, e):
-        traceback.print_exc()
+        log.error("background job failed", exc_info=e)
         try:
             self.signals.error.emit(f"{type(e).__name__}: {e}")
         except RuntimeError:
@@ -92,7 +95,7 @@ class _CamWorker(QObject):
             res = fn(self.cam, *a, progress=lambda p: self.progress.emit(job_id, p), **k)
             self.result.emit(job_id, res)
         except Exception as e:                        # noqa: BLE001
-            traceback.print_exc()
+            log.exception("camera job failed")
             self.failed.emit(job_id, f"{type(e).__name__}: {e}")
 
 

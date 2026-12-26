@@ -13,7 +13,7 @@ from extralytro import lens  # noqa: E402
 
 lens.USB_VIEW_WAKE = 0.0
 
-# zoom/focus rows as in <serial>'s MLACALIBRATION.TXT (subset), unsorted like
+# zoom/focus rows as in the test camera's MLACALIBRATION.TXT (subset), unsorted like
 # the camera's, with the trailing NUL + sha1 line it has
 TABLE_TEXT = json.dumps({
     "zoomPosition": [100, 360, 860, 982],

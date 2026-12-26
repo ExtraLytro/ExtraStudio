@@ -16,7 +16,8 @@ ICON = os.path.join(BRAND, "extrastudio.ico" if sys.platform == "win32" else "pn
 a = Analysis(
     [os.path.join(ROOT, "studio", "__main__.py")],
     pathex=[ROOT],
-    datas=[(BRAND, "studio/assets/brand"),
+    datas=[(os.path.join(ROOT, "LICENSE"), "."),
+           (BRAND, "studio/assets/brand"),
            (os.path.join(ROOT, "extralytro", "third_party", "LICENSE-BasicLFSR.txt"),
             "extralytro/third_party"),
            (os.path.join(ROOT, "extralytro", "lua"), "extralytro/lua")],

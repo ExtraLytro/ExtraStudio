@@ -54,7 +54,7 @@ Run `./setup.sh` once, then `./run.sh`. You need Python 3.12 (on Linux, also its
 - **AI on a Mac** needs Apple silicon; Intel Macs get the app without AI.
 
 On connect, ExtraStudio unlocks the camera with a per-connection handshake.
-Nothing is installed on or written to the camera to do this.
+Nothing is installed on the camera to do this.
 
 ## Camera tab
 
@@ -74,7 +74,8 @@ Nothing is installed on or written to the camera to do this.
 - **Delete from camera**: only photos that are verified in your library.
 - **Read-only settings browser** for the camera's settings database, with secrets
   hidden unless you ask.
-- **Console**: camera shell and Lua. Dangerous commands are always blocked.
+- **Console**: a short list of read-only camera commands, such as `ver`, `dir` and
+  `rfibat`. Everything else is refused.
 
 ### Shooting from the PC
 
@@ -94,7 +95,13 @@ Nothing is installed on or written to the camera to do this.
   time-lapse) and subtracts it in decode, removing hot pixels and lifting shadows.
   Master dark frames can be built from many darks.
 - **Live view** (experimental, Wi-Fi only: the camera streams it on its own
-  network).
+  network), with optional motion-triggered pictures.
+- **On-camera scripts** (experimental, not yet tried on a real camera): sends a
+  small time-lapse, focus-bracket or dark-frame program to the camera's `I:\LUA`
+  folder and starts it. It keeps running after you disconnect; press MENU on the
+  camera to stop a time-lapse.
+- **Import from the camera's own shutter** (experimental, Wi-Fi only): with "Import
+  new photos" ticked, pictures you take on the camera are imported too.
 
 ## Library
 
@@ -158,8 +165,10 @@ The weights (14 MB each) live in `~/.extralytro/models` and download on first us
 | Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |
 | HDR and focus-bracket merges, dark frames | yes, on real brackets |
 | Manual exposure over Wi-Fi | **not yet** (verified over USB) |
-| Auto-rotate for portrait shots | **not yet**: level and pointing-down shots verified; sideways direction unconfirmed |
-| Live view | **not yet** |
+| Auto-rotate | yes, upside down and one sideways direction |
+| Live view, motion-triggered capture | yes (Wi-Fi) |
+| On-camera scripts | **not yet** |
+| Import from the camera's own shutter | **not yet** |
 | USB on PCs other than the development machine | **not yet** |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
@@ -167,7 +176,11 @@ The weights (14 MB each) live in `~/.extralytro/models` and download on first us
 ## Safety
 
 The first-gen Lytro has no known way to recover from a bad firmware write short
-of JTAG. ExtraStudio never installs or changes firmware, and its console refuses
-the commands that could damage the camera (format, NAND erase, firmware update,
-calibration writes and about 50 more). The full list is in ROADMAP.md under
-"Never use from Studio".
+of JTAG. ExtraStudio never installs or changes firmware, and its console
+only accepts commands that read. The commands known to be dangerous are listed in
+`extralytro/safety.py`.
+
+## Reporting a problem
+
+**Help → Open log folder** shows `studio.log`. Remove your camera's serial number
+and your user name before sharing it. Nothing is sent automatically.

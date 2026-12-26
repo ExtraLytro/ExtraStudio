@@ -104,7 +104,7 @@ def list_captures(cam, since=None):
 
 
 # Every A:/B:/C: path the stock firmware names (the research repo's
-# re/system_paths.txt, 2026-12-06); 47 exist on <serial>. They include the
+# re/system_paths.txt, 2026-12-06); 47 exist on the test camera. They include the
 # per-unit calibration: the T1CALIB white image + MLA calibration, the T2CALIB
 # hot pixels, L50CALIB and the C:\DEVICES configs. Copying these files IS the
 # calibration backup. The LOAD_CALIBRATION "calibration.bin" request is never

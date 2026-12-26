@@ -9,12 +9,12 @@ Builds on the unlock from https://github.com/ea/lytro_unlock (client:
 https://github.com/ea/lytroctrl). Unlock = SHA1(serial + " please") sent as
 EXEC_CMD (class 0xC0, sub 0xFF) over Wi-Fi (TCP 10.100.1.1:5678) or USB (SCSI).
 
-## Live hardware session (unit serial <serial>, fw 1.0a208 / v1.2.2)
+## Live hardware session (the test camera, fw 1.0a208 / v1.2.2)
 
 First real-camera session. Everything below is verified on the device over Wi-Fi
 (AP `lytro.camera.<nnn>`, camera at 10.100.1.1:5678).
 
-- **Unlock works** with SHA1(serial + " please"); serial read as <serial>.
+- **Unlock works** with SHA1(serial + " please"); serial read correctly.
 - **Inline Lua confirmed:** `rfilua3 print("sum",2+3)` -> `sum 5`,
   `print(_VERSION)` -> `Lua 5.1`, and `print(type(io),type(os))` -> `table table`.
   So Lua can read/write files on the camera — the persistence lever is real.
@@ -68,11 +68,11 @@ demodulation (`calib_refine.py`, after Dansereau CVPR 2013).
   light field confirms near/far. Metric fusion stays near pass-through even on
   close-ups. Matches the up-front research prediction.
 
-### Backup (unit <serial>)
+### Backup (the test camera)
 `scripts/backup.py` saved all 45 RAWs + most side-files (~797 MB,
 `backups/<serial>/`). 7 small files (5 .TXT, 2 .JPG) failed on an ANSI-garbled
 dir listing (parser fixed, d0b687c) and the camera-wide calibration/settings
-timed out — all collectable on a resumable re-run (see STATUS.md).
+timed out — all collectable on a resumable re-run.
 
 ## Firmware analysis — stock v1.2.2 (1.0a208-u.bin)
 

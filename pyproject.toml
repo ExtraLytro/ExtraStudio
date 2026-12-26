@@ -4,8 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extralytro-studio"
-version = "0.1.0"
+version = "0.1.0a1"
 description = "Manage and develop photos from first-generation Lytro light-field cameras"
+authors = [{name = "ExtraLytro contributors", email = "extralytro.pa1e6@passmail.com"}]
 requires-python = ">=3.11"
 license = {text = "GPL-3.0-or-later"}
 classifiers = [

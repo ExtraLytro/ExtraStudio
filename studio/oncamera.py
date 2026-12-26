@@ -67,10 +67,11 @@ class OnCameraBox(QGroupBox):
     the loaded lens.LensTable or None."""
 
     def __init__(self, submit, say, lens_table, parent=None):
-        super().__init__("On-camera scripts", parent)
+        super().__init__("On-camera scripts (experimental)", parent)
         self._submit, self._say, self._lens_table = submit, say, lens_table
         self.setToolTip(
-            "Sends a small program to the camera and starts it there. It keeps running "
+            "Experimental: not yet tried on a real camera. "
+            "Saves a small program to the camera's I:\\LUA folder and starts it there. It keeps running "
             "after you disconnect. Press MENU on the camera to stop a time-lapse.")
         form = QFormLayout(self)
         self.tool = QComboBox()

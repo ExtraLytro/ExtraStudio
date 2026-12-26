@@ -6,7 +6,7 @@
   `upscale.py`, `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
   `timelapse.py`, `app.py`
 - `extralytro/`: camera protocol + light-field decoding library (synced from the
-  [ExtraLytro](https://github.com/ZeddicusZull/ExtraLytro) research repo, which is
+  [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo, which is
   where new experiments start). Includes `superres.py` (DistgSSR, network
   vendored in `third_party/`, MIT), `lffx.py` (all-in-focus, flicker-free
   wiggle), `device.py` (CUDA/DirectML/MPS/CPU + CPU fallback), `darkframe.py`,

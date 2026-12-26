@@ -6,6 +6,8 @@ token is in BLOCKED is refused unless the caller passes allow_dangerous=True.
 """
 from __future__ import annotations
 
+import re
+
 # First token of a monitor command -> why it is dangerous.
 BLOCKED = {
     "nanderase": "erases the whole NAND",
@@ -30,6 +32,8 @@ BLOCKED = {
     "msflush": "writes contents into a file",
     "msflushp": "writes physical contents into a file",
     # found in the firmware's command tables (re/MONITOR_COMMANDS.md), 2026-12-06
+    "repeat": "runs another command, bypassing this filter",
+    "rfisfc": "calls an arbitrary function",
     "rfical": "re-runs the per-unit calibration (overwrites this camera's calibration)",
     "rfimcusetserno": "rewrites the camera serial number (the Wi-Fi unlock is derived from it)",
     "rfideldcf": "deletes all DCF images",
@@ -189,3 +193,29 @@ def check(cmd: str, allow_dangerous: bool = False) -> str:
             f"Pass allow_dangerous=True only if you are certain."
         )
     return kind
+
+
+# Studio's Console is typed by hand, so it gets an allowlist rather than BLOCKED:
+# Lua (rfilua*, where rfi.monitor runs any command), `repeat`, function calls and
+# memory writes would all get around a list of bad first words.
+CONSOLE_NO_ARGS = {"ver", "rfiver", "rfibat", "rfigettimestamp", "txt", "cpu", "rfipcbver"}
+CONSOLE_ARGS = {"help", "dir", "cd", "rfisettings", "rfigetsetting", "rfigetsettingex", "md5file"}
+CONSOLE_HELP = ("ver, rfiver, rfibat, rfigettimestamp, rfipcbver, txt, cpu, rfitamron ?, "
+                "help <name>, dir <path>, cd <path>, md5file <path>, "
+                "rfisettings <text>, rfigetsetting x <key>")
+_CONSOLE_TEXT = re.compile(r"[A-Za-z0-9_ .:\\/?*~-]+")
+
+
+def check_console(cmd: str) -> str:
+    """The command to send, or raise BlockedCommand unless it only reads."""
+    cmd = cmd.strip()
+    toks = cmd.split()
+    ok = bool(_CONSOLE_TEXT.fullmatch(cmd)) and (
+        toks[0] in CONSOLE_ARGS
+        or (len(toks) == 1 and toks[0] in CONSOLE_NO_ARGS)
+        or toks == ["rfitamron", "?"])
+    if not ok:
+        raise BlockedCommand("the Console only runs commands that read from the camera: "
+                             + CONSOLE_HELP)
+    check(cmd)
+    return cmd

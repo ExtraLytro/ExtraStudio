@@ -2,7 +2,7 @@
 
 <img src="studio/assets/brand/github/extrastudio-banner.png" alt="ExtraStudio: the desktop studio for Lytro cameras">
 
-[![Tests](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml)
+[![Tests](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-E9A23B?style=flat-square)](LICENSE)
 ![Platform: Windows, Linux, macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-15171A?style=flat-square)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-15171A?style=flat-square&logo=python&logoColor=white)
@@ -21,7 +21,7 @@ the camera promised.
   <br><sub>One Lytro photo, refocused after the shot in ExtraStudio.</sub>
 </p>
 
-Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ZeddicusZull/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ZeddicusZull/ExtraLytro) research repo.
+Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ExtraLytro/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo.
 
 ## What you can do
 
@@ -53,6 +53,14 @@ shot is imported automatically.
 
 ## Get started
 
+> **Early alpha.** Everything has been tested on one camera (firmware 1.0a208) and
+> one Windows PC. Back up your camera first, and please
+> [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
+
+These steps install from source, which includes the AI features. The packaged
+downloads need no Python but leave AI out; they aren't signed, so Windows may warn
+before the first start.
+
 1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11 PC.
 2. Download this repository (**Code → Download ZIP**) and unzip it.
 3. Double-click **`setup.bat`** once. It installs everything, including the right
@@ -67,12 +75,14 @@ Wi-Fi only. The [user guide](docs/USER_GUIDE.md#linux-and-macos) has the details
 
 ## Is it safe for my camera?
 
-Yes, as far as anyone can make it. ExtraStudio installs nothing on the camera and
-never touches its firmware. The first-gen Lytro can't be recovered if its firmware
-is damaged, so the commands that could do that are blocked, with no way to turn
-the block off. So are the low-level storage commands that bypass the camera's
-filesystem: one of them stalled the storage controller in testing (the camera
-recovered on its own, with nothing lost).
+Yes, as far as anyone can make it. ExtraStudio never touches the camera's firmware,
+and saves nothing on the camera unless you use the experimental on-camera scripts,
+which put small files in its `I:\LUA` folder. The first-gen Lytro can't be recovered
+if its firmware is damaged, so the commands known to do that are blocked, and the
+Console only accepts a short list of commands that read. Also blocked are the
+low-level storage commands that bypass the camera's filesystem: one of them stalled
+the storage controller in testing (the camera recovered on its own, with nothing
+lost).
 
 ## Which cameras?
 
@@ -91,6 +101,11 @@ tried with a real camera yet.
 - [Developing](docs/DEVELOPING.md): code layout and tests
 - [FINDINGS.md](FINDINGS.md): hardware and protocol notes
 - [ROADMAP.md](ROADMAP.md): what's done, what's being tested, what's next
+
+## Contact
+
+Report bugs on [GitHub](https://github.com/ExtraLytro/ExtraStudio/issues). For anything
+else, write to extralytro.pa1e6@passmail.com.
 
 ## License
 

@@ -7,7 +7,7 @@ items from it that belong in Studio are listed under "From the research roadmap"
 
 ## Status
 
-Verified on the real camera (F01, serial <serial>, fw 1.0a208, over Wi-Fi):
+Verified on the real camera (F01, fw 1.0a208, over Wi-Fi):
 connect and unlock, listing, import, backup, delete, battery, free space, clock
 sync, keep-awake, **fast downloads**. Decoding, refocus, depth, exports and AI x2
 upscaling were verified on real captures.
@@ -41,7 +41,7 @@ the chunk index is one byte, so a single USB download stops at 16 MiB. A RAW is
 
 **Backup now includes the per-unit calibration (2026-12-06).** "Back up
 everything" copies the 73 A:/B:/C: system files the firmware names into
-`system\<drive>\` (45 exist on <serial>). That covers the T1CALIB white image +
+`system\<drive>\` (45 exist on the test camera). That covers the T1CALIB white image +
 MLA calibration, the T2CALIB hot pixels, L50CALIB and the C:\DEVICES configs.
 Verified over USB: all 41 calibration and config files match the research repo's
 2026-12-06 backup byte for byte. The 4 that differ are files the camera rewrites
@@ -293,7 +293,7 @@ reference). The result is a new Library item that refocuses like any photo.
 
 **Fixed: lenslet grid origin (2026-12-08).** The old `calib_refine` (Fourier
 phase of |raw − local mean|) was wrong on *every* photo, not just dim ones: on
-the 64 library photos from <serial> it landed anywhere within ~5 px, and often
+the 64 library photos from the test camera it landed anywhere within ~5 px, and often
 put the "centre" view between lenslets — the edge views came out 1.1–1.8× brighter
 than the centre view, which shows as stripes, a magenta cast and washed-out
 colour. The rectified signal peaks on both discs and gaps, so its phase is
