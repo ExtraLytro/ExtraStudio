@@ -11,7 +11,7 @@ class at byte 0 and the sub-command at byte 2 (per martin-pr/lyli):
     exec command  C0 00 FF …  + data-out: text\\0      (unlock hash, shell)
     read uart     C6 00 02 …        data-in
 
-VERIFIED on hardware 2026-12-06 (<serial>, fw 1.0a208, Windows 11): all of the
+VERIFIED on hardware 2026-12-06 (the test camera, fw 1.0a208, Windows 11): all of the
 above. Windows shows the camera as a CD drive ("Lytro 8GB Camera", e.g. J:), and
 SCSI pass-through to that drive works as a NORMAL USER: no admin, no driver, no
 Zadig. Info, unlock, `rfibat`, `dir` and a 16 MB RAW download (7.3 MB/s, byte-

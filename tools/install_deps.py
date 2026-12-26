@@ -1,4 +1,4 @@
-"""Install ExtraLytro Studio's dependencies with the right AI back-end for this PC.
+"""Install ExtraStudio's dependencies with the right AI back-end for this PC.
 
 Detects the hardware and picks a PyTorch build that will use it:
     NVIDIA GPU            -> CUDA build of torch (fastest on NVIDIA)

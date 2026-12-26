@@ -1,13 +1,13 @@
-# ExtraLytro Studio — roadmap and handoff notes
+# ExtraStudio — roadmap and handoff notes
 
-_Last updated 2026-12-06._ This is where the work stands and what to do next. See
+_Last updated 2026-12-26._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
-hardware notes. The research repo `F:\ExtraLytro` has its own ROADMAP.md; the
+hardware notes. The research repo (ExtraLytro) has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
 
 ## Status
 
-Verified on the real camera (F01, serial <serial>, fw 1.0a208, over Wi-Fi):
+Verified on the real camera (F01, fw 1.0a208, over Wi-Fi):
 connect and unlock, listing, import, backup, delete, battery, free space, clock
 sync, keep-awake, **fast downloads**. Decoding, refocus, depth, exports and AI x2
 upscaling were verified on real captures.
@@ -41,7 +41,7 @@ the chunk index is one byte, so a single USB download stops at 16 MiB. A RAW is
 
 **Backup now includes the per-unit calibration (2026-12-06).** "Back up
 everything" copies the 73 A:/B:/C: system files the firmware names into
-`system\<drive>\` (45 exist on <serial>). That covers the T1CALIB white image +
+`system\<drive>\` (45 exist on the test camera). That covers the T1CALIB white image +
 MLA calibration, the T2CALIB hot pixels, L50CALIB and the C:\DEVICES configs.
 Verified over USB: all 41 calibration and config files match the research repo's
 2026-12-06 backup byte for byte. The 4 that differ are files the camera rewrites
@@ -151,6 +151,23 @@ from the RAM-loader test after that backup. No errors in the app log.
   time (it takes ~6 s over Wi-Fi), so the press follows the trigger at once;
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
+
+## First alpha (2026-12-26)
+
+- **Console:** Lua mode is gone and only commands that read are accepted
+  (`safety.check_console`). Before, Lua's `rfi.monitor`, `repeat` and `rfisfc` could
+  get a blocked command past the filter.
+- **Logging:** `studio/applog.py`, Help → Open log folder, and a GitHub bug form.
+- **Packaged builds** pass on GitHub for Windows, Linux and macOS. No AI in them.
+- **Still to do before release:** try the Windows download on a second PC with the
+  camera on USB. On-camera scripts and importing from the camera's own shutter are
+  marked experimental until they've run on hardware.
+- **After the alpha: AI in the packaged app (agreed 2026-12-26).** The app detects the
+  graphics card, offers the matching AI parts with their download size, and fetches
+  them after the user agrees: CUDA, DirectML, MPS or CPU, the same choice
+  `tools/install_deps.py` makes. Until then AI needs the source install. Needs testing
+  per GPU type, and a way to retry or remove the parts. Never bundle Depth Anything
+  Base/Large (CC-BY-NC).
 
 ## Next: manual shooting (the user's chosen next group)
 
@@ -293,7 +310,7 @@ reference). The result is a new Library item that refocuses like any photo.
 
 **Fixed: lenslet grid origin (2026-12-08).** The old `calib_refine` (Fourier
 phase of |raw − local mean|) was wrong on *every* photo, not just dim ones: on
-the 64 library photos from <serial> it landed anywhere within ~5 px, and often
+the 64 library photos from the test camera it landed anywhere within ~5 px, and often
 put the "centre" view between lenslets — the edge views came out 1.1–1.8× brighter
 than the centre view, which shows as stripes, a magenta cast and washed-out
 colour. The rectified signal peaks on both discs and gaps, so its phase is
@@ -721,14 +738,14 @@ Features the user wants eventually, not now:
   settings DB, so Studio and the phone app can reach it without switching
   networks. It writes settings, so it needs its own safety review first.
 
-## From the research roadmap (`F:\ExtraLytro\ROADMAP.md`)
+## From the research roadmap
 
 The research roadmap's "Do now" and research items, and where they stand in Studio:
 
 | Research item | In Studio |
 |---|---|
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
-| 2. Phone app | **Started** in its own repo, `F:\ExtraCompanion` (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
+| 2. Phone app | **Started** in its own repo, ExtraCompanion (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
 | 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). **On-camera scripts (2026-12-09):** Camera tab → "On-camera scripts" sends a packed, linted Lua tool (time-lapse, focus bracket at Studio's focus spacing, dark frames, a read-only check) to `I:\LUA\` and starts it with `rfilua2`; it keeps running after disconnecting. Tools and packer are shared with the research repo (`extralytro/lua`, `extralytro/luatools.py`). Not yet run on hardware. |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
@@ -855,13 +872,13 @@ sectors to a file is the route to a full image.
 
 ## Platforms and license
 
-- **Linux and macOS: from source, added 2026-12-07, not yet run on either.**
+- **Linux and macOS: from source, added 2026-12-07, not yet tried with a camera on either.**
   `setup.sh` / `run.sh`; the library's "Show in folder" uses
   `QDesktopServices.openUrl`; `tools/linux/60-extralytro.rules` (udev, VID 24cf
   PID 00a1, `uaccess`) for USB without root; macOS refuses USB with a "use
   Wi-Fi" message, since the OS claims the camera as a disk; the installer skips
   AI on Intel Macs (torch 2.4.1 has no Intel-Mac build). CI now runs the tests
-  on Windows, Ubuntu and macOS (`tests.yml`).
+  on Windows and Ubuntu (`tests.yml`) and on macOS daily (`tests-macos.yml`).
 - **Packaged builds, added 2026-12-07.** `packaging/extrastudio.spec`
   (PyInstaller) and `.github/workflows/build.yml` (all three OSes, by hand or on
   a `v*` tag; uploads a zip/tarball per OS). Core app only: torch is left out,
@@ -910,6 +927,6 @@ The list in `extralytro/safety.py` already blocks the brick and erase commands.
 - **Old venv:** `.venv-old-cpu` can be deleted.
 - **AI weights:** in `~/.extralytro/models`. DistgSSR x2 takes about 60 s per photo
   on the 9070 XT, and results are cached per photo.
-- **Research repo:** `F:\ExtraLytro` stays the research repo. The `extralytro/`
+- **Research repo:** ExtraLytro stays the research repo. The `extralytro/`
   package here was copied from it and has since diverged (usb, formats, camops,
   device, the listing fixes). Port fixes deliberately.

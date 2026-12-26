@@ -2,7 +2,7 @@
 
 <img src="studio/assets/brand/github/extrastudio-banner.png" alt="ExtraStudio: the desktop studio for Lytro cameras">
 
-[![Tests](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ZeddicusZull/ExtraStudio/actions/workflows/tests.yml)
+[![Tests](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-E9A23B?style=flat-square)](LICENSE)
 ![Platform: Windows, Linux, macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-15171A?style=flat-square)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-15171A?style=flat-square&logo=python&logoColor=white)
@@ -21,7 +21,7 @@ the camera promised.
   <br><sub>One Lytro photo, refocused after the shot in ExtraStudio.</sub>
 </p>
 
-Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ZeddicusZull/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ZeddicusZull/ExtraLytro) research repo.
+Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ExtraLytro/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo.
 
 ## What you can do
 
@@ -39,8 +39,8 @@ at once.
 
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
-**Make them look better.** AI upscaling doubles the resolution while keeping
-refocus working. Colour, exposure, contrast and the usual adjustments are all
+**Make them look better.** AI upscaling (when installed from source) doubles the
+resolution while keeping refocus working. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
@@ -53,26 +53,56 @@ shot is imported automatically.
 
 ## Get started
 
-1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11 PC.
-2. Download this repository (**Code → Download ZIP**) and unzip it.
-3. Double-click **`setup.bat`** once. It installs everything, including the right
-   AI support for your graphics card.
-4. Double-click **`run.bat`** to start ExtraStudio from then on.
-5. Turn the camera on and plug it in, then open the **Camera** tab and click
-   **Connect**.
+> **Early alpha.** Everything has been tested on one camera (firmware 1.0a208) and
+> one Windows PC. Back up your camera first, and please
+> [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
 
-On Linux or a Mac, install Python 3.12, then run `./setup.sh` once and
-`./run.sh` after that. Linux needs a one-time USB rule; a Mac connects over
-Wi-Fi only. The [user guide](docs/USER_GUIDE.md#linux-and-macos) has the details.
+There are two ways to install it. Both open the same library, so you can start with
+the download and switch later.
+
+| | Download | From source |
+|---|---|---|
+| Import, refocus, depth, editing, exports, shooting | yes | yes |
+| AI upscaling and AI-sharpened depth | **no** | **yes** |
+| You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
+
+### The download (no AI)
+
+1. Get the file for your system from
+   [Releases](https://github.com/ExtraLytro/ExtraStudio/releases) and unpack it.
+2. Open the unpacked `ExtraStudio` folder and start **ExtraStudio**.
+
+The downloads aren't signed yet, so Windows or macOS may warn you the first time.
+The [user guide](docs/USER_GUIDE.md#the-download-no-ai) explains what to do.
+
+### From source (with AI)
+
+1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11
+   PC. Use 3.12, not a newer version: the AI packages need it.
+2. Download this repository (**Code → Download ZIP**) and unzip it.
+3. Double-click **`setup.bat`** once. It downloads everything, including the AI
+   packages that suit your graphics card.
+4. Double-click **`run.bat`** to start ExtraStudio from then on.
+
+The AI models themselves download the first time you use each feature, so stay
+online for that. On Linux or a Mac, run `./setup.sh` once and `./run.sh` after that.
+
+### Connect the camera
+
+Turn the camera on, plug it in, then open the **Camera** tab and click **Connect**.
+Linux needs a one-time USB rule, and a Mac connects over Wi-Fi only; see the
+[user guide](docs/USER_GUIDE.md#linux-and-macos).
 
 ## Is it safe for my camera?
 
-Yes, as far as anyone can make it. ExtraStudio installs nothing on the camera and
-never touches its firmware. The first-gen Lytro can't be recovered if its firmware
-is damaged, so the commands that could do that are blocked, with no way to turn
-the block off. So are the low-level storage commands that bypass the camera's
-filesystem: one of them stalled the storage controller in testing (the camera
-recovered on its own, with nothing lost).
+Yes, as far as anyone can make it. ExtraStudio never touches the camera's firmware,
+and adds no files to it unless you use the experimental on-camera scripts,
+which put small files in its `I:\LUA` folder. The first-gen Lytro can't be recovered
+if its firmware is damaged, so the commands known to do that are blocked, and the
+Console only accepts a short list of commands that read. Also blocked are the
+low-level storage commands that bypass the camera's filesystem: one of them stalled
+the storage controller in testing (the camera recovered on its own, with nothing
+lost).
 
 ## Which cameras?
 
@@ -81,8 +111,8 @@ second Lytro camera, the **Illum**, is planned for when we can get hold of one t
 test with.
 
 Windows 10 and 11 are the main platforms and have been tested with the camera.
-Linux and macOS run from source and pass the automated tests, but haven't been
-tried with a real camera yet.
+Linux and macOS builds exist and the automated tests run on both, but neither has
+been tried with a real camera yet.
 
 ## Learn more
 
@@ -91,6 +121,11 @@ tried with a real camera yet.
 - [Developing](docs/DEVELOPING.md): code layout and tests
 - [FINDINGS.md](FINDINGS.md): hardware and protocol notes
 - [ROADMAP.md](ROADMAP.md): what's done, what's being tested, what's next
+
+## Contact
+
+Report bugs on [GitHub](https://github.com/ExtraLytro/ExtraStudio/issues). For anything
+else, write to extralytro.pa1e6@passmail.com.
 
 ## License
 

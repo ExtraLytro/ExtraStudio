@@ -69,6 +69,21 @@ def test_safety_blocks_raw_media_reads():
     assert safety.classify("dump c 2147487744 16") == "ok"
     assert safety.classify("txt") == "ok"
 
+def test_console_only_reads():
+    for c in ("ver", "dir I:\\", "rfibat", "rfitamron ?", "help dir", " rfisettings Exp "):
+        assert safety.check_console(c) == c.strip()
+    for c in ("", "rfilua3 rfi.monitor('format I:')", "rfilua", "rfilua2 i:/lua/x.lua",
+              "repeat 1 format I:", "rfisfc 1", "fc 0x80000000", "wl 0x80000000 0", "!script x",
+              "rfibat w 1", "rfitamron af 700", "del I:\\X", "reboot", "ver; format I:",
+              "ver\nformat I:", "cpu 1", "rfisetsetting bool X 1", "format I:"):
+        try:
+            safety.check_console(c)
+        except safety.BlockedCommand:
+            continue
+        raise AssertionError(f"Console allowed {c!r}")
+    assert safety.classify("repeat 1 format I:") == "blocked"
+
+
 def test_safety_rfiinject_by_event():
     ok = ["rfiinject touch-down 64 64", "rfiinject verbose touch-up 1 2",
           "rfiinject slider-down 50", "rfiinject button-down 0", "rfiinject button-up 0"]

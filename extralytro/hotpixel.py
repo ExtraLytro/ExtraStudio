@@ -2,7 +2,7 @@
 
 Every F01 carries a dark frame from the factory, C:\\T2CALIB\\HOTPIXEL.RAW (same
 packed 12-bit layout as a capture; ISO 793, 1/4 s, ~43 C). Its brightest pixels
-are hot on every shot: on <serial> the ~15k pixels standing > 600 above their
+are hot on every shot: on the test camera the ~15k pixels standing > 600 above their
 same-colour neighbours stand out in real captures too, by ~20 levels at ISO 200
 and ~200 at ISO 3200 (correlation with the dark frame 0.66; measured
 2026-12-07). In a light field each one lands in a single view of a single

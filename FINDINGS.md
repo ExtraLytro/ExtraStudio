@@ -9,12 +9,12 @@ Builds on the unlock from https://github.com/ea/lytro_unlock (client:
 https://github.com/ea/lytroctrl). Unlock = SHA1(serial + " please") sent as
 EXEC_CMD (class 0xC0, sub 0xFF) over Wi-Fi (TCP 10.100.1.1:5678) or USB (SCSI).
 
-## Live hardware session (unit serial <serial>, fw 1.0a208 / v1.2.2)
+## Live hardware session (the test camera, fw 1.0a208 / v1.2.2)
 
 First real-camera session. Everything below is verified on the device over Wi-Fi
 (AP `lytro.camera.<nnn>`, camera at 10.100.1.1:5678).
 
-- **Unlock works** with SHA1(serial + " please"); serial read as <serial>.
+- **Unlock works** with SHA1(serial + " please"); serial read correctly.
 - **Inline Lua confirmed:** `rfilua3 print("sum",2+3)` -> `sum 5`,
   `print(_VERSION)` -> `Lua 5.1`, and `print(type(io),type(os))` -> `table table`.
   So Lua can read/write files on the camera — the persistence lever is real.
@@ -54,7 +54,8 @@ The grey-world decode looked flat; the metadata carries the camera's ISP:
 linearize -> demosaic -> WB -> CCM -> auto-exposure -> gamma) matches the camera
 JPG's tone. Order: black-subtract (pre-demosaic) -> demosaic BGGR -> WB -> CCM ->
 exposure -> gamma. The grid origin is refined from the capture by FFT phase
-demodulation (`calib_refine.py`, after Dansereau CVPR 2013).
+demodulation (`calib_refine.py`, after Dansereau CVPR 2013). _Replaced 2026-12-08 by
+folding onto one lattice cell; see ROADMAP.md._
 
 ### Capability verdict (room scene IMG_0020 + close-up IMG_0024)
 - **Refocus** is the standout, and it only shines on **close-ups**: on IMG_0024
@@ -68,11 +69,12 @@ demodulation (`calib_refine.py`, after Dansereau CVPR 2013).
   light field confirms near/far. Metric fusion stays near pass-through even on
   close-ups. Matches the up-front research prediction.
 
-### Backup (unit <serial>)
+### Backup (the test camera)
 `scripts/backup.py` saved all 45 RAWs + most side-files (~797 MB,
 `backups/<serial>/`). 7 small files (5 .TXT, 2 .JPG) failed on an ANSI-garbled
 dir listing (parser fixed, d0b687c) and the camera-wide calibration/settings
-timed out — all collectable on a resumable re-run (see STATUS.md).
+timed out. Studio's "Back up everything" has since copied everything, including the
+system files (2026-12-06, see ROADMAP.md).
 
 ## Firmware analysis — stock v1.2.2 (1.0a208-u.bin)
 
@@ -136,8 +138,9 @@ Read from the research repo's Ghidra project (main image, elf_0002940), read-onl
   optics.miloush.net .../Firefly/ ; final is 1.0a208-u.bin (have it).
 
 ## Dangerous monitor commands — client blocks these by default
-nanderase, format, nandimg, nandwritep, ssfdcwritep, sdwrite, cfwrite, atawrite,
-rfimcuflash, rfibatwf, rfibatwritedfi, rfiprotect, rfifwup, del, delall, ren.
+About 80 commands: the full list, with the reason for each, is `BLOCKED` in
+`extralytro/safety.py`. Studio's Console goes further and only accepts a short list of
+commands that read.
 
 ## lytroctrl bugs noticed (reimplemented in our client)
 - `utils.keep_alive` builds a `GetCameraInfoTransact` but never calls `.transact()`

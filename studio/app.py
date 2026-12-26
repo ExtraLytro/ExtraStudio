@@ -3,12 +3,15 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QAction, QPalette, QColor, QFont, QIcon
+from PySide6.QtCore import QSettings, Qt, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QPalette, QColor, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                                QHBoxLayout, QLineEdit, QPushButton, QPlainTextEdit, QLabel,
-                               QComboBox, QMessageBox)
+                               QMessageBox)
 
+from extralytro import safety
+
+from . import applog
 from .library import Library
 from .library_tab import LibraryTab
 from .camera_tab import CameraTab
@@ -17,32 +20,28 @@ from .editor import Editor
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
 AMBER = QColor(0xE9, 0xA2, 0x3B)        # brand accent (assets/brand/BRAND.md)
-VERSION = "0.1.0"
+VERSION = "0.1.0-alpha.1"
 
 
 class ConsoleTab(QWidget):
-    """Advanced: monitor shell / Lua on the camera (dangerous commands stay blocked)."""
+    """Advanced: read-only monitor commands (safety.check_console is the allowlist)."""
 
     def __init__(self, camera_tab, parent=None):
         super().__init__(parent)
         self.camera_tab = camera_tab
-        warn = QLabel("Advanced. Runs commands on the camera's monitor shell or its Lua 5.1 "
-                      "interpreter. Commands that can erase or brick the camera are always blocked "
-                      "here. Everything runs from RAM; a camera restart undoes it.")
+        warn = QLabel("Advanced. Asks the camera's own command shell for information. Only "
+                      "commands that read are allowed: " + safety.CONSOLE_HELP)
         warn.setWordWrap(True)
         warn.setStyleSheet("color:#c9a227")
         self.out = QPlainTextEdit()
         self.out.setReadOnly(True)
         self.out.setFont(QFont("Consolas", 10))
-        self.mode = QComboBox()
-        self.mode.addItems(["Shell", "Lua"])
         self.inp = QLineEdit()
-        self.inp.setPlaceholderText("e.g.  ver   ·   dir I:\\   ·   print(_VERSION)")
+        self.inp.setPlaceholderText("e.g.  ver   ·   dir I:\\   ·   rfibat")
         self.inp.returnPressed.connect(self.run)
         b = QPushButton("Run")
         b.clicked.connect(self.run)
         h = QHBoxLayout()
-        h.addWidget(self.mode)
         h.addWidget(self.inp, 1)
         h.addWidget(b)
         v = QVBoxLayout(self)
@@ -57,12 +56,16 @@ class ConsoleTab(QWidget):
         if self.camera_tab.session.cam is None:
             self.out.appendPlainText("Not connected — connect on the Camera tab first.")
             return
-        lua = self.mode.currentText() == "Lua"
-        self.out.appendPlainText(("lua> " if lua else "> ") + cmd)
+        self.out.appendPlainText("> " + cmd)
         self.inp.clear()
+        try:
+            cmd = safety.check_console(cmd)
+        except safety.BlockedCommand as e:
+            self.out.appendPlainText(f"! {e}")
+            return
 
         def job(cam, progress=None):
-            return cam.lua(cmd) if lua else cam.shell(cmd)
+            return cam.shell(cmd)
 
         self.camera_tab.run_on_camera(job, on_done=lambda r: self.out.appendPlainText(r.rstrip()),
                                       on_error=lambda m: self.out.appendPlainText("! " + m))
@@ -105,6 +108,9 @@ class MainWindow(QMainWindow):
         sm.addAction(self.act_auto)
 
         m = self.menuBar().addMenu("&Help")
+        a = QAction("Open log folder", self)
+        a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(applog.LOG_DIR)))
+        m.addAction(a)
         a = QAction("About", self)
         a.triggered.connect(self.about)
         m.addAction(a)
@@ -198,6 +204,7 @@ def _set_windows_app_id():
 
 
 def main():
+    applog.setup(VERSION)
     from PIL import ImageFile
     ImageFile.LOAD_TRUNCATED_IMAGES = True      # some camera JPGs end early
     _set_windows_app_id()

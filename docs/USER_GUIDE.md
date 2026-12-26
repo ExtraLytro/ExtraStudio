@@ -10,24 +10,85 @@ to test with.
 
 ## Install and run
 
-On a new PC, double-click **`setup.bat`** once, then **`run.bat`** from then on.
-(`run.bat` runs setup automatically the first time.) You need Python 3.12 from
-[python.org](https://www.python.org/downloads/) installed first.
+There are two versions. They share the same library and settings, so you can switch
+at any time.
 
-Setup creates `.venv` and installs everything. It picks the AI back-end that fits
-the machine:
+- **The download** needs nothing else installed, but has **no AI**. Everything else
+  works, including the "Light field 2x (no AI)" upscale and depth maps.
+- **From source** adds AI upscaling and AI-sharpened depth. It needs Python 3.12.
 
-| Hardware | AI back-end |
+### The download (no AI)
+
+Get the file for your system from
+[Releases](https://github.com/ExtraLytro/ExtraStudio/releases) and unpack all of it;
+the program needs the files beside it.
+
+| System | File | Start it with |
+|---|---|---|
+| Windows 10/11 | `ExtraStudio-Windows.zip` | `ExtraStudio.exe` |
+| Linux | `ExtraStudio-Linux.tar.gz` | `./ExtraStudio/ExtraStudio` |
+| macOS (Apple silicon) | `ExtraStudio-macOS.zip` | `ExtraStudio.app` |
+
+The downloads aren't signed, so your system may stop them the first time. Only
+continue if you got the file from the page above.
+
+- **Windows** ("Windows protected your PC"): click **More info → Run anyway**.
+- **macOS**: try to open it once, then go to **System Settings → Privacy & Security**
+  and click **Open Anyway**.
+
+### From source (with AI)
+
+1. Install Python 3.12 from [python.org](https://www.python.org/downloads/). Newer
+   versions can't use the AI packages.
+2. On the project page choose **Code → Download ZIP** and unzip it.
+3. Double-click **`setup.bat`** once. It creates a `.venv` folder and installs
+   everything into it. Allow about 2.5 GB of disk space, or more with an NVIDIA card.
+4. Double-click **`run.bat`** from then on. (It runs setup by itself the first time.)
+
+On Linux and macOS use `./setup.sh` and `./run.sh` instead. Linux also needs
+Python's `venv` package (on Ubuntu, `python3.12-venv`).
+
+Setup picks the AI packages that fit the machine:
+
+| Hardware | AI runs on |
 |---|---|
-| NVIDIA GPU | CUDA |
-| Any other Windows GPU (AMD Radeon, Intel Arc/iGPU, NVIDIA without CUDA) | DirectML |
-| Apple silicon | MPS |
-| No usable GPU | CPU (multi-threaded) |
+| NVIDIA GPU | the GPU (CUDA) |
+| Any other Windows GPU (AMD Radeon, Intel Arc or built-in) | the GPU (DirectML) |
+| Apple silicon | the GPU (MPS) |
+| No usable GPU | the CPU, which is much slower |
+| Intel Mac | not available; the rest of the app works |
 
-At run time the app picks the best device automatically. If a GPU can't run a
-particular step, it **falls back to the CPU** on its own, so you always get a
-result. To override the choice, use **Settings → AI processing device**. The device
-in use is shown at the bottom right of the window.
+Options, typed in a terminal in the ExtraStudio folder:
+
+- `.\setup.bat --no-ai` leaves the AI packages out. Run `.\setup.bat` later to add them.
+- `.\setup.bat --cpu` installs AI but doesn't use the graphics card.
+
+**The AI models** are separate from the packages. Each downloads by itself the first
+time a feature needs it, and works offline after that:
+
+| Feature | Model | Size | Stored in |
+|---|---|---|---|
+| Light-field upscale x2 or x4 | DistgSSR | 14 MB each | `.extralytro/models` in your user folder |
+| AI-sharpened depth | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
+| Extra image upscale | Swin2SR | downloads on first use | `.cache/huggingface` in your user folder |
+
+**Is AI working?** The bottom right of the window shows the device in use. "AI
+features need torch" means the AI packages aren't installed. If a GPU can't run a
+step, the app falls back to the CPU by itself. To choose the device yourself, use
+**Settings → AI processing device**.
+
+**If `run.bat` does nothing**, setup probably didn't finish: run `setup.bat` again
+and read its last lines.
+
+### Updating and removing
+
+- **Update the download:** unpack the new version into a new folder and delete the
+  old one.
+- **Update a source install:** download the new ZIP, or `git pull`, and run setup again.
+- **Remove:** delete the ExtraStudio folder. Models and logs are in `.extralytro` in
+  your user folder.
+- **Your photos** are separate, by default in `Pictures/ExtraLytro Library`. Updating
+  or removing ExtraStudio doesn't touch them.
 
 ## Connecting the camera
 
@@ -40,21 +101,20 @@ in use is shown at the bottom right of the window.
 
 ### Linux and macOS
 
-Run `./setup.sh` once, then `./run.sh`. You need Python 3.12 (on Linux, also its
-`venv` package). This is new and hasn't been tried on a real camera yet.
+Neither has been tried with a real camera yet.
 
 - **Linux USB:** install the udev rule once so you don't need root, then unplug
-  and replug the camera:
+  and replug the camera. If you use the download, get
+  [the rule file](../tools/linux/60-extralytro.rules) first and use its path here:
 
       sudo cp tools/linux/60-extralytro.rules /etc/udev/rules.d/
       sudo udevadm control --reload && sudo udevadm trigger
 
 - **macOS: Wi-Fi only.** macOS claims the camera as a disk, so ExtraStudio can't
   talk to it over USB.
-- **AI on a Mac** needs Apple silicon; Intel Macs get the app without AI.
 
 On connect, ExtraStudio unlocks the camera with a per-connection handshake.
-Nothing is installed on or written to the camera to do this.
+Nothing is installed on the camera to do this.
 
 ## Camera tab
 
@@ -74,7 +134,8 @@ Nothing is installed on or written to the camera to do this.
 - **Delete from camera**: only photos that are verified in your library.
 - **Read-only settings browser** for the camera's settings database, with secrets
   hidden unless you ask.
-- **Console**: camera shell and Lua. Dangerous commands are always blocked.
+- **Console**: a short list of read-only camera commands, such as `ver`, `dir` and
+  `rfibat`. Everything else is refused.
 
 ### Shooting from the PC
 
@@ -94,7 +155,13 @@ Nothing is installed on or written to the camera to do this.
   time-lapse) and subtracts it in decode, removing hot pixels and lifting shadows.
   Master dark frames can be built from many darks.
 - **Live view** (experimental, Wi-Fi only: the camera streams it on its own
-  network).
+  network), with optional motion-triggered pictures.
+- **On-camera scripts** (experimental, not yet tried on a real camera): sends a
+  small time-lapse, focus-bracket or dark-frame program to the camera's `I:\LUA`
+  folder and starts it. It keeps running after you disconnect; press MENU on the
+  camera to stop a time-lapse.
+- **Import from the camera's own shutter** (experimental, Wi-Fi only): with "Import
+  new photos" ticked, pictures you take on the camera are imported too.
 
 ## Library
 
@@ -110,12 +177,14 @@ All edits are non-destructive and saved per photo.
 
 - **Click anything to focus on it**, focus slider, aperture (depth of field),
   viewpoint shift (perspective), all-in-focus.
-- AI light-field upscaling (x2/x4), with refocus still working afterwards.
+- AI light-field upscaling (x2/x4), with refocus still working afterwards. Needs the
+  [source install](#from-source-with-ai).
 - Match the camera's own JPG colours with one checkbox.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
   rotate/flip, presets.
-- Depth map from the light field, optionally sharpened with Depth Anything v2.
+- Depth map from the light field, sharpened with Depth Anything v2 when AI is
+  installed.
 
 ## Export
 
@@ -134,6 +203,9 @@ Each export keeps as much of the light field as the format allows.
 
 ## Upscaling
 
+AI upscaling needs the [source install](#from-source-with-ai). In the download, use
+"Light field 2x (no AI)".
+
 The F01 resolves about 330×330 per view. The recommended method is
 **AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
 *every view of the light field* together, so refocus, viewpoint and depth keep
@@ -146,7 +218,7 @@ Other options:
 - "x2 + Swin2SR 2x": an extra image upscale, for big prints (~1300 px).
 - "Light field 2x (no AI)": fast, and needs no AI install.
 
-The weights (14 MB each) live in `~/.extralytro/models` and download on first use.
+The models download on first use; see [From source](#from-source-with-ai).
 
 ## What's verified on real hardware
 
@@ -158,8 +230,10 @@ The weights (14 MB each) live in `~/.extralytro/models` and download on first us
 | Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |
 | HDR and focus-bracket merges, dark frames | yes, on real brackets |
 | Manual exposure over Wi-Fi | **not yet** (verified over USB) |
-| Auto-rotate for portrait shots | **not yet**: level and pointing-down shots verified; sideways direction unconfirmed |
-| Live view | **not yet** |
+| Auto-rotate | yes, upside down and one sideways direction |
+| Live view, motion-triggered capture | yes (Wi-Fi) |
+| On-camera scripts | **not yet** |
+| Import from the camera's own shutter | **not yet** |
 | USB on PCs other than the development machine | **not yet** |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
@@ -167,7 +241,11 @@ The weights (14 MB each) live in `~/.extralytro/models` and download on first us
 ## Safety
 
 The first-gen Lytro has no known way to recover from a bad firmware write short
-of JTAG. ExtraStudio never installs or changes firmware, and its console refuses
-the commands that could damage the camera (format, NAND erase, firmware update,
-calibration writes and about 50 more). The full list is in ROADMAP.md under
-"Never use from Studio".
+of JTAG. ExtraStudio never installs or changes firmware, and its console
+only accepts commands that read. The commands known to be dangerous are listed in
+`extralytro/safety.py`.
+
+## Reporting a problem
+
+**Help → Open log folder** shows `studio.log`. Remove your camera's serial number
+and your user name before sharing it. Nothing is sent automatically.
