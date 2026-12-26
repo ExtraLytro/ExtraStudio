@@ -16,6 +16,7 @@ from .library import Library
 from .library_tab import LibraryTab
 from .camera_tab import CameraTab
 from .editor import Editor
+from . import ai_dialog
 
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
@@ -97,7 +98,15 @@ class MainWindow(QMainWindow):
         self.camera_tab.libraryChanged.connect(self.library_tab.refresh)
 
         sm = self.menuBar().addMenu("&Settings")
+        self.ai_dialog = None
+        if ai_dialog.offered():
+            a = QAction("AI features…", self)
+            a.triggered.connect(self.show_ai_dialog)
+            sm.addAction(a)
+        self.editor.aiSetupWanted.connect(self.show_ai_dialog)
         self.dev_menu = sm.addMenu("AI processing device")
+        self.ai_device_label = QLabel()
+        self.statusBar().addPermanentWidget(self.ai_device_label)
         self._build_device_menu()
         self.act_auto = QAction("AI-upscale photos automatically when opened", self,
                                 checkable=True)
@@ -124,6 +133,7 @@ class MainWindow(QMainWindow):
         except Exception:            # noqa: BLE001
             devs = [("auto", "Automatic"), ("cpu", "CPU")]
             describe = get_device = None
+        self.dev_menu.clear()
         cur = self.settings.value("ai/device", "auto")
         grp = QActionGroup(self)
         for key, label in devs:
@@ -132,9 +142,23 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, k=key: self._set_device(k))
             grp.addAction(a)
             self.dev_menu.addAction(a)
-        self.ai_device_label = QLabel()
-        self.statusBar().addPermanentWidget(self.ai_device_label)
         self._set_device(cur, announce=False)
+
+    def show_ai_dialog(self):
+        if self.ai_dialog is None:
+            self.ai_dialog = ai_dialog.AiDialog(self.settings, self)
+            self.ai_dialog.changed.connect(self._ai_added)
+        self.ai_dialog.show()
+        self.ai_dialog.raise_()
+        self.ai_dialog.activateWindow()
+
+    def _ai_added(self):
+        """The packaged app has just added the AI parts: use them without a restart."""
+        self._build_device_menu()
+        self.editor.refresh_ai()
+        self.act_auto.blockSignals(True)     # show the new default without storing it
+        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
+        self.act_auto.blockSignals(False)
 
     def _set_device(self, key, announce=True):
         self.settings.setValue("ai/device", key)
@@ -142,7 +166,12 @@ class MainWindow(QMainWindow):
             from extralytro.device import describe, get_device
             d = describe(get_device(key))
         except Exception as e:       # noqa: BLE001
-            d = "CPU (AI features need torch)" if "torch" in str(e) else f"unavailable: {e}"
+            if "torch" not in str(e):
+                d = f"unavailable: {e}"
+            elif ai_dialog.offered():
+                d = "not installed (Settings → AI features)"
+            else:
+                d = "CPU (AI features need torch)"
         self.ai_device_label.setText(f"AI: {d}")
         if announce:
             self.show_status(f"AI processing will use {d}")
@@ -161,6 +190,8 @@ class MainWindow(QMainWindow):
                           "viewpoint, extract depth, upscale and export.")
 
     def closeEvent(self, e):
+        if self.ai_dialog:
+            self.ai_dialog.cancel()          # a download stops and continues another time
         self.editor._save()
         self.camera_tab.shutdown()
         super().closeEvent(e)
@@ -212,6 +243,7 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(app_icon())
     _dark(app)
+    ai_dialog.startup(QSettings("ExtraLytro", "Studio"))
     w = MainWindow()
     w.show()
     if os.environ.get("EXTRASTUDIO_SMOKE"):     # packaged-build check: start, then quit

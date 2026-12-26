@@ -15,6 +15,8 @@
   `safety.py` holds the command blocklist and the Console's allowlist; `luatools.py`
   packs and checks the scripts in `lua/`
 - `tools/install_deps.py`: hardware-aware installer used by `setup.bat`
+- `extralytro/aiparts.py` + `ai_packages.json`: the same choice for the packaged app,
+  which downloads the AI packages itself (`studio/ai_dialog.py` is its window)
 - `tests/`: offline tests with a fake camera, no hardware needed
 - `FINDINGS.md`: hardware and protocol notes
 - `ROADMAP.md`: status, verification notes and what's next
@@ -43,6 +45,22 @@ by hand or on a `v*` tag. A tag also creates a draft pre-release
 
 Set `EXTRASTUDIO_SMOKE=1` to make the app quit half a second after it opens
 (the build workflow uses it to check that the Windows and Linux bundles start).
+
+## AI parts in the packaged app
+
+The bundle has no torch. `aiparts.py` downloads pinned wheels, checks their SHA-256,
+unpacks them to `~/.extralytro/ai` and puts that folder last on `sys.path`. Before they
+count as installed, a second process (`ExtraStudio --ai-check`) loads them and runs a
+calculation on the GPU. numpy and Pillow always come from the bundle, so the spec packs
+all of both, plus the whole standard library.
+
+- **Change a version:** edit the pins in `aiparts.py`, then
+  `pip install uv packaging` and `python tools/lock_ai_packages.py`. Users with older
+  parts keep them and are told a newer set is available.
+- **Build with Python 3.12.** The wheels are made for it.
+- **Test a build:** `ExtraStudio --ai-install FOLDER [TARGET]` does the whole install
+  without a window and writes `FOLDER/result.json`. Targets are the keys in
+  `ai_packages.json`. The build workflow runs it on every system.
 
 ## Logs
 

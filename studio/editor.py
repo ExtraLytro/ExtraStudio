@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSlide
                                QFileDialog, QMessageBox, QProgressBar, QSplitter, QScrollArea,
                                QGridLayout)
 
-from . import engine, exports, upscale
+from . import ai_dialog, engine, exports, upscale
 from .engine import View, Edits, PRESETS
 from .imageview import ImageView
 from .workers import run_task
@@ -90,6 +90,7 @@ def _slider(lo, hi, val=0, scale=1.0):
 class Editor(QWidget):
     status = Signal(str)
     thumbChanged = Signal()
+    aiSetupWanted = Signal()             # packaged app: the user picked an AI feature
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -246,8 +247,7 @@ class Editor(QWidget):
         w = QWidget()
         f = QFormLayout(w)
         self.chk_ai_depth = QCheckBox("Sharpen with AI (Depth Anything v2)")
-        self.chk_ai_depth.setChecked(upscale.available())
-        self.chk_ai_depth.setEnabled(upscale.available())
+        self.refresh_ai()
         self.b_depth = QPushButton("Compute depth map")
         self.b_depth.clicked.connect(self.compute_depth)
         self.chk_show_depth = QCheckBox("Show depth overlay")
@@ -265,6 +265,14 @@ class Editor(QWidget):
         note.setStyleSheet("color:#888")
         f.addRow(note)
         return w
+
+    def refresh_ai(self):
+        """Match the controls to whether the AI packages are there (also after the
+        packaged app has just added them)."""
+        ok = upscale.available()
+        self.chk_ai_depth.setChecked(ok)
+        self.chk_ai_depth.setEnabled(ok)
+        engine.forget_mono()
 
     def _export_panel(self):
         w = QWidget()
@@ -622,11 +630,13 @@ class Editor(QWidget):
             return
         from extralytro import superres
         if not superres.available():
-            QMessageBox.information(self, "AI upscaling", "This copy of ExtraStudio has no AI "
-                                    "support. The packaged download leaves it out; install "
-                                    "from source with setup.bat (setup.sh on Linux/macOS) "
-                                    "to get it.")
             self.cmb_enhance.setCurrentIndex(0)
+            if ai_dialog.offered():
+                self.aiSetupWanted.emit()
+            else:
+                QMessageBox.information(self, "AI upscaling", "The AI packages aren't "
+                                        "installed. Run setup.bat (setup.sh on Linux/macOS) "
+                                        "to add them.")
             return
         self.cmb_enhance.setEnabled(False)
         item, pref = self.item, self.device_pref

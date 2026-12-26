@@ -162,12 +162,22 @@ from the RAM-loader test after that backup. No errors in the app log.
 - **Still to do before release:** try the Windows download on a second PC with the
   camera on USB. On-camera scripts and importing from the camera's own shutter are
   marked experimental until they've run on hardware.
-- **After the alpha: AI in the packaged app (agreed 2026-12-26).** The app detects the
-  graphics card, offers the matching AI parts with their download size, and fetches
-  them after the user agrees: CUDA, DirectML, MPS or CPU, the same choice
-  `tools/install_deps.py` makes. Until then AI needs the source install. Needs testing
-  per GPU type, and a way to retry or remove the parts. Never bundle Depth Anything
-  Base/Large (CC-BY-NC).
+- **AI in the packaged app: built 2026-12-26.** Settings → AI features… finds the
+  graphics card, shows the download size, and fetches the matching parts after the user
+  agrees (CUDA, DirectML, MPS or CPU, the same choice as `tools/install_deps.py`, except
+  RTX 50 cards: torch 2.4.1's CUDA build has no code for them, so they get DirectML).
+  - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
+    einops from an outside folder without trouble, next to the app's own numpy 2.5. A
+    helper process or per-GPU archives would add upkeep and hosting for nothing. It needed
+    the whole standard library, all of numpy and Pillow and their metadata in the bundle
+    (6 MB more), and no partial `packaging`/`setuptools`.
+  - **Tested:** on this PC (RX 9070 XT), packaged build with Python off the PATH: DirectML
+    install, cancel, continue, use without a restart (DistgSSR, Depth Anything v2 Small,
+    Swin2SR), removal. The processor-only set works too. The CUDA set downloads, verifies
+    and loads, but only ran on the processor: there's no NVIDIA card here.
+  - **Still to do:** a real NVIDIA card (Windows and Linux) and a real Apple GPU;
+    `setup.bat` still picks CUDA for RTX 50 cards. Never bundle Depth Anything Base/Large
+    (CC-BY-NC).
 
 ## Next: manual shooting (the user's chosen next group)
 
@@ -882,10 +892,9 @@ sectors to a file is the route to a full image.
 - **Packaged builds, added 2026-12-07.** `packaging/extrastudio.spec`
   (PyInstaller) and `.github/workflows/build.yml` (all three OSes, by hand or on
   a `v*` tag; uploads a zip/tarball per OS). Core app only: torch is left out,
-  so AI shows as unavailable in a packaged build. Built and started on this PC
-  (260 MB, starts and quits cleanly with `EXTRASTUDIO_SMOKE=1`). Still to do:
-  download torch on first use inside a packaged build; never bundle the Depth
-  Anything Base/Large weights (CC-BY-NC).
+  and the app adds it on request (see "AI in the packaged app" above). Built and
+  started on this PC (266 MB, starts and quits cleanly with `EXTRASTUDIO_SMOKE=1`).
+  Never bundle the Depth Anything Base/Large weights (CC-BY-NC).
 - **License: GPL-3.0-or-later**, applied 2026-12-07 (`LICENSE`). All dependencies are
   compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache,
   DistgSSR MIT (keep its notice). Keep `firmware/` from the research repo private.

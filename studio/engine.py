@@ -742,6 +742,11 @@ def enhance(lf: LightField, scale=2, prefer="auto", cache_dir=None, progress=Non
 _MONO = []
 
 
+def forget_mono():
+    """Look for the AI packages again next time (they can be added while running)."""
+    _MONO.clear()
+
+
 def _auto_mono():
     """Depth Anything v2 (small) if torch/transformers are installed, else None."""
     if not _MONO:

@@ -14,16 +14,16 @@ fails), and Settings > AI processing device lets you override it.
     python tools/install_deps.py --no-ai    # core app only (no torch)
 """
 import argparse
+import os
 import platform
-import shutil
 import subprocess
 import sys
 
-# torch-directml pins torch 2.4.x; keep every back-end on the same torch so the
-# app code paths are identical, and pick transformers that supports it.
-TORCH = "torch==2.4.1"
-VISION = "torchvision==0.19.1"
-TRANSFORMERS = "transformers>=4.45,<4.50"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# shared with the packaged app, which downloads the same parts itself
+from extralytro.aiparts import (CPU_INDEX, CUDA_INDEX, TORCH, TRANSFORMERS,  # noqa: E402
+                                VISION, gpu_names, has_nvidia)
+
 CORE = ["PySide6", "numpy", "pillow", "tifffile", "imageio", "imageio-ffmpeg",
         "pyusb", "libusb-package"]
 
@@ -32,29 +32,6 @@ def pip(*args):
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", *args]
     print(">", " ".join(cmd), flush=True)
     subprocess.check_call(cmd)
-
-
-def has_nvidia():
-    if shutil.which("nvidia-smi"):
-        try:
-            return subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True,
-                                  timeout=15).returncode == 0
-        except Exception:            # noqa: BLE001
-            return False
-    return False
-
-
-def gpu_names():
-    if sys.platform != "win32":
-        return []
-    try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                              "Get-CimInstance Win32_VideoController | "
-                              "Select-Object -ExpandProperty Name"],
-                             capture_output=True, text=True, timeout=20).stdout
-        return [l.strip() for l in out.splitlines() if l.strip()]
-    except Exception:                # noqa: BLE001
-        return []
 
 
 def main():
@@ -81,13 +58,13 @@ def main():
     print("GPUs found:", names or "none reported")
     if not a.cpu and has_nvidia():
         print("NVIDIA GPU -> CUDA build")
-        pip(TORCH, VISION, "--index-url", "https://download.pytorch.org/whl/cu124")
+        pip(TORCH, VISION, "--index-url", CUDA_INDEX)
         backend = "cuda"
     elif sys.platform == "darwin":
         pip(TORCH, VISION)
         backend = "mps/cpu"
     else:
-        pip(TORCH, VISION, "--index-url", "https://download.pytorch.org/whl/cpu")
+        pip(TORCH, VISION, "--index-url", CPU_INDEX)
         backend = "cpu"
         if not a.cpu and sys.platform == "win32" and names:
             try:
