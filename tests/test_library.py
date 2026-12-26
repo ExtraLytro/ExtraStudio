@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -30,9 +31,10 @@ def _txt(when):
 
 
 def _photo(when, raw=b"R"):
-    """A camera photo's files: the RAW is always the same size, the rest differ."""
+    """A camera photo's files: the RAW is always the same size, the rest differ.
+    (Not hash(): it changes every run, and now and then gave two photos one size.)"""
     t = _txt(when)
-    return {"RAW": raw * 64, "TXT": t, "JPG": b"J" * (100 + len(when) + hash(when) % 50)}
+    return {"RAW": raw * 64, "TXT": t, "JPG": b"J" * (100 + len(when) + zlib.crc32(when.encode()) % 50)}
 
 
 class FakeCam:
