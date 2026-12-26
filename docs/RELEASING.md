@@ -3,13 +3,12 @@
 Nothing here has been published. Work down the list when you're ready.
 
 1. **Merge** the release branch into `main` with the tests green.
-2. **Decide on the git history.** The current files no longer name the test
-   camera's serial number, but older commits do (the camera's Wi-Fi unlock is
-   derived from it), and some carry a personal email address. Either:
-   - publish from a fresh repository with one starting commit, keeping this one
-     private as the archive (simplest, nothing old leaks), or
-   - rewrite the history with `git filter-repo` (`--replace-text`, `--mailmap`)
-     and force-push. GitHub may keep old commits reachable through pull requests.
+2. **Publish from a fresh GitHub repository.** Private details were removed from
+   the history of `main` on 2026-12-26, but GitHub keeps the original commits
+   behind the old pull requests (`refs/pull/*`), and those would become public
+   too. So: rename this repository (say, `ExtraStudio-archive`, kept private),
+   create a new `ExtraStudio`, and push `main` to it. Alternatively, ask GitHub
+   Support to purge the old pull request commits.
 3. **Test the download** on a second Windows PC with a camera on USB.
 4. **Sibling repos:** the README links to ExtraCompanion and ExtraLytro. Make them
    public too, or remove the links.
