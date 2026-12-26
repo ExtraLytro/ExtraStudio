@@ -17,8 +17,8 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Qt system libraries (Linux, bundled into the build)
@@ -49,7 +49,7 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then ditto -c -k --keepParent ExtraStudio.app ../ExtraStudio-macOS.zip
           elif [ "$RUNNER_OS" = "Windows" ]; then 7z a ../ExtraStudio-Windows.zip ExtraStudio
           else tar czf ../ExtraStudio-Linux.tar.gz ExtraStudio; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ExtraStudio-${{ runner.os }}
           path: ExtraStudio-*.*
@@ -62,7 +62,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: files
           merge-multiple: true
