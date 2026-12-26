@@ -164,8 +164,9 @@ from the RAM-loader test after that backup. No errors in the app log.
   marked experimental until they've run on hardware.
 - **AI in the packaged app: built 2026-12-26.** Settings → AI features… finds the
   graphics card, shows the download size, and fetches the matching parts after the user
-  agrees (CUDA, DirectML, MPS or CPU, the same choice as `tools/install_deps.py`, except
-  RTX 50 cards: torch 2.4.1's CUDA build has no code for them, so they get DirectML).
+  agrees (CUDA, DirectML, MPS or CPU, the same choice as `tools/install_deps.py`).
+  RTX 50 cards get DirectML on Windows and the CPU on Linux: torch 2.4.1's CUDA build has
+  no code for them.
   - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
     einops from an outside folder without trouble, next to the app's own numpy 2.5. A
     helper process or per-GPU archives would add upkeep and hosting for nothing. It needed
@@ -178,8 +179,7 @@ from the RAM-loader test after that backup. No errors in the app log.
     The Build workflow installs the Linux processor-only and Mac sets and runs a short
     calculation (on the Apple GPU on the Mac), not the AI features.
   - **Still to do:** a real NVIDIA card (Windows and Linux), Intel graphics, and the AI
-    features on a Mac;
-    `setup.bat` still picks CUDA for RTX 50 cards. Never bundle Depth Anything Base/Large
+    features on a Mac. Never bundle Depth Anything Base/Large
     (CC-BY-NC).
 
 ## Next: manual shooting (the user's chosen next group)

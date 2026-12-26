@@ -130,6 +130,26 @@ def test_choice():
                                                              "win-cpu"]
 
 
+def test_setup_choice():
+    """setup.bat / setup.sh pick the back-end the packaged app would."""
+    sys.path.insert(0, os.path.join(os.path.dirname(A.MANIFEST), "..", "tools"))
+    import install_deps as D
+    rtx50 = dict(nvidia=True, cap=12.0, gpus=["NVIDIA GeForce RTX 5080"])
+    rtx40 = dict(nvidia=True, cap=8.9, gpus=["NVIDIA GeForce RTX 4080"])
+    assert D.choose_backend(hw(**rtx50)) == "directml"
+    assert D.choose_backend(hw("linux", "x86_64", **rtx50)) == "cpu"
+    for h in (hw(**rtx40), hw("linux", "x86_64", **rtx40), hw(nvidia=True)):
+        assert D.choose_backend(h) == "cuda"            # cap unknown (old driver): CUDA as before
+        assert D.choose_backend(h, cpu=True) == "cpu"
+    assert D.choose_backend(hw(gpus=["AMD Radeon RX 9070 XT"])) == "directml"
+    assert D.choose_backend(hw()) == D.choose_backend(hw("linux", "aarch64")) == "cpu"
+    assert D.choose_backend(hw("darwin", "arm64")) == "mps"
+    # an earlier setup's CUDA build has to go, and the other way round
+    assert D.wrong_build("2.4.1+cu124", "directml") and D.wrong_build("2.4.1+cpu", "cuda")
+    assert not D.wrong_build("2.4.1+cu124", "cuda") and not D.wrong_build("2.4.1+cpu", "cpu")
+    assert not D.wrong_build(None, "cuda")
+
+
 def test_detection():
     old = A._run, A.shutil.which, A.sys.platform
 
