@@ -39,8 +39,8 @@ at once.
 
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
-**Make them look better.** AI upscaling doubles the resolution while keeping
-refocus working. Colour, exposure, contrast and the usual adjustments are all
+**Make them look better.** AI upscaling (when installed from source) doubles the
+resolution while keeping refocus working. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
@@ -57,26 +57,46 @@ shot is imported automatically.
 > one Windows PC. Back up your camera first, and please
 > [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
 
-These steps install from source, which includes the AI features. The packaged
-downloads need no Python but leave AI out; they aren't signed, so Windows may warn
-before the first start.
+There are two ways to install it. Both open the same library, so you can start with
+the download and switch later.
 
-1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11 PC.
+| | Download | From source |
+|---|---|---|
+| Import, refocus, depth, editing, exports, shooting | yes | yes |
+| AI upscaling and AI-sharpened depth | **no** | **yes** |
+| You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
+
+### The download (no AI)
+
+1. Get the file for your system from
+   [Releases](https://github.com/ExtraLytro/ExtraStudio/releases) and unpack it.
+2. Open the unpacked `ExtraStudio` folder and start **ExtraStudio**.
+
+The downloads aren't signed yet, so Windows or macOS may warn you the first time.
+The [user guide](docs/USER_GUIDE.md#the-download-no-ai) explains what to do.
+
+### From source (with AI)
+
+1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11
+   PC. Use 3.12, not a newer version: the AI packages need it.
 2. Download this repository (**Code → Download ZIP**) and unzip it.
-3. Double-click **`setup.bat`** once. It installs everything, including the right
-   AI support for your graphics card.
+3. Double-click **`setup.bat`** once. It downloads everything, including the AI
+   packages that suit your graphics card.
 4. Double-click **`run.bat`** to start ExtraStudio from then on.
-5. Turn the camera on and plug it in, then open the **Camera** tab and click
-   **Connect**.
 
-On Linux or a Mac, install Python 3.12, then run `./setup.sh` once and
-`./run.sh` after that. Linux needs a one-time USB rule; a Mac connects over
-Wi-Fi only. The [user guide](docs/USER_GUIDE.md#linux-and-macos) has the details.
+The AI models themselves download the first time you use each feature, so stay
+online for that. On Linux or a Mac, run `./setup.sh` once and `./run.sh` after that.
+
+### Connect the camera
+
+Turn the camera on, plug it in, then open the **Camera** tab and click **Connect**.
+Linux needs a one-time USB rule, and a Mac connects over Wi-Fi only; see the
+[user guide](docs/USER_GUIDE.md#linux-and-macos).
 
 ## Is it safe for my camera?
 
 Yes, as far as anyone can make it. ExtraStudio never touches the camera's firmware,
-and saves nothing on the camera unless you use the experimental on-camera scripts,
+and adds no files to it unless you use the experimental on-camera scripts,
 which put small files in its `I:\LUA` folder. The first-gen Lytro can't be recovered
 if its firmware is damaged, so the commands known to do that are blocked, and the
 Console only accepts a short list of commands that read. Also blocked are the
@@ -91,8 +111,8 @@ second Lytro camera, the **Illum**, is planned for when we can get hold of one t
 test with.
 
 Windows 10 and 11 are the main platforms and have been tested with the camera.
-Linux and macOS run from source and pass the automated tests, but haven't been
-tried with a real camera yet.
+Linux and macOS builds exist and the automated tests run on both, but neither has
+been tried with a real camera yet.
 
 ## Learn more
 

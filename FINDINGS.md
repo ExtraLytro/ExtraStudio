@@ -54,7 +54,8 @@ The grey-world decode looked flat; the metadata carries the camera's ISP:
 linearize -> demosaic -> WB -> CCM -> auto-exposure -> gamma) matches the camera
 JPG's tone. Order: black-subtract (pre-demosaic) -> demosaic BGGR -> WB -> CCM ->
 exposure -> gamma. The grid origin is refined from the capture by FFT phase
-demodulation (`calib_refine.py`, after Dansereau CVPR 2013).
+demodulation (`calib_refine.py`, after Dansereau CVPR 2013). _Replaced 2026-12-08 by
+folding onto one lattice cell; see ROADMAP.md._
 
 ### Capability verdict (room scene IMG_0020 + close-up IMG_0024)
 - **Refocus** is the standout, and it only shines on **close-ups**: on IMG_0024
@@ -72,7 +73,8 @@ demodulation (`calib_refine.py`, after Dansereau CVPR 2013).
 `scripts/backup.py` saved all 45 RAWs + most side-files (~797 MB,
 `backups/<serial>/`). 7 small files (5 .TXT, 2 .JPG) failed on an ANSI-garbled
 dir listing (parser fixed, d0b687c) and the camera-wide calibration/settings
-timed out — all collectable on a resumable re-run.
+timed out. Studio's "Back up everything" has since copied everything, including the
+system files (2026-12-06, see ROADMAP.md).
 
 ## Firmware analysis — stock v1.2.2 (1.0a208-u.bin)
 
@@ -136,8 +138,9 @@ Read from the research repo's Ghidra project (main image, elf_0002940), read-onl
   optics.miloush.net .../Firefly/ ; final is 1.0a208-u.bin (have it).
 
 ## Dangerous monitor commands — client blocks these by default
-nanderase, format, nandimg, nandwritep, ssfdcwritep, sdwrite, cfwrite, atawrite,
-rfimcuflash, rfibatwf, rfibatwritedfi, rfiprotect, rfifwup, del, delall, ren.
+About 80 commands: the full list, with the reason for each, is `BLOCKED` in
+`extralytro/safety.py`. Studio's Console goes further and only accepts a short list of
+commands that read.
 
 ## lytroctrl bugs noticed (reimplemented in our client)
 - `utils.keep_alive` builds a `GetCameraInfoTransact` but never calls `.transact()`
