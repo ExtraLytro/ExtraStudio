@@ -94,10 +94,14 @@ Setup picks the AI packages that fit the machine:
 | Hardware | AI runs on |
 |---|---|
 | NVIDIA GPU | the GPU (CUDA) |
+| NVIDIA RTX 50 card (too new for this CUDA version) | the GPU (DirectML) on Windows; the CPU on Linux |
 | Any other Windows GPU (AMD Radeon, Intel Arc or built-in) | the GPU (DirectML) |
 | Apple silicon | the GPU (MPS) |
 | No usable GPU | the CPU, which is much slower |
 | Intel Mac | not available; the rest of the app works |
+
+If you changed your graphics card, or set up an RTX 50 card with an earlier version, run
+setup again: it replaces the AI packages that don't fit.
 
 Options, typed in a terminal in the ExtraStudio folder:
 
