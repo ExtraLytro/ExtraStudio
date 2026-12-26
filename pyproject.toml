@@ -40,5 +40,5 @@ extralytro-studio = "studio.app:main"
 packages = ["studio", "extralytro"]
 
 [tool.setuptools.package-data]
-extralytro = ["lua/lib/*.lua", "lua/tools/*.lua"]
+extralytro = ["ai_packages.json", "lua/lib/*.lua", "lua/tools/*.lua"]
 studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg"]

@@ -39,8 +39,8 @@ at once.
 
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
-**Make them look better.** AI upscaling (when installed from source) doubles the
-resolution while keeping refocus working. Colour, exposure, contrast and the usual adjustments are all
+**Make them look better.** AI upscaling doubles the resolution while keeping
+refocus working. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
@@ -63,19 +63,25 @@ the download and switch later.
 | | Download | From source |
 |---|---|---|
 | Import, refocus, depth, editing, exports, shooting | yes | yes |
-| AI upscaling and AI-sharpened depth | **no** | **yes** |
+| AI upscaling and AI-sharpened depth | optional; the app adds it for you | yes |
 | You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
 
-### The download (no AI)
+### The download
 
 1. Get the file for your system from
    [Releases](https://github.com/ExtraLytro/ExtraStudio/releases) and unpack it.
 2. Open the unpacked `ExtraStudio` folder and start **ExtraStudio**.
 
 The downloads aren't signed yet, so Windows or macOS may warn you the first time.
-The [user guide](docs/USER_GUIDE.md#the-download-no-ai) explains what to do.
+The [user guide](docs/USER_GUIDE.md#the-download) explains what to do.
 
-### From source (with AI)
+**For the AI features**, choose **Settings → AI features…**. ExtraStudio finds your
+graphics card and shows what it would download: about 235 MB for AMD and Intel cards,
+about 2.5 GB for NVIDIA. Nothing is fetched until you agree, and you can remove it again.
+So far this has been tested on one AMD card; see
+[what has been tested](docs/USER_GUIDE.md#adding-ai-to-the-download).
+
+### From source
 
 1. Install [Python 3.12](https://www.python.org/downloads/) on a Windows 10 or 11
    PC. Use 3.12, not a newer version: the AI packages need it.

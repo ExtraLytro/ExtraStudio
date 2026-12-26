@@ -13,11 +13,12 @@ to test with.
 There are two versions. They share the same library and settings, so you can switch
 at any time.
 
-- **The download** needs nothing else installed, but has **no AI**. Everything else
-  works, including the "Light field 2x (no AI)" upscale and depth maps.
-- **From source** adds AI upscaling and AI-sharpened depth. It needs Python 3.12.
+- **The download** needs nothing else installed. It comes without AI, and can
+  [add it for you](#adding-ai-to-the-download). Everything else works without it,
+  including the "Light field 2x (no AI)" upscale and depth maps.
+- **From source** installs AI during setup. It needs Python 3.12.
 
-### The download (no AI)
+### The download
 
 Get the file for your system from
 [Releases](https://github.com/ExtraLytro/ExtraStudio/releases) and unpack all of it;
@@ -36,7 +37,47 @@ continue if you got the file from the page above.
 - **macOS**: try to open it once, then go to **System Settings → Privacy & Security**
   and click **Open Anyway**.
 
-### From source (with AI)
+### Adding AI to the download
+
+1. Choose **Settings → AI features…** (picking an AI upscale on the Edit tab opens it
+   too).
+2. Check the graphics card, download size and folder it shows. To keep the files on
+   another drive, click **Change…** first.
+3. Click **Download and install**. When it finishes, the AI features work straight away.
+
+| Hardware | Download | On disk |
+|---|---|---|
+| Windows, AMD or Intel graphics (DirectML) | 235 MB | 0.4 GB |
+| Windows, NVIDIA (CUDA) | 2.5 GB | 3.9 GB |
+| Windows, no graphics card | 226 MB | 0.4 GB |
+| Linux, NVIDIA (CUDA) | 2.9 GB | 5.2 GB |
+| Linux, anything else (processor only) | 228 MB | 0.7 GB |
+| Mac with Apple silicon | 94 MB | 0.4 GB |
+
+Installing needs room for both the download and the unpacked files; the download is
+deleted at the end. An Intel Mac can't use the AI features.
+
+- **Cancelled, or the connection dropped?** Open the same window and click
+  **Continue** or **Try again**. It carries on from where it stopped.
+- **Is it safe?** The parts come from the Python Package Index (pypi.org) and
+  pytorch.org. ExtraStudio knows the exact files it wants and throws away any whose
+  checksum (SHA-256) is different. They have their makers' own licences, and the NVIDIA
+  and DirectML parts include closed-source libraries from NVIDIA and Microsoft.
+- **NVIDIA RTX 50 cards** are newer than this CUDA version supports, so ExtraStudio
+  recommends DirectML for them on Windows, and the processor on Linux.
+- **"Can't use your graphics card"** after installing means AI works but runs on the
+  processor. Update the graphics driver, or choose another entry under **AI parts for**.
+- **Remove:** click **Remove…** in the same window. If ExtraStudio is using the files,
+  they're deleted the next time it starts.
+
+**What has been tested:** one Windows 11 PC with an AMD RX 9070 XT, running on the
+graphics card (DirectML). On the same PC the processor-only set works, and the NVIDIA set
+installs and loads, but it has never run on an actual NVIDIA card. On GitHub's
+build machines, the Linux processor-only set and the Mac set (on an Apple GPU) install and
+pass a short calculation, but the AI features themselves haven't been tried there. Intel
+graphics and NVIDIA on Linux are untested.
+
+### From source
 
 1. Install Python 3.12 from [python.org](https://www.python.org/downloads/). Newer
    versions can't use the AI packages.
@@ -72,8 +113,9 @@ time a feature needs it, and works offline after that:
 | AI-sharpened depth | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
 | Extra image upscale | Swin2SR | downloads on first use | `.cache/huggingface` in your user folder |
 
-**Is AI working?** The bottom right of the window shows the device in use. "AI
-features need torch" means the AI packages aren't installed. If a GPU can't run a
+**Is AI working?** The bottom right of the window shows the device in use. "Not
+installed" (or "AI features need torch" in a source install) means the AI packages
+aren't there. If a GPU can't run a
 step, the app falls back to the CPU by itself. To choose the device yourself, use
 **Settings → AI processing device**.
 
@@ -83,10 +125,11 @@ and read its last lines.
 ### Updating and removing
 
 - **Update the download:** unpack the new version into a new folder and delete the
-  old one.
+  old one. The AI parts are kept separately, so you don't need to fetch them again.
 - **Update a source install:** download the new ZIP, or `git pull`, and run setup again.
-- **Remove:** delete the ExtraStudio folder. Models and logs are in `.extralytro` in
-  your user folder.
+- **Remove:** delete the ExtraStudio folder. AI parts, models and logs are in
+  `.extralytro` in your user folder (AI parts are in the folder you chose, if you
+  changed it).
 - **Your photos** are separate, by default in `Pictures/ExtraLytro Library`. Updating
   or removing ExtraStudio doesn't touch them.
 
@@ -177,8 +220,8 @@ All edits are non-destructive and saved per photo.
 
 - **Click anything to focus on it**, focus slider, aperture (depth of field),
   viewpoint shift (perspective), all-in-focus.
-- AI light-field upscaling (x2/x4), with refocus still working afterwards. Needs the
-  [source install](#from-source-with-ai).
+- AI light-field upscaling (x2/x4), with refocus still working afterwards. In the
+  download, [add the AI parts](#adding-ai-to-the-download) first.
 - Match the camera's own JPG colours with one checkbox.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
@@ -203,8 +246,8 @@ Each export keeps as much of the light field as the format allows.
 
 ## Upscaling
 
-AI upscaling needs the [source install](#from-source-with-ai). In the download, use
-"Light field 2x (no AI)".
+In the download, AI upscaling needs the [AI parts](#adding-ai-to-the-download). Without
+them, use "Light field 2x (no AI)".
 
 The F01 resolves about 330×330 per view. The recommended method is
 **AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
@@ -218,7 +261,7 @@ Other options:
 - "x2 + Swin2SR 2x": an extra image upscale, for big prints (~1300 px).
 - "Light field 2x (no AI)": fast, and needs no AI install.
 
-The models download on first use; see [From source](#from-source-with-ai).
+The models download on first use; see [From source](#from-source).
 
 ## What's verified on real hardware
 
