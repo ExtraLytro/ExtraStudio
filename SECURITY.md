@@ -4,9 +4,9 @@
 
 Please don't open a public issue. Use
 [Report a vulnerability](https://github.com/ExtraLytro/ExtraStudio/security/advisories/new),
-which only the maintainers can see, or write to extralytro.pa1e6@passmail.com. Say what you
-found, how to reproduce it and the version (Help → About). You'll get a first reply within 14
-days, and credit in the release notes if you'd like it.
+which only the maintainers can see. Say what you found, how to reproduce it and the version
+(Help → About). You'll get a first reply within 14 days, and credit in the release notes if
+you'd like it.
 
 A way to get a dangerous command past `extralytro/safety.py` counts too: the camera can't
 be recovered if its firmware is damaged.

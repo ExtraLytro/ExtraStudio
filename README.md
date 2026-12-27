@@ -146,7 +146,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting bugs and sending changes, a
 ## Contact
 
 Report bugs on [GitHub](https://github.com/ExtraLytro/ExtraStudio/issues). For anything
-else, write to extralytro.pa1e6@passmail.com.
+else, start a [discussion](https://github.com/ExtraLytro/ExtraStudio/discussions).
 
 ## License
 
