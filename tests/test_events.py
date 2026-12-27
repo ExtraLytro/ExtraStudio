@@ -38,6 +38,8 @@ class FakeEventServer:
         self.srv.listen(2)
         self.port = self.srv.getsockname()[1]
         self.clients = []
+        self.dropped = 0
+        self.joined = threading.Condition()
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self):
@@ -46,13 +48,24 @@ class FakeEventServer:
                 c, _ = self.srv.accept()
             except OSError:
                 return
-            self.clients.append(c)
+            with self.joined:
+                self.clients.append(c)
+                self.joined.notify_all()
+
+    def _client(self):
+        """The current client. The watcher can say "listening" before accept()
+        returns here, so wait for the first one that hasn't been dropped."""
+        with self.joined:
+            assert self.joined.wait_for(lambda: len(self.clients) > self.dropped, 3), \
+                "no client connected"
+            return self.clients[self.dropped]
 
     def send(self, raw: bytes):
-        self.clients[-1].sendall(raw)
+        self._client().sendall(raw)
 
     def drop(self):
-        self.clients[-1].close()
+        self._client().close()
+        self.dropped += 1
 
     def close(self):
         self.srv.close()
