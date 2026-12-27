@@ -201,6 +201,11 @@ project, which explains how it was found.
 
 ## Camera tab
 
+The buttons for taking, importing, deleting and backing up photos are along the top. The
+exposure, time-lapse and lens settings are in the panel on the left. The first time you
+connect a camera to a PC, ExtraStudio also reads its factory dark frame (16 MB), used to
+repair hot pixels. A progress bar shows how far along it is, and it's only done once.
+
 - Shows serial, firmware, battery and free space; browses photos using the
   camera's own small thumbnails; double-click for the camera's 12-slice refocus
   preview.
@@ -319,7 +324,7 @@ The models download on first use; see [From source](#from-source).
 | Live view, motion-triggered capture | yes (Wi-Fi) |
 | On-camera scripts | **not yet** |
 | Import from the camera's own shutter | **not yet** |
-| USB on PCs other than the development machine | **not yet** |
+| USB on PCs other than the development machine | yes, on one more Windows PC (connect and import) |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
 

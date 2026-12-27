@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QLineEdit, QLabel, QListWidget, QListWidgetItem, QProgressBar,
                                QPlainTextEdit, QGroupBox, QFormLayout, QMessageBox,
                                QSplitter, QFileDialog, QCheckBox, QDialog, QSlider, QSpinBox,
-                               QScrollArea, QInputDialog)
+                               QScrollArea, QInputDialog, QFrame)
 
 from extralytro import camops, formats, hotpixel, lens, settingsdb, protocol as P
 from extralytro import capture as capmod
@@ -102,13 +102,24 @@ def job_hot_pixels(cam, calib_dir, serial, progress=None):
     16 MB, a plain read-only download) and keep the hot-pixel map made from it.
     Returns the number of hot pixels, or None if the camera has no dark frame."""
     tmp = os.path.join(calib_dir, serial, "HOTPIXEL.RAW")
-    progress("Fetching the camera's factory dark frame (16 MB, once)…")
-    status, n = camops.fetch(cam, hotpixel.DARK_PATH, tmp)
+    progress("First time with this camera: reading its factory dark frame (16 MB)…")
+    progress(0.0)
+    shown = 0
+
+    def on_bytes(got, total):
+        nonlocal shown
+        pct = got * 100 // max(total, 1)
+        if pct != shown:                  # USB reads arrive in small pieces
+            shown = pct
+            progress(pct / 100)
+
+    status, n = camops.fetch(cam, hotpixel.DARK_PATH, tmp, progress=on_bytes)
     try:
         if status == "FAIL":
             raise RuntimeError("could not download the dark frame; will try again next connect")
         if n == 0:
             return None
+        progress("Finding the camera's hot pixels…")
         return len(hotpixel.build_map(tmp, calib_dir, serial))
     finally:
         try:
@@ -653,6 +664,7 @@ class CameraTab(QWidget):
         self._known = set()             # capture keys in the last listing
         self._handled = set()           # capture keys already sent to import
         self._listed = False
+        self._need_hot_pixels = False   # first connection: map still to be made
         self._event_timer = QTimer(self)    # one listing per burst of events
         self._event_timer.setSingleShot(True)
         self._event_timer.setInterval(1500)
@@ -854,15 +866,15 @@ class CameraTab(QWidget):
         self.focus.valueChanged.connect(self._focus_moved)
         self.focus.sliderReleased.connect(self._zoom_apply.start)
 
-        actions = QGroupBox("Actions")
-        av = QVBoxLayout(actions)
-        self.btn_refresh = QPushButton("Refresh list")
+        self.btn_refresh = QPushButton("Refresh")
         self.btn_import_sel = QPushButton("Import selected")
         self.btn_import_new = QPushButton("Import all new")
         self.btn_backup = QPushButton("Back up everything…")
-        self.btn_delete = QPushButton("Delete selected from camera…")
+        self.btn_delete = QPushButton("Delete selected…")
+        self.btn_delete.setToolTip("Delete the selected photos from the camera")
         self.btn_shoot = QPushButton("Take a picture")
-        self.btn_live = QPushButton("Live view (experimental)")
+        self.btn_live = QPushButton("Live view")
+        self.btn_live.setToolTip("Experimental, Wi-Fi only")
         self.btn_settings = QPushButton("Camera settings…")
         self.btn_settings.setToolTip("Browse the camera's settings database (read-only)")
         self.chk_autoimport = QCheckBox("Import new photos")
@@ -870,11 +882,25 @@ class CameraTab(QWidget):
                                        "taken with the camera's own shutter button "
                                        "(that part is experimental)")
         self.chk_autoimport.setChecked(True)
-        for b in (self.btn_refresh, self.btn_import_sel, self.btn_import_new, self.btn_backup,
-                  self.btn_delete, self.btn_shoot, self.chk_autoimport, self.btn_live,
-                  self.btn_settings):
-            av.addWidget(b)
+        # along the top, so they're in reach whatever the settings below are scrolled to
+        self.actions = QWidget()
+        av = QHBoxLayout(self.actions)
+        av.setContentsMargins(0, 0, 0, 0)
+        for group in ((self.btn_shoot, self.btn_live, self.chk_autoimport),
+                      (self.btn_import_new, self.btn_import_sel, self.btn_delete,
+                       self.btn_refresh),
+                      (self.btn_backup, self.btn_settings)):
+            if av.count():
+                line = QFrame()
+                line.setFrameShape(QFrame.VLine)
+                line.setFrameShadow(QFrame.Sunken)
+                av.addWidget(line)
+            for b in group:
+                av.addWidget(b)
         av.addStretch(1)
+        bold = self.btn_shoot.font()
+        bold.setBold(True)
+        self.btn_shoot.setFont(bold)
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_import_sel.clicked.connect(lambda: self.import_caps(self.selected()))
         self.btn_import_new.clicked.connect(
@@ -897,11 +923,9 @@ class CameraTab(QWidget):
         self.oncam = OnCameraBox(lambda fn, *a, **k: self.session.submit(fn, *a, **k),
                                  self.say, lambda: self.lens_table, self)
         lv.addWidget(self.oncam)
-        lv.addWidget(actions)
         self.live_label = QLabel()
-        self.live_label.setMinimumHeight(0)
+        self.live_label.setVisible(False)       # until the first frame
         self.live_label.setAlignment(Qt.AlignCenter)
-        lv.addWidget(self.live_label)
         mrow = QHBoxLayout()
         self.chk_motion = QCheckBox("Shoot when something moves")
         self.chk_motion.setToolTip(
@@ -945,8 +969,16 @@ class CameraTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # wide enough that nothing in it is cut off (there's no sideways scrolling)
+        scroll.setMinimumWidth(left.minimumSizeHint().width()
+                               + scroll.verticalScrollBar().sizeHint().width())
+        side = QWidget()                  # live view stays put above the scrolling settings
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.addWidget(self.live_label)
+        sv.addWidget(scroll, 1)
         split = QSplitter()
-        split.addWidget(scroll)
+        split.addWidget(side)
         split.addWidget(self.grid)
         split.setStretchFactor(1, 1)
         split.setSizes([280, 900])
@@ -959,6 +991,7 @@ class CameraTab(QWidget):
 
         v = QVBoxLayout(self)
         v.addLayout(top)
+        v.addWidget(self.actions)
         v.addWidget(split, 1)
         v.addWidget(self.progress)
         v.addWidget(self.log)
@@ -1085,10 +1118,8 @@ class CameraTab(QWidget):
                 self.session.submit(job_lens, self.library.calibration_dir, serial,
                                     on_done=self._show_lens,
                                     on_error=lambda m: self.say("Lens: " + m))
-            if serial and hotpixel.for_serial(serial) is None:
-                self.session.submit(job_hot_pixels, self.library.calibration_dir, serial,
-                                    on_done=self._show_hot_pixels, on_progress=self._prog,
-                                    on_error=lambda m: self.say("Hot-pixel map: " + m))
+            # started by the first listing, behind its thumbnails
+            self._need_hot_pixels = bool(serial) and hotpixel.for_serial(serial) is None
             self._poll.start()
 
         def err(msg):
@@ -1195,7 +1226,16 @@ class CameraTab(QWidget):
 
         self.session.submit(*job, on_done=done, on_error=failed, on_progress=self._prog)
 
+    def _hot_pixels_over(self):
+        self.progress.setVisible(False)
+        self.status.setText(f"{len(self.caps)} photos on camera")
+
+    def _hot_pixels_failed(self, msg):
+        self._hot_pixels_over()
+        self.say("Hot-pixel map: " + msg)
+
     def _show_hot_pixels(self, n):
+        self._hot_pixels_over()
         if n is None:
             self.say("This camera has no factory dark frame; photos are decoded without "
                      "hot-pixel repair.")
@@ -1313,6 +1353,11 @@ class CameraTab(QWidget):
             self._items[cap.key] = it
             self.session.submit(job_thumb, cap, on_done=self._set_thumb)
         self.status.setText(f"{len(caps)} photos on camera")
+        if self._need_hot_pixels:
+            self._need_hot_pixels = False
+            self.session.submit(job_hot_pixels, self.library.calibration_dir, self.serial,
+                                on_done=self._show_hot_pixels, on_progress=self._prog,
+                                on_error=self._hot_pixels_failed)
 
     def _label(self, cap):
         return f"{cap.stem}\n{'✓ in library' if self.in_library(cap) else 'not imported'}"
@@ -1595,6 +1640,7 @@ class CameraTab(QWidget):
         self.refresh()
 
     def _live_frame(self, img):
+        self.live_label.setVisible(self.live is not None)    # not for a late frame after Stop
         self.live_label.setPixmap(QPixmap.fromImage(img).scaledToWidth(260, Qt.SmoothTransformation))
         if self.motion is None:
             return
@@ -1663,8 +1709,9 @@ class CameraTab(QWidget):
             self.live.stop()
             self.live = None
             self.session.submit(job_liveview, False)
-            self.btn_live.setText("Live view (experimental)")
+            self.btn_live.setText("Live view")
             self.live_label.clear()
+            self.live_label.setVisible(False)
             return
 
         def started(_):

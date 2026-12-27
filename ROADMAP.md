@@ -102,7 +102,8 @@ against the wrong item.
   which only fetches those files.
 
 Still to verify on the camera:
-- **USB on other PCs.** Only tested on this Windows 11 machine as a normal user.
+- **USB on other PCs.** Tested on this Windows 11 machine as a normal user, and on a
+  second Windows PC (2026-12-27, packaged build: connect and import).
 - **`.STK` after a USB shot: explained.** The camera builds `.STK` (its 12-slice
   refocus preview) in the background only while it is in the viewfinder: the
   console logs `RfiStackFileStore stored stack up to pass N` after `rfiusb 0`.
@@ -159,8 +160,9 @@ from the RAM-loader test after that backup. No errors in the app log.
   get a blocked command past the filter.
 - **Logging:** `studio/applog.py`, Help → Open log folder, and a GitHub bug form.
 - **Packaged builds** pass on GitHub for Windows, Linux and macOS. No AI in them.
-- **Still to do before release:** try the Windows download on a second PC with the
-  camera on USB. On-camera scripts and importing from the camera's own shutter are
+- **Second PC (2026-12-27):** the Windows download connected over USB and imported
+  photos. The first-connection dark frame looked stuck: its status text never cleared.
+  Fixed, with a progress bar, but not yet tried on a camera. On-camera scripts and importing from the camera's own shutter are
   marked experimental until they've run on hardware.
 - **AI in the packaged app: built 2026-12-26.** Settings → AI features… finds the
   graphics card, shows the download size, and fetches the matching parts after the user

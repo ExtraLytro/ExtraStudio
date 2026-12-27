@@ -220,8 +220,11 @@ def test_dropped_download_reconnects_and_retries():
         cam.unlock()
         srv.unlocked = False
         srv.drop_after = len(srv.read_sizes) + 2              # mid-file
-        data = cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.RAW")
+        seen = []
+        data = cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.RAW",
+                                 progress=lambda got, total: seen.append((got, total)))
         assert data == blob
+        assert seen[-1] == (len(blob), len(blob)) and len(seen) > 2
         assert srv.connections == 2 and srv.unlocked        # unlocked again after reconnecting
         assert len(cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.TXT")) == len(blob)
 
