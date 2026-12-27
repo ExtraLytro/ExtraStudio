@@ -249,7 +249,8 @@ Verified in the app over USB: Manual 1/30 s ISO 800 → imported 102PHOTO/IMG_00
 with `.TXT` 1/30 s, ISO 800, manual/manual; afterwards `EnableManualControls : 0`,
 no journal left. Script-verified: 1/125 s ISO 400, auto +1 EV with ND in, and
 flash (SETTINGS.TXT / USER.TXT) back to the originals after each shot.
-- Not verified: **over Wi-Fi** (same code; the shot-started check and re-press
+- Not verified: a single manual shot **over Wi-Fi** (the manual frames of a bracket worked
+  there on 2026-12-07; same code; the shot-started check and re-press
   are USB-only because the capture log is only verified there, and Wi-Fi waits
   up to 5 s for the capture to finish before restoring);
   **EV compensation does nothing as written (found 2026-12-08).** Writing
@@ -760,9 +761,9 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
 | 2. Phone app | **Started** in its own repo, ExtraCompanion (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
 | 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). **On-camera scripts (2026-12-09):** Camera tab → "On-camera scripts" sends a packed, linted Lua tool (time-lapse, focus bracket at Studio's focus spacing, dark frames, a read-only check) to `I:\LUA\` and starts it with `rfilua2`; it keeps running after disconnecting. Tools and packer are shared with the research repo (`extralytro/lua`, `extralytro/luatools.py`). Not yet run on hardware. |
-| 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | "Nice to have" above. It belongs to the phone app or on-camera Lua more than to Studio. |
+| 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | **Not possible on stock firmware**: 1.0a208 has no `rfi.layer` (see "Nice to have" above). |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
-| 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" below). |
+| 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" above). |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
 | 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: blocked on a matching white image** (see "Flat field" below). |
 | 9. RE the `rfi.*` C bindings | Research only |
@@ -780,9 +781,9 @@ steeply than real photos': two views left of centre it is 0.61 of the centre
 view, against 0.78–0.84 in every library photo (zoom 697–982, 8 photos
 checked); the corner view is 0.16 against 0.35–0.44. Its centre view also
 varies 0.61–1.10 across the frame. Most likely `0002` is entry 2 of
-`MLACALIBRATION.TXT`'s zoom/focus table, i.e. **zoom 100 (wide), focus 1224**,
+`MLACALIBRATION.TXT`'s zoom/focus table, i.e. **zoom 100 (tele, about 8×), focus 1224**,
 where the exit pupil is much closer (43.9 mm against effectively infinite at
-the first focus). So dividing tele shots by it would over-brighten their outer
+the first focus). So dividing wide shots by it would over-brighten their outer
 views; it hasn't been wired into decode. Next: shoot one plain, evenly lit
 scene at zoom 100, focus ~1224 and check its view falloff against the white
 image. If they match, apply it to photos near that zoom only; for other zooms
@@ -910,7 +911,10 @@ These risk the hardware or the connection:
 - `rfifsck`, `rfiwifimode off` (drops the link)
 - general `rfisetsetting` writes, except for keys understood from a probe
 
-The list in `extralytro/safety.py` already blocks the brick and erase commands.
+The list in `extralytro/safety.py` blocks the brick and erase commands, `rfimcu*`,
+`rfibatwritedfi` and `rficharger w`. It doesn't yet block `rfilenslambda`, `rfilensconv`,
+`rfibat w`, `rfifsck`, `rfiwifimode off` or `rfisetsetting`; the Console refuses those only
+because they aren't on its own list of allowed commands.
 
 ## Hardware facts learned (all verified)
 

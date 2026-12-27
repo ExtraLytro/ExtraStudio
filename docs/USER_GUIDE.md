@@ -172,13 +172,15 @@ Nothing is installed on the camera to do this.
   2011 when it loses power, which dates new photos 2011.
 - **Keeps the camera awake** while connected (pauses its idle power-off, which
   also drops Wi-Fi), and restores it when you disconnect.
-- **Import selected / import all new**, byte-for-byte verified and resumable. If
+- **Import selected / import all new**: each file is checked against its size on the
+  camera, and an interrupted import carries on where it stopped. If
   the Wi-Fi link drops mid-download, it reconnects and retries.
 - **Back up everything**: all photos, every log and crash file, and the camera's
   internal system files. Those include this camera's own calibration (white
   image, microlens calibration, hot pixels, device configs), kept under
   `system\A`, `system\B` and `system\C` in the backup folder.
-- **Delete from camera**: only photos that are verified in your library.
+- **Delete from camera**: only photos whose files are all in your library at the
+  camera's sizes, with an identical `.TXT` (the photo's details).
 - **Read-only settings browser** for the camera's settings database, with secrets
   hidden unless you ask.
 - **Console**: a short list of read-only camera commands, such as `ver`, `dir` and
@@ -276,7 +278,7 @@ The models download on first use; see [From source](#from-source).
 | Delete on camera, battery, free space, clock sync, keep-awake | yes |
 | Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |
 | HDR and focus-bracket merges, dark frames | yes, on real brackets |
-| Manual exposure over Wi-Fi | **not yet** (verified over USB) |
+| Manual exposure over Wi-Fi | partly: bracket frames, but not a single manual shot (verified over USB) |
 | Auto-rotate | yes, upside down and one sideways direction |
 | Live view, motion-triggered capture | yes (Wi-Fi) |
 | On-camera scripts | **not yet** |

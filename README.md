@@ -27,7 +27,7 @@ Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/Ex
 
 **Get your photos back.** Plug the camera in with its USB cable (no driver, no
 admin rights) or connect over its Wi-Fi. ExtraStudio finds the photos, copies them
-to your PC and checks every copy byte for byte. One click backs up the whole
+to your PC and checks that every file arrived complete. One click backs up the whole
 camera, including the calibration files that are unique to your unit.
 
 **Open your old Lytro library.** Photos you saved with Lytro Desktop years ago
@@ -53,8 +53,8 @@ shot is imported automatically.
 
 ## Get started
 
-> **Early alpha.** Everything has been tested on one camera (firmware 1.0a208) and
-> one Windows PC. Back up your camera first, and please
+> **Early alpha.** Testing so far means one camera (firmware 1.0a208) and one Windows PC,
+> and [some features haven't been tried on it yet](docs/USER_GUIDE.md#whats-verified-on-real-hardware). Back up your camera first, and please
 > [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
 
 There are two ways to install it. Both open the same library, so you can start with

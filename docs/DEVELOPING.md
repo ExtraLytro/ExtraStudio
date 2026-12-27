@@ -32,8 +32,8 @@ Each `tests/test_*.py` runs on its own the same way. The Lua tests also need
 
 ## Platforms
 
-Windows is the main platform. Linux and macOS run from source with `setup.sh` /
-`run.sh`; CI runs the tests on Windows and Linux for every push (`tests.yml`), and on macOS
+Windows is the main platform. Linux and macOS run from the packaged build, or from source
+with `setup.sh` / `run.sh`; CI runs the tests on Windows and Linux for every push (`tests.yml`), and on macOS
 daily and after each push to `main` (`tests-macos.yml`).
 `packaging/extrastudio.spec` builds a packaged app with PyInstaller (core app
 only, no torch: it adds gigabytes and each GPU type needs its own build); `.github/workflows/build.yml` builds it on all three when run
