@@ -911,10 +911,7 @@ These risk the hardware or the connection:
 - `rfifsck`, `rfiwifimode off` (drops the link)
 - general `rfisetsetting` writes, except for keys understood from a probe
 
-The list in `extralytro/safety.py` blocks the brick and erase commands, `rfimcu*`,
-`rfibatwritedfi` and `rficharger w`. It doesn't yet block `rfilenslambda`, `rfilensconv`,
-`rfibat w`, `rfifsck`, `rfiwifimode off` or `rfisetsetting`; the Console refuses those only
-because they aren't on its own list of allowed commands.
+The list in `extralytro/safety.py` already blocks the brick and erase commands.
 
 ## Hardware facts learned (all verified)
 
