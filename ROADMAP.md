@@ -909,9 +909,16 @@ These risk the hardware or the connection:
 - `rfilenslambda`, `rfilensconv` (overwrite lens calibration)
 - `rficharger w`, `rfimcu*`, `rfibat w*`, `rfibatwritedfi`
 - `rfifsck`, `rfiwifimode off` (drops the link)
-- general `rfisetsetting` writes, except for keys understood from a probe
+- general `rfisetsetting` / `rfisetsettingex` writes, except for keys understood from a
+  probe, and `rfiresetsetting`
 
-The list in `extralytro/safety.py` already blocks the brick and erase commands.
+`extralytro/safety.py` blocks these (since 2026-12-26) as well as the brick and erase
+commands. Of `rfimcu*` it blocks only `rfimcuflash` and `rfimcusetserno`. `rfibat` is
+allowed only without arguments, `rfiwifimode` only alone or with `share` / `sync`, and
+settings writes only for the manual exposure and ND filter keys `shooting.py` uses, each
+with its verified setter. The check sees the command line only: inline Lua (`rfilua3`)
+that calls `rfi.monitor` isn't scanned, though the packed on-camera tools are linted
+against their own short list.
 
 ## Hardware facts learned (all verified)
 

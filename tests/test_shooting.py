@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from extralytro import capture as capmod, shooting as S  # noqa: E402
+from extralytro import capture as capmod, safety, shooting as S  # noqa: E402
 from test_usb import _cam  # noqa: E402
 
 ORIGINAL = {"EnableManualControls": False, "ExposureManualValue": 0.0,
@@ -93,6 +93,12 @@ def test_bools_never_use_setsettingex():
     for c in be.sent:
         if "EnableManualControls" in c or "NDFilter" in c:
             assert not c.startswith("rfisetsettingex"), c
+
+
+def test_safety_allows_exactly_the_settings_writes_shooting_uses():
+    allowed = {k: kind for (_, kind), keys in safety.SETTINGS_WRITES.items() for k in keys}
+    # compensation goes through rfievcomp, not a settings write
+    assert allowed == {k: v for k, v in S.KEYS.items() if k != "ExposureCompensation"}
 
 
 def test_auto_ev_and_nd():

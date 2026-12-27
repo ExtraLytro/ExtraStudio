@@ -3,6 +3,9 @@
 The first-gen Lytro has no known recovery path that does not need JTAG, so a
 mistaken `format` or `nanderase` can be unrecoverable. Any command whose first
 token is in BLOCKED is refused unless the caller passes allow_dangerous=True.
+A few commands are safe or not depending on their arguments (_inject_rule,
+_argument_rule). Only the command line itself is checked: inline Lua (rfilua3)
+can still reach any command through rfi.monitor.
 """
 from __future__ import annotations
 
@@ -93,7 +96,22 @@ BLOCKED = {
     "msextra": "writes a file",
     "nandextra": "writes a file",
     "ssfdcextra": "writes a file",
+    # ROADMAP "Never use from Studio", added 2026-12-26
+    "rfilenslambda": "runs the lens calibration routine (overwrites this camera's calibration)",
+    "rfilensconv": "converts the lens calibration file (overwrites this camera's calibration)",
+    "rfifsck": "checks/repairs the camera's filesystem (can change it)",
+    "rfiresetsetting": "resets a camera setting to its default",
 }
+
+# The only settings-DB writes allowed: (command, type) -> keys. They are the ones
+# shooting.py sends, each with the setter that was verified on hardware.
+# ExposureCompensation is missing on purpose: it is set with `rfievcomp`.
+SETTINGS_WRITES = {
+    ("rfisetsetting", "bool"): {"EnableManualControls", "NDFilterManualOverrideEnabled",
+                                "NDFilterManualEngaged"},
+    ("rfisetsettingex", "float"): {"ExposureManualValue", "SensorGainManualValue"},
+}
+_SETTING_VALUE = {"bool": re.compile(r"[01]"), "float": re.compile(r"-?\d+(\.\d+)?")}
 
 # Commands that write memory / lower protections. Allowed, but logged loudly.
 RISKY = {
@@ -162,9 +180,30 @@ def _inject_rule(cmd: str):
     return ("blocked", f"injects an unknown or USB event ({event or 'none'})")
 
 
+def _argument_rule(cmd: str):
+    """Commands whose arguments decide. Returns (kind, reason) or None.
+
+    Anything not known to be safe is blocked, not just the known-bad forms."""
+    toks = cmd.split()
+    tok, args = first_token(cmd).lower(), toks[1:]
+    if tok == "rfibat" and args:
+        return "blocked", "with arguments it can write the battery gas gauge"
+    if tok == "rfiwifimode" and args and [a.lower() for a in args] not in (["share"], ["sync"]):
+        return "blocked", "turns Wi-Fi off (drops the link) or sets an unknown mode"
+    if tok in ("rfisetsetting", "rfisetsettingex"):
+        if len(args) == 3:
+            kind, key, value = args
+            if (key in SETTINGS_WRITES.get((tok, kind), ())
+                    and _SETTING_VALUE[kind].fullmatch(value)):
+                return None
+        return "blocked", ("writes the settings DB, which is saved to flash (only the "
+                           "exposure and ND filter settings may be written)")
+    return None
+
+
 def _rule(cmd: str):
     """(kind, reason) for a command; kind is 'blocked', 'risky' or 'ok'."""
-    rule = _inject_rule(cmd)
+    rule = _inject_rule(cmd) or _argument_rule(cmd)
     if rule:
         return rule
     tok = first_token(cmd).lower()
