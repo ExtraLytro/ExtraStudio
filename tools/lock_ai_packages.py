@@ -143,7 +143,7 @@ def main():
         locks = dict(zip(todo, pool.map(lambda t: resolve(*t), todo.values())))
         for target, pkgs in locks.items():
             order = wheel_tags(target)
-            got = list(pool.map(lambda p: entry(p, order),
+            got = list(pool.map(lambda p, order=order: entry(p, order),
                                 [p for p in pkgs if p["name"] not in FROM_APP]))
             got.sort(key=lambda p: -p["size"])
             out["targets"][target] = got

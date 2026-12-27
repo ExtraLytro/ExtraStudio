@@ -154,7 +154,7 @@ class OnCameraBox(QGroupBox):
 
         def done(out):
             self.btn_run.setEnabled(True)
-            self.status.setText(f"Started on the camera. Use “Show its log” to follow it.")
+            self.status.setText("Started on the camera. Use “Show its log” to follow it.")
             self._say(f"{TITLES.get(name, name)}: started on the camera")
 
         def failed(msg):

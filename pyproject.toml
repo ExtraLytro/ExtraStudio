@@ -42,3 +42,11 @@ packages = ["studio", "extralytro"]
 [tool.setuptools.package-data]
 extralytro = ["ai_packages.json", "lua/lib/*.lua", "lua/tools/*.lua"]
 studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg"]
+
+[tool.ruff]
+extend-exclude = ["extralytro/third_party"]
+
+[tool.ruff.lint]
+# Real mistakes only, not style: syntax errors, undefined or unused names, loop variables
+# caught by a function, and a few common traps.
+select = ["E9", "F", "B006", "B023", "PLE"]

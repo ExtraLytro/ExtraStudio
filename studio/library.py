@@ -18,7 +18,6 @@ is the farthest-focused one, <stem>_F<i>.RAW the others) and <stem>.FOCUS.json
 from __future__ import annotations
 import datetime as dt
 import glob
-import io
 import json
 import math
 import os

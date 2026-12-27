@@ -14,7 +14,6 @@ is the recommended path until the typed commands are verified on a unit.
 from __future__ import annotations
 import os
 import re
-import struct
 import time
 
 from . import protocol as P

@@ -49,8 +49,11 @@ class DepthAnythingV2:
             return
         import torch
         from transformers import pipeline
+        from .modelfiles import hub_model
+        folder, safe = hub_model(self.model_id)
         dev = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self._pipe = pipeline("depth-estimation", model=self.model_id, device=dev)
+        self._pipe = pipeline("depth-estimation", model=folder, device=dev,
+                              model_kwargs={"use_safetensors": safe})
 
     def predict(self, rgb: np.ndarray) -> np.ndarray:
         """Return a dense (H, W) float32 depth for an RGB image (larger=nearer)."""
