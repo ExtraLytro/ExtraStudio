@@ -1,8 +1,8 @@
 # ExtraLytro — findings
 
 Target hardware: **first-generation Lytro ("stick"/tube camera), model F01.** Zoran
-ZR364246 "COACH" MIPS32-LE SoC, 1 GB DDR2, Samsung NAND (8/16 GB), Marvell 88W8787
-Wi-Fi. Sensor Aptina MT9F002, firmware crops to 3280x3280 @ 12-bit. Hexagonal
+ZR364246 "COACH" MIPS32-LE SoC, 1 GB DDR2, Samsung eMMC (8 GB on the test camera), Marvell
+88W8787 Wi-Fi. Sensor Aptina MT9F001 (the name in the firmware), firmware crops to 3280x3280 @ 12-bit. Hexagonal
 microlens array ~13.89 um pitch, ~10x10 angular samples per microlens.
 
 Builds on the unlock from https://github.com/ea/lytro_unlock (client:
@@ -84,17 +84,19 @@ Downloaded from the Lytro Meltdown archive for **offline, data-only analysis**
 - **Header is plain JSON**, 640 bytes, then a flat payload.
   - `dataOffset: 640`, `dataSize: 14680256`, `fullBurn: false`, `model: "F01"`,
     `version: "1.0a208"` / `v1.2.2`, built 2013-09-04.
-  - **No signature or hash field in the header.** Whether the bootloader checks a
-    checksum elsewhere (trailing, or per-ELF) is still unverified — do not assume
-    unsigned until the re-flash-stock test proves it.
+  - **No signature or hash field in the header.** The file ends with a plain, unkeyed
+    SHA-1 of everything before it, which the updater checks (research repo, 2026-11-20).
+    The same research found no fallback if a flash goes wrong, so never flash.
 - **Payload = 9 ELF images** (MIPS32) mapped to fixed addresses. First two at
   file offset 0x940 and 0x2940 — 0x2940 is the bootloader stage ("2940.so").
   ELF here is used for memory mapping/loading, not Linux.
 
 ### Lua (verified from binary strings)
 - Full **Lua 5.1.4 (PUC-Rio, 1994-2008)** interpreter is in the firmware.
-- Standard libs present: io, os, string, table, math, debug, package, coroutine,
+- Standard libs present: io, string, table, math, debug, package, coroutine,
   loadfile, dofile, loadstring, require, collectgarbage. `popen` string appears.
+  The `os` library isn't usable: `type(os)` printed `table` on the camera, but the image
+  has no `os` functions, so scripts can't delete files.
   **`io` means a Lua chunk can write files on the camera.**
 - `LUA_PATH` = `/?.lua;/usr/local/share/lua/5.1/?.lua;...` (POSIX-style paths).
 - Monitor command help (exact args):
@@ -102,7 +104,7 @@ Downloaded from the Lytro Meltdown archive for **offline, data-only analysis**
   - `rfilua2 <scriptPath>` — run a script file in the monitor thread
   - `rfilua3 <chunk>` (empty = start the thread) — **run an inline Lua chunk**
   - `rfiluagui` — runs `menu.lua`
-- `menu.lua` referenced → a Lua script already lives on the camera filesystem.
+- `menu.lua` is referenced, but no such script is on the test camera (`a:/lua/` is empty).
 - The `autorun` hit was just a Windows `autorun.inf` on the USB mass-storage
   volume (opens "Download Lytro Desktop.htm") — **not** a camera-side autorun.
 

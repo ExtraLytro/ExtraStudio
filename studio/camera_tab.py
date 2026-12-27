@@ -1388,7 +1388,7 @@ class CameraTab(QWidget):
         r = QMessageBox.question(
             self, "Delete from camera",
             f"Permanently delete {len(caps)} photo(s) from the camera?\n\n"
-            "Each one has been verified byte-for-byte in your library. Deleting on the "
+            "Every file of each one is in your library at its full size. Deleting on the "
             "camera cannot be undone.\n\nFirst time? Try a single photo, then restart the "
             "camera and check it still browses normally.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
