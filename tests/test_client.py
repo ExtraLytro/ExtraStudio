@@ -99,6 +99,55 @@ def test_safety_rfiinject_by_event():
     except safety.BlockedCommand as e:
         assert "USB" in str(e)
 
+
+NEVER_SEND = [
+    "rfilenslambda", "rfilensconv", "RFILENSCONV", " rfilensconv x", "rfifsck", "rfifsck A:",
+    "rfibat w", "rfibat w 1 2", "rfibat\tw 1", "RfiBat W 1", "rfibat 1",
+    "rfiwifimode off", "rfiwifimode OFF", "rfiwifimode off sync", "rfiwifimode bogus",
+    "rfiresetsetting EnableManualControls", "rfiresetsetting",
+    "rfisetsetting", "rfisetsettingex", "rfisetsetting string ManualESSID x",
+    "rfisetsetting bool SomeOtherKey 1",
+    # known keys with a setter, type or value that isn't the verified one
+    "rfisetsettingex int EnableManualControls 1", "rfisetsettingex bool EnableManualControls 1",
+    "rfisetsetting float ExposureManualValue 0.01", "rfisetsettingex float ExposureCompensation 1.0",
+    "rfisetsetting bool EnableManualControls 2", "rfisetsetting bool EnableManualControls 1 2",
+    "rfisetsettingex float ExposureManualValue nan", "rfisetsettingex float ExposureManualValue",
+]
+
+
+def test_safety_blocks_the_never_use_list():
+    for c in NEVER_SEND:
+        assert safety.classify(c) == "blocked", c
+        try:
+            safety.check(c)
+        except safety.BlockedCommand:
+            continue
+        raise AssertionError(f"{c!r} should be blocked")
+
+
+def test_safety_allows_what_studio_sends():
+    for c in ["rfibat", " rfibat ", "rfiidle 0", "rfiidle 1", "rfiwifimode", "rfiwifimode share",
+              "rfiwifimode sync", "rfisettings", "rfisettings Exp", "rfievcomp -0.500000",
+              "rfigetsetting x EnableManualControls", "rfigetsettingex float ExposureManualValue",
+              "rfisetsetting bool EnableManualControls 1", "rfisetsetting bool NDFilterManualEngaged 0",
+              "rfisetsettingex float ExposureManualValue 0.008000",
+              "rfisetsettingex float SensorGainManualValue 8.000000"]:
+        assert safety.classify(c) == "ok", c
+
+
+def test_blocked_command_never_reaches_the_client_transport():
+    cam = LytroClient(host="127.0.0.1", port=1, keepalive=False)    # never connected
+    sent = []
+    cam._transact = sent.append
+    for c in NEVER_SEND:
+        try:
+            cam.shell(c)
+        except safety.BlockedCommand:
+            continue
+        raise AssertionError(f"{c!r} should be blocked")
+    assert sent == []
+
+
 def test_end_to_end_fake_camera():
     cam_srv = FakeCamera()
     cam_srv.start()

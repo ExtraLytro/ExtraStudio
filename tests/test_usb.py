@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from extralytro import usb as U, camops, sha1_hex  # noqa: E402
+from extralytro import usb as U, camops, safety, sha1_hex  # noqa: E402
 
 SERIAL = "A100000000"
 
@@ -333,6 +333,20 @@ def test_safety_applies_over_usb():
         assert "rfical" not in be.sent
         return
     raise AssertionError("rfical must be blocked")
+
+
+def test_never_use_list_applies_over_usb():
+    cam, be = _cam()
+    before = list(be.sent)
+    for c in ("rfilenslambda", "rfilensconv", "rfibat w 1", "rfifsck", "rfiwifimode off",
+              "rfisetsetting bool Other 1", "rfisetsettingex int EnableManualControls 1",
+              "rfiresetsetting EnableManualControls"):
+        try:
+            cam.shell(c)
+        except safety.BlockedCommand:
+            continue
+        raise AssertionError(f"{c!r} must be blocked")
+    assert be.sent == before
 
 
 def test_macos_usb_says_use_wifi():

@@ -59,6 +59,9 @@ def test_every_tool_packs_and_lints_clean():
 def test_lint_rejects_unsafe_code():
     bad = {
         'rfi.monitor("rfireboot 1")': "MONITOR_ALLOWED",
+        'rfi.monitor("rfilensconv")': "MONITOR_ALLOWED",
+        'rfi.monitor("rfibat w 1")': "MONITOR_ALLOWED",
+        'rfi.monitor("rfiwifimode off")': "MONITOR_ALLOWED",
         'rfi.monitor("del i:\\\\x")': "non-literal",
         "rfi.monitor(cmd)": "non-literal",
         "rfi.lens.offset(1.5)": "lens calibration",
