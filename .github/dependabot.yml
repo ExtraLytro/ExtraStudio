@@ -1,0 +1,11 @@
+# Keeps the pinned GitHub Actions current. Python packages are left out on purpose:
+# the AI parts need particular older versions (see SECURITY.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

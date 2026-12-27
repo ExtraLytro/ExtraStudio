@@ -157,6 +157,9 @@ terms of the [GNU General Public License](LICENSE) as published by the Free
 Software Foundation, either **version 3 of the License, or (at your option) any
 later version** (GPL-3.0-or-later). It comes with no warranty.
 
+ExtraStudio is an independent project. It isn't affiliated with or endorsed by Lytro, Inc. or its
+successors. "Lytro" is used only to say which cameras it works with.
+
 The DistgSSR network in `extralytro/third_party/` keeps its MIT license
 ([LICENSE-BasicLFSR.txt](extralytro/third_party/LICENSE-BasicLFSR.txt)). Every
 dependency is GPL-compatible: PySide6 is LGPL, FFmpeg GPL, torch BSD, transformers and
