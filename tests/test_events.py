@@ -189,6 +189,58 @@ def test_camera_tab_imports_only_pictures_it_has_not_seen():
         tab.shutdown()
 
 
+def test_first_connection_shows_dark_frame_progress_and_clears_it():
+    """The status used to say "Fetching the dark frame" for good, as if stuck."""
+    import tempfile
+    from PySide6.QtCore import QSettings
+    from extralytro import camops, hotpixel
+    from studio import camera_tab as CT
+    from studio.library import Library
+
+    caps = [camops.Capture("100PHOTO", "IMG_0001", {"RAW": 1, "TXT": 1})]
+    jobs = []
+
+    class StubSession:
+        worker = SimpleNamespace(cam=object())
+
+        def submit(self, fn, *a, **k):
+            jobs.append((fn, a, k))
+
+    class Cam:
+        def download_file(self, path, progress=None):
+            for got in range(0, 1001):
+                progress(got, 1000)
+            return b"x" * 1000
+
+    with tempfile.TemporaryDirectory() as root:
+        ini = os.path.join(root, "s.ini")
+        tab = CT.CameraTab(Library(root), QSettings(ini, QSettings.IniFormat))
+        real, tab.session = tab.session, StubSession()
+        real_map, hotpixel.build_map = hotpixel.build_map, lambda *a: [1, 2, 3]
+        try:
+            for fails in (False, True):
+                jobs.clear()
+                tab._need_hot_pixels = True
+                tab._show_list(caps)
+                assert [j[0] for j in jobs] == [CT.job_thumb, CT.job_hot_pixels]  # thumbnails first
+                fn, a, k = jobs[-1]
+                got = []
+                n = fn(Cam(), *a, progress=lambda p: (got.append(p), k["on_progress"](p)))
+                floats = [p for p in got if isinstance(p, float)]
+                assert floats == [i / 100 for i in range(101)], floats
+                assert not tab.progress.isHidden() and "hot pixels" in tab.status.text()
+                k["on_error"]("dropped") if fails else k["on_done"](n)
+                assert tab.progress.isHidden()
+                assert tab.status.text() == "1 photos on camera"
+            jobs.clear()
+            tab._show_list(caps)                      # later listings don't fetch it again
+            assert [j[0] for j in jobs] == [CT.job_thumb]
+        finally:
+            hotpixel.build_map = real_map
+            tab.session = real
+            tab.shutdown()
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

@@ -135,7 +135,8 @@ class LytroClient:
             return self._recv()
 
     # -- content read (ContentLength + repeated Read) --------------------
-    def _read_stream(self) -> bytes:
+    def _read_stream(self, progress=None) -> bytes:
+        """progress: optional progress(bytes so far, total bytes)."""
         with self._lock:
             self._send(P.content_length())
             cl = self._recv()
@@ -159,6 +160,8 @@ class LytroClient:
                         continue                     # same offset, smaller read
                     break
                 data += m.payload
+                if progress:
+                    progress(min(len(data), total), total)
             if total >= 1 << 20:
                 dt = max(time.monotonic() - t0, 1e-6)
                 log.info("read %d bytes in %.1f s (%.2f MB/s, chunk %d)",
@@ -242,7 +245,7 @@ class LytroClient:
         one_line = " ".join(chunk.splitlines())
         return self.shell("rfilua3 " + one_line)
 
-    def download_file(self, cam_path: str, retries=1) -> bytes:
+    def download_file(self, cam_path: str, retries=1, progress=None) -> bytes:
         """Read a file off the camera (e.g. 'I:\\DCIM\\...' or a Lua script).
 
         Seen twice right after shooting over Wi-Fi: a read timed out, then the
@@ -255,7 +258,7 @@ class LytroClient:
                 try:
                     self._send(P.load_file(cam_path))
                     self._recv()
-                    return self._read_stream()
+                    return self._read_stream(progress)
                 except (socket.timeout, ConnectionError, OSError) as e:
                     if attempt >= retries:
                         raise

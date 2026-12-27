@@ -175,7 +175,9 @@ def test_info_and_unlock_drains_boot_log():
 def test_download_is_exact_across_chunks():
     blob = os.urandom(3 * U.CHUNK + 123)
     cam, _ = _cam(files={r"I:\X.BIN": blob})
-    assert cam.download_file(r"I:\X.BIN") == blob
+    seen = []
+    assert cam.download_file(r"I:\X.BIN", progress=lambda *p: seen.append(p)) == blob
+    assert seen == [(min(i * U.CHUNK, len(blob)), len(blob)) for i in range(1, 5)]
 
 
 def test_missing_file_is_empty_not_a_stray_byte():

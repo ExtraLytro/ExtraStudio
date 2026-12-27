@@ -53,7 +53,7 @@ shot is imported automatically.
 
 ## Get started
 
-> **Early alpha.** Testing so far means one camera (firmware 1.0a208) and one Windows PC,
+> **Early alpha.** Testing so far means one camera (firmware 1.0a208) and two Windows PCs,
 > and [some features haven't been tried on it yet](docs/USER_GUIDE.md#whats-verified-on-real-hardware). Back up your camera first, and please
 > [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
 

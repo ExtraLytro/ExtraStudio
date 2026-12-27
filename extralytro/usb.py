@@ -323,7 +323,8 @@ class LytroUSBClient:
         finally:
             self._reopening = False
 
-    def _read_stream(self) -> bytes:
+    def _read_stream(self, progress=None) -> bytes:
+        """progress: optional progress(bytes so far, total bytes)."""
         with self._lock:
             cl = self._scsi(cdb(0xC6, 0x00), DATA_IN, length=4)
             total = struct.unpack("<I", cl[:4])[0] if len(cl) >= 4 else 0
@@ -338,6 +339,8 @@ class LytroUSBClient:
                 chunk = self._scsi(cdb(0xC4, 0x01, n), DATA_IN, length=CHUNK)
                 data += chunk
                 n += 1
+                if progress:
+                    progress(min(len(data), total), total)
                 if len(chunk) < CHUNK or len(data) >= total or n >= MAX_CHUNKS:
                     break
             return bytes(data[:total])
@@ -407,10 +410,10 @@ class LytroUSBClient:
             self.shell(cmd, read=False)
             return self._read_reply(timeout=5.0, quiet=0.5, until_prompt=False)
 
-    def download_file(self, cam_path: str) -> bytes:
+    def download_file(self, cam_path: str, progress=None) -> bytes:
         with self._lock:
             self._scsi(cdb(0xC2, 0x01), DATA_OUT, cam_path.encode() + b"\x00")
-            return self._read_stream()
+            return self._read_stream(progress)
 
     def battery(self) -> bytes:
         return self._scsi(cdb(0xC6, 0x06), DATA_IN, length=0xFF)

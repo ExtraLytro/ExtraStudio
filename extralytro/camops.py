@@ -137,14 +137,16 @@ SYSTEM_PATHS = (
 )
 
 
-def fetch(cam, cam_path, dst, expect=None, retries=3):
-    """Download one file, skipping it if already present at the expected size."""
+def fetch(cam, cam_path, dst, expect=None, retries=3, progress=None):
+    """Download one file, skipping it if already present at the expected size.
+    progress: optional progress(bytes so far, total bytes)."""
     if expect is not None and os.path.exists(dst) and os.path.getsize(dst) == expect:
         return "skip", expect
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     for attempt in range(retries):
         try:
-            data = cam.download_file(cam_path)
+            data = (cam.download_file(cam_path, progress=progress) if progress
+                    else cam.download_file(cam_path))
             if expect is None or len(data) == expect:
                 tmp = dst + ".part"
                 with open(tmp, "wb") as f:
