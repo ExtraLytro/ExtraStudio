@@ -79,8 +79,8 @@ deleted at the end. An Intel Mac can't use the AI features.
 - **Remove:** click **Remove…** in the same window. If ExtraStudio is using the files,
   they're deleted the next time it starts.
 
-**What has been tested:** one Windows 11 PC with an AMD RX 9070 XT, running on the
-graphics card (DirectML). On the same PC the processor-only set works, and both NVIDIA
+**What has been tested:** two Windows 11 PCs with AMD graphics, an RX 9070 XT and an
+RX 7700S laptop, running on the graphics card (DirectML). On the RX 9070 XT PC the processor-only set works, and both NVIDIA
 sets (the RTX 50 one too) install and load, but no NVIDIA card has been tried yet. On GitHub's
 build machines, the Linux processor-only set and the Mac set (on an Apple GPU) install and
 pass a short calculation, but the AI features themselves haven't been tried there. Intel

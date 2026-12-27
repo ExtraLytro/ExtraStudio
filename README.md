@@ -78,7 +78,7 @@ The [user guide](docs/USER_GUIDE.md#the-download) explains what to do.
 **For the AI features**, choose **Settings → AI features…**. ExtraStudio finds your
 graphics card and shows what it would download. On Windows that's about 235 MB for AMD,
 Intel and NVIDIA RTX 50 cards, and about 2.5 GB for other NVIDIA cards. Nothing is fetched
-until you agree, and you can remove it again. So far this has been tested on one AMD card; see
+until you agree, and you can remove it again. So far this has been tested on two AMD cards; see
 [what has been tested](docs/USER_GUIDE.md#adding-ai-to-the-download).
 
 ### From source
@@ -136,6 +136,11 @@ been tried with a real camera yet.
 would have taken me years. I decide what gets built, Claude writes most of the code, and
 I try it on my own Lytro. The [user guide](docs/USER_GUIDE.md) says what has been verified on
 real hardware.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting bugs and sending changes, and
+[SECURITY.md](SECURITY.md) for reporting security problems privately.
 
 ## Contact
 
