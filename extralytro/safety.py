@@ -101,6 +101,10 @@ BLOCKED = {
     "rfilensconv": "converts the lens calibration file (overwrites this camera's calibration)",
     "rfifsck": "checks/repairs the camera's filesystem (can change it)",
     "rfiresetsetting": "resets a camera setting to its default",
+    "rfimcutest": "runs the MCU's Spy-Bi-Wire (programming link) test",
+    "rfimcudump": "reads the MCU's memory",
+    "rfimcutestalive": "tests the MCU",
+    "rfimcutestpin": "tests the MCU's pins",
 }
 
 # The only settings-DB writes allowed: (command, type) -> keys. They are the ones

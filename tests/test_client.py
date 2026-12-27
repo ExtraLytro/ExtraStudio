@@ -101,6 +101,8 @@ def test_safety_rfiinject_by_event():
 
 
 NEVER_SEND = [
+    "rfimcutest", "rfimcudump 0 16", "rfimcutestalive", "RfiMcuTestPin", "rfimcuflash x",
+    "rfimcusetserno x",
     "rfilenslambda", "rfilensconv", "RFILENSCONV", " rfilensconv x", "rfifsck", "rfifsck A:",
     "rfibat w", "rfibat w 1 2", "rfibat\tw 1", "RfiBat W 1", "rfibat 1",
     "rfiwifimode off", "rfiwifimode OFF", "rfiwifimode off sync", "rfiwifimode bogus",
