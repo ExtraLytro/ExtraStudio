@@ -140,11 +140,10 @@ class MainWindow(QMainWindow):
     def _build_device_menu(self):
         from PySide6.QtGui import QActionGroup
         try:
-            from extralytro.device import available_devices, describe, get_device
+            from extralytro.device import available_devices
             devs = available_devices()
         except Exception:            # noqa: BLE001
             devs = [("auto", "Automatic"), ("cpu", "CPU")]
-            describe = get_device = None
         self.dev_menu.clear()
         cur = self.settings.value("ai/device", "auto")
         grp = QActionGroup(self)

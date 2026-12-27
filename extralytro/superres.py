@@ -21,6 +21,8 @@ import sys
 
 import numpy as np
 
+from . import modelfiles
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BASICLFSR = os.path.join(_ROOT, "vendor", "BasicLFSR")
 _MODELS = os.path.join(_ROOT, "models")
@@ -32,25 +34,36 @@ WEIGHTS_URL = ("https://github.com/ZhengyuLiang24/BasicLFSR/releases/download/v1
                "DistgSSR_{scale}xSR_5x5.pth.tar")
 
 
-def _weights_path(scale, download=True):
-    """Find the DistgSSR weights (user model dir, then repo models/), else fetch them."""
+def _find_weights(scale):
+    """The DistgSSR weights already on this PC (user model dir, then repo models/), or
+    None. Files that don't match the known checksum are ignored."""
     name = f"DistgSSR_{scale}xSR_5x5.pth.tar"
     for d in (USER_MODELS, _MODELS):
         p = os.path.join(d, name)
-        if os.path.exists(p):
+        if modelfiles.matches(p, modelfiles.DISTGSSR[name]):
             return p
-    if not download:
-        return os.path.join(USER_MODELS, name)
+    return None
+
+
+def _weights_path(scale):
+    """Checked DistgSSR weights, downloaded if they aren't here yet."""
+    found = _find_weights(scale)
+    if found:
+        return found
     import urllib.request
+    name = f"DistgSSR_{scale}xSR_5x5.pth.tar"
     os.makedirs(USER_MODELS, exist_ok=True)
     dst = os.path.join(USER_MODELS, name)
     urllib.request.urlretrieve(WEIGHTS_URL.format(scale=scale), dst + ".part")
+    if not modelfiles.matches(dst + ".part", modelfiles.DISTGSSR[name]):
+        os.remove(dst + ".part")
+        raise modelfiles.ModelFileError(name)
     os.replace(dst + ".part", dst)
     return dst
 
 
 def weights_available(scale=2):
-    return os.path.exists(_weights_path(scale, download=False))
+    return _find_weights(scale) is not None
 
 
 def available():
@@ -173,7 +186,7 @@ def super_resolve_lf(L, scale=2, device=None, patch=32, stride=16, prefer="auto"
     """
     import torch
     from einops import rearrange
-    from .device import get_device, describe
+    from .device import get_device
     from . import color as _color
 
     if device is None:

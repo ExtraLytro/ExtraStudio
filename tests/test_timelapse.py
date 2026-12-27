@@ -104,7 +104,6 @@ def test_job_frame_dark_after_the_frame():
     """With dark frames on, each frame gets its own, shot right after it; the
     dark is returned apart from the frame so it isn't counted as one."""
     from studio import camera_tab
-    from extralytro import camops
     calls = []
     real = (camera_tab.job_shoot, camera_tab.shoot_darks)
     try:

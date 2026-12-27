@@ -225,7 +225,7 @@ def test_first_connection_shows_dark_frame_progress_and_clears_it():
                 assert [j[0] for j in jobs] == [CT.job_thumb, CT.job_hot_pixels]  # thumbnails first
                 fn, a, k = jobs[-1]
                 got = []
-                n = fn(Cam(), *a, progress=lambda p: (got.append(p), k["on_progress"](p)))
+                n = fn(Cam(), *a, progress=lambda p, got=got, k=k: (got.append(p), k["on_progress"](p)))
                 floats = [p for p in got if isinstance(p, float)]
                 assert floats == [i / 100 for i in range(101)], floats
                 assert not tab.progress.isHidden() and "hot pixels" in tab.status.text()

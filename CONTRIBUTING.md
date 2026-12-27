@@ -10,6 +10,7 @@
 
 - **Tests.** New features and bug fixes come with automated tests in `tests/`. They use a
   fake camera, so you don't need a real one. All tests must pass on Windows and Linux.
+- **No linter warnings.** `ruff check .` must be clean; CI checks it.
 - **Honesty about hardware.** Say whether you tried it on a real camera, and with which
   firmware. If not, mark it untested in the user guide.
 - **Camera safety.** Don't loosen `extralytro/safety.py` or send new commands to the

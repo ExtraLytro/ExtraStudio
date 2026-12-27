@@ -18,7 +18,12 @@ Only the latest release gets fixes.
 - ExtraStudio unlocks the camera with a code made from its serial number (SHA-1). That's the
   camera's own scheme, not something ExtraStudio relies on to protect you. Keep your serial
   number private.
-- The AI parts are downloaded over HTTPS and checked against known SHA-256 checksums.
+- The AI parts and models are downloaded over HTTPS and checked against known SHA-256
+  checksums. Models are checked again each time, before they're opened.
+- The AI parts use older versions of torch (2.4.1) and transformers (4.49.0) that have
+  published vulnerabilities, because AMD and Intel graphics support on Windows
+  (torch-directml) needs that torch. As far as we know, the serious ones need a
+  tampered model file, which the checksums stop, or a feature ExtraStudio doesn't use.
 - The downloads aren't signed yet. Only get them from the
   [Releases page](https://github.com/ExtraLytro/ExtraStudio/releases), which shows each
   file's SHA-256.

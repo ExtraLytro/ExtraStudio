@@ -30,6 +30,9 @@
 Each `tests/test_*.py` runs on its own the same way. The Lua tests also need
 `pip install lupa`. No camera, GPU or AI packages are needed.
 
+CI also runs a linter, set up in `pyproject.toml`. To run it yourself, use
+`pip install ruff==0.17.8`, then `ruff check .`.
+
 ## Platforms
 
 Windows is the main platform. Linux and macOS run from the packaged build, or from source

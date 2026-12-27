@@ -45,9 +45,11 @@ def ai_upscale(img01, model_name, tile=192, overlap=16, progress=None, prefer="a
 def _ai_upscale(img01, model_name, tile, overlap, progress, device):
     import torch
     from transformers import Swin2SRForImageSuperResolution
+    from extralytro.modelfiles import hub_model
     repo, f = MODELS[model_name]
     if repo not in _cache:
-        m = Swin2SRForImageSuperResolution.from_pretrained(repo)
+        folder, safe = hub_model(repo)
+        m = Swin2SRForImageSuperResolution.from_pretrained(folder, use_safetensors=safe)
         m.eval()
         _cache[repo] = m
     model = _cache[repo].to(device)
@@ -58,7 +60,6 @@ def _ai_upscale(img01, model_name, tile, overlap, progress, device):
     ys = list(range(0, max(H - overlap, 1), step))
     xs = list(range(0, max(W - overlap, 1), step))
     total, n = len(ys) * len(xs), 0
-    ramp = None
     for y in ys:
         for x in xs:
             y1, x1 = min(y + tile, H), min(x + tile, W)

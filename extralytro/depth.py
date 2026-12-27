@@ -59,7 +59,6 @@ def cost_volume(L: np.ndarray, slopes) -> np.ndarray:
 
 def _view_ffts(g: np.ndarray):
     """FFT each view once; returns (F[S,S,ny,nx], fy, fx) for phase-ramp shifts."""
-    S = g.shape[0]
     ny, nx = g.shape[2], g.shape[3]
     F = np.fft.fft2(g, axes=(2, 3))
     fy = np.fft.fftfreq(ny)[:, None]

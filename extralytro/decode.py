@@ -168,8 +168,6 @@ def refocus(L: np.ndarray, slope: float) -> np.ndarray:
     """
     S = L.shape[0]
     c = S // 2
-    multichannel = L.ndim == 5
-    ny, nx = L.shape[2], L.shape[3]
     acc = np.zeros(L.shape[2:], dtype=np.float64)
     for a in range(S):
         for b in range(S):

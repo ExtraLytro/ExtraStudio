@@ -12,7 +12,7 @@ linear (develop them with the capture's colour pipeline before saving).
 from __future__ import annotations
 import numpy as np
 
-from .decode import refocus, _shift
+from .decode import refocus
 
 
 def _luma(img):
