@@ -21,7 +21,7 @@ the camera promised.
   <br><sub>One Lytro photo, refocused after the shot in ExtraStudio.</sub>
 </p>
 
-Part of the ExtraLytro project, alongside [ExtraCompanion](https://github.com/ExtraLytro/ExtraCompanion) (phone) and the [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo.
+Part of the ExtraLytro project, alongside the [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo.
 
 ## What you can do
 
