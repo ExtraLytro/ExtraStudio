@@ -2,9 +2,11 @@
 
 ## Reporting a vulnerability
 
-Please don't open a public issue. Write to extralytro.pa1e6@passmail.com with what
-you found, how to reproduce it and the version (Help → About). You'll get a first reply
-within 14 days, and credit in the release notes if you'd like it.
+Please don't open a public issue. Use
+[Report a vulnerability](https://github.com/ExtraLytro/ExtraStudio/security/advisories/new),
+which only the maintainers can see, or write to extralytro.pa1e6@passmail.com. Say what you
+found, how to reproduce it and the version (Help → About). You'll get a first reply within 14
+days, and credit in the release notes if you'd like it.
 
 A way to get a dangerous command past `extralytro/safety.py` counts too: the camera can't
 be recovered if its firmware is damaged.
@@ -26,4 +28,6 @@ Only the latest release gets fixes.
   tampered model file, which the checksums stop, or a feature ExtraStudio doesn't use.
 - The downloads aren't signed yet. Only get them from the
   [Releases page](https://github.com/ExtraLytro/ExtraStudio/releases), which shows each
-  file's SHA-256.
+  file's SHA-256. Releases after v0.1.0-alpha.1 also carry a build attestation. To check that a
+  download was built from this repository, use the [GitHub CLI](https://cli.github.com):
+  `gh attestation verify <file> --repo ExtraLytro/ExtraStudio`.
