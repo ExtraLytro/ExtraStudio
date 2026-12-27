@@ -6,6 +6,8 @@
 - **Code:** open a pull request against `main`. [docs/DEVELOPING.md](docs/DEVELOPING.md)
   covers the setup, code layout and how to run the tests.
 
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## What a pull request needs
 
 - **Tests.** New features and bug fixes come with automated tests in `tests/`. They use a
