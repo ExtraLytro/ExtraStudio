@@ -35,7 +35,7 @@ import zipfile
 
 log = logging.getLogger("extralytro.aiparts")
 
-# torch-directml pins torch 2.4.x; keep every back-end on the same torch so the
+# torch-directml pins torch 2.4.1; keep every back-end but one on the same torch so the
 # app code paths are identical, and pick transformers that supports it.
 TORCH = "torch==2.4.1"
 VISION = "torchvision==0.19.1"
@@ -43,11 +43,17 @@ TRANSFORMERS = "transformers>=4.45,<4.50"
 EINOPS = "einops"
 CUDA_INDEX = "https://download.pytorch.org/whl/cu124"
 CPU_INDEX = "https://download.pytorch.org/whl/cpu"
+# RTX 50 cards need CUDA 12.8, which torch 2.4.1 was never built for. 2.11 is the last
+# torch with a CUDA 12.8 build.
+TORCH_128 = "torch==2.11.0"
+VISION_128 = "torchvision==0.26.0"
+CUDA128_INDEX = "https://download.pytorch.org/whl/cu128"
 
 MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_packages.json")
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".extralytro", "ai")
-LABELS = {"cuda": "NVIDIA (CUDA)", "directml": "Any DirectX 12 card (DirectML)",
-          "mps": "Apple GPU (MPS)", "cpu": "Processor only (slow)"}
+LABELS = {"cuda": "NVIDIA (CUDA)", "cuda128": "NVIDIA RTX 50 (CUDA 12.8, experimental)",
+          "directml": "Any DirectX 12 card (DirectML)", "mps": "Apple GPU (MPS)",
+          "cpu": "Processor only (slow)"}
 INFO = "installed.json"                  # written last: a folder without it isn't complete
 REMOVE = "remove-me"                     # marker: delete this folder at the next start
 CHECK_FLAG = "--ai-check"
@@ -120,11 +126,15 @@ def available_targets(hw):
     cap = hw.get("cuda_cap")
     # the CUDA build of torch 2.4.1 has no code for cards newer than 9.x (RTX 50 is 12.0)
     cuda = hw["nvidia"] and (cap is None or 5.0 <= cap < 10.0)
+    cuda128 = hw["nvidia"] and cap is not None and 12.0 <= cap < 13.0
     if system == "win32" and x64:
         gpu = bool(hw["gpus"]) or hw["nvidia"]
-        return (["win-cuda"] if cuda else []) + (["win-directml"] if gpu else []) + ["win-cpu"]
+        # DirectML stays first for RTX 50 until someone has tried CUDA 12.8 on a real card
+        return ((["win-cuda"] if cuda else []) + (["win-directml"] if gpu else [])
+                + (["win-cuda128"] if cuda128 else []) + ["win-cpu"])
     if system.startswith("linux") and x64:
-        return (["linux-cuda"] if cuda else []) + ["linux-cpu"]
+        return ((["linux-cuda"] if cuda else []) + (["linux-cuda128"] if cuda128 else [])
+                + ["linux-cpu"])
     if system == "darwin" and machine == "arm64":
         return ["mac-mps"]
     return []                            # Intel Macs, ARM Windows/Linux: no torch 2.4.1 wheels

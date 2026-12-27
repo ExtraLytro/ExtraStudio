@@ -5,7 +5,8 @@ unpacked size. Only torch and torchvision come from PyTorch's own index: it also
 hosts very old copies of requests, urllib3 and others. Nothing is downloaded in full.
 
     python -m pip install uv packaging
-    python tools/lock_ai_packages.py
+    python tools/lock_ai_packages.py                # every target
+    python tools/lock_ai_packages.py win-cuda128    # only these; the rest stay as they are
 """
 import concurrent.futures
 import io
@@ -27,19 +28,22 @@ from extralytro import aiparts  # noqa: E402
 
 PYTHON = "3.12"                              # the packaged builds' Python (build.yml)
 FROM_APP = {"numpy", "pillow"}               # bundled; a second copy would clash
-TARGETS = {                                  # uv platform, torch index, extra packages
-    "win-cuda": ("x86_64-pc-windows-msvc", aiparts.CUDA_INDEX, []),
-    "win-directml": ("x86_64-pc-windows-msvc", None, ["torch-directml"]),
-    "win-cpu": ("x86_64-pc-windows-msvc", None, []),
-    "linux-cuda": ("x86_64-manylinux_2_28", aiparts.CUDA_INDEX, []),
-    "linux-cpu": ("x86_64-manylinux_2_28", aiparts.CPU_INDEX, []),
-    "mac-mps": ("aarch64-apple-darwin", None, []),
+TORCH = [aiparts.TORCH, aiparts.VISION]
+TORCH_128 = [aiparts.TORCH_128, aiparts.VISION_128]
+TARGETS = {                                  # uv platform, torch index, torch and extras
+    "win-cuda": ("x86_64-pc-windows-msvc", aiparts.CUDA_INDEX, TORCH),
+    "win-cuda128": ("x86_64-pc-windows-msvc", aiparts.CUDA128_INDEX, TORCH_128),
+    "win-directml": ("x86_64-pc-windows-msvc", None, [*TORCH, "torch-directml"]),
+    "win-cpu": ("x86_64-pc-windows-msvc", None, TORCH),
+    "linux-cuda": ("x86_64-manylinux_2_28", aiparts.CUDA_INDEX, TORCH),
+    "linux-cuda128": ("x86_64-manylinux_2_28", aiparts.CUDA128_INDEX, TORCH_128),
+    "linux-cpu": ("x86_64-manylinux_2_28", aiparts.CPU_INDEX, TORCH),
+    "mac-mps": ("aarch64-apple-darwin", None, TORCH),
 }
 
 
-def resolve(platform, index, extra):
-    deps = [aiparts.TORCH, aiparts.VISION, aiparts.TRANSFORMERS, aiparts.EINOPS,
-            "numpy", "pillow", *extra]
+def resolve(platform, index, torch):
+    deps = [*torch, aiparts.TRANSFORMERS, aiparts.EINOPS, "numpy", "pillow"]
     text = (f'[project]\nname = "x"\nversion = "0"\nrequires-python = ">={PYTHON}"\n'
             f"dependencies = {json.dumps(deps)}\n")
     if index:
@@ -132,9 +136,11 @@ def entry(pkg, order):
 
 
 def main():
-    out = {"python": PYTHON, "targets": {}}
+    todo = {t: TARGETS[t] for t in sys.argv[1:] or TARGETS}
+    kept = aiparts.load_manifest()["targets"] if len(todo) < len(TARGETS) else {}
+    out = {"python": PYTHON, "targets": kept}
     with concurrent.futures.ThreadPoolExecutor(12) as pool:
-        locks = dict(zip(TARGETS, pool.map(lambda t: resolve(*t), TARGETS.values())))
+        locks = dict(zip(todo, pool.map(lambda t: resolve(*t), todo.values())))
         for target, pkgs in locks.items():
             order = wheel_tags(target)
             got = list(pool.map(lambda p: entry(p, order),

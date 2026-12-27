@@ -165,8 +165,14 @@ from the RAM-loader test after that backup. No errors in the app log.
 - **AI in the packaged app: built 2026-12-26.** Settings → AI features… finds the
   graphics card, shows the download size, and fetches the matching parts after the user
   agrees (CUDA, DirectML, MPS or CPU, the same choice as `tools/install_deps.py`).
-  RTX 50 cards get DirectML on Windows and the CPU on Linux: torch 2.4.1's CUDA build has
-  no code for them.
+  - **RTX 50 (added 2026-12-27):** torch 2.4.1's CUDA build has no code for these cards, so
+    they have their own set, torch 2.11.0 with CUDA 12.8. It's the default on Linux. On
+    Windows DirectML stays the default, with CUDA 12.8 as a choice in the window or
+    `setup.bat --cuda`. Everything else stays on 2.4.1, which torch-directml requires.
+    Tested here on the processor only: the Windows set installs, loads in the packaged
+    build, and DistgSSR, Swin2SR and Depth Anything give the same results as 2.4.1. The
+    Linux set hasn't been installed anywhere. Make CUDA the Windows default once
+    someone confirms it on a real card.
   - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
     einops from an outside folder without trouble, next to the app's own numpy 2.5. A
     helper process or per-GPU archives would add upkeep and hosting for nothing. It needed

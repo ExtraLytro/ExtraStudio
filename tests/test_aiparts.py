@@ -121,13 +121,16 @@ def test_choice():
     assert C(hw(nvidia=True, cap=12.0, gpus=["NVIDIA"])) == "win-directml"   # RTX 50
     assert C(hw()) == "win-cpu"
     assert C(hw("linux", "x86_64", nvidia=True, cap=8.6)) == "linux-cuda"
-    assert C(hw("linux", "x86_64", nvidia=True, cap=12.0)) == "linux-cpu"
+    assert C(hw("linux", "x86_64", nvidia=True, cap=12.0)) == "linux-cuda128"
+    assert C(hw("linux", "x86_64", nvidia=True, cap=13.0)) == "linux-cpu"    # not out yet
     assert C(hw("linux", "x86_64")) == "linux-cpu"
     assert C(hw("darwin", "arm64")) == "mac-mps"
     for h in (hw("darwin", "x86_64"), hw("linux", "aarch64"), hw("win32", "arm64")):
         assert C(h) is None and A.available_targets(h) == []
     assert A.available_targets(hw(nvidia=True, cap=8.6)) == ["win-cuda", "win-directml",
                                                              "win-cpu"]
+    assert A.available_targets(hw(nvidia=True, cap=12.0)) == ["win-directml", "win-cuda128",
+                                                              "win-cpu"]
 
 
 def test_setup_choice():
@@ -137,16 +140,23 @@ def test_setup_choice():
     rtx50 = dict(nvidia=True, cap=12.0, gpus=["NVIDIA GeForce RTX 5080"])
     rtx40 = dict(nvidia=True, cap=8.9, gpus=["NVIDIA GeForce RTX 4080"])
     assert D.choose_backend(hw(**rtx50)) == "directml"
-    assert D.choose_backend(hw("linux", "x86_64", **rtx50)) == "cpu"
+    assert D.choose_backend(hw(**rtx50), cuda=True) == "cuda128"
+    assert D.choose_backend(hw(**rtx50), cpu=True) == "cpu"
+    assert D.choose_backend(hw("linux", "x86_64", **rtx50)) == "cuda128"
     for h in (hw(**rtx40), hw("linux", "x86_64", **rtx40), hw(nvidia=True)):
         assert D.choose_backend(h) == "cuda"            # cap unknown (old driver): CUDA as before
         assert D.choose_backend(h, cpu=True) == "cpu"
-    assert D.choose_backend(hw(gpus=["AMD Radeon RX 9070 XT"])) == "directml"
+        assert D.choose_backend(h, cuda=True) == "cuda"
+    amd = hw(gpus=["AMD Radeon RX 9070 XT"])
+    assert D.choose_backend(amd) == D.choose_backend(amd, cuda=True) == "directml"
     assert D.choose_backend(hw()) == D.choose_backend(hw("linux", "aarch64")) == "cpu"
     assert D.choose_backend(hw("darwin", "arm64")) == "mps"
     # an earlier setup's CUDA build has to go, and the other way round
     assert D.wrong_build("2.4.1+cu124", "directml") and D.wrong_build("2.4.1+cpu", "cuda")
     assert not D.wrong_build("2.4.1+cu124", "cuda") and not D.wrong_build("2.4.1+cpu", "cpu")
+    assert D.wrong_build("2.4.1+cu124", "cuda128") and D.wrong_build("2.11.0+cu128", "cuda")
+    assert D.wrong_build("2.11.0+cu128", "directml") and D.wrong_build("2.4.1", "cuda128")
+    assert not D.wrong_build("2.11.0+cu128", "cuda128") and not D.wrong_build("2.4.1", "mps")
     assert not D.wrong_build(None, "cuda")
 
 
@@ -181,8 +191,8 @@ def test_detection():
 def test_real_manifest():
     m = A.load_manifest()
     assert m["python"] == "3.12"
-    assert set(m["targets"]) == {"win-cuda", "win-directml", "win-cpu", "linux-cuda",
-                                 "linux-cpu", "mac-mps"}
+    assert set(m["targets"]) == {"win-cuda", "win-cuda128", "win-directml", "win-cpu",
+                                 "linux-cuda", "linux-cuda128", "linux-cpu", "mac-mps"}
     for t, pkgs in m["targets"].items():
         names = [p["name"] for p in pkgs]
         assert len(set(names)) == len(names)
@@ -191,7 +201,9 @@ def test_real_manifest():
         assert {"torch", "transformers", "einops"} <= set(names)
         assert ("torch-directml" in names) == (t == "win-directml")
         torch = next(p for p in pkgs if p["name"] == "torch")
-        assert torch["version"].split("+")[0] == A.TORCH.split("==")[1]
+        pin = A.TORCH_128 if t.endswith("cuda128") else A.TORCH
+        assert torch["version"].split("+")[0] == pin.split("==")[1]
+        assert ("cu128" in torch["version"]) == t.endswith("cuda128")
         assert ("cu124" in torch["version"]) == t.endswith("cuda")
         for p in pkgs:
             assert re.fullmatch(r"[0-9a-f]{64}", p["sha256"]) and p["size"] > 0 < p["unpacked"]

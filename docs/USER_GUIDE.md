@@ -50,10 +50,12 @@ and where to get its source code.
 
 | Hardware | Download | On disk |
 |---|---|---|
-| Windows, AMD or Intel graphics (DirectML) | 235 MB | 0.4 GB |
-| Windows, NVIDIA (CUDA) | 2.5 GB | 3.9 GB |
+| Windows, AMD or Intel graphics, or NVIDIA RTX 50 (DirectML) | 235 MB | 0.4 GB |
+| Windows, other NVIDIA cards (CUDA) | 2.5 GB | 3.9 GB |
 | Windows, no graphics card | 226 MB | 0.4 GB |
-| Linux, NVIDIA (CUDA) | 2.9 GB | 5.2 GB |
+| Windows, NVIDIA RTX 50 (CUDA 12.8, experimental) | 2.8 GB | 4.4 GB |
+| Linux, NVIDIA RTX 50 (CUDA 12.8, experimental) | 4.0 GB | 6.9 GB |
+| Linux, other NVIDIA cards (CUDA) | 2.9 GB | 5.2 GB |
 | Linux, anything else (processor only) | 228 MB | 0.7 GB |
 | Mac with Apple silicon | 94 MB | 0.4 GB |
 
@@ -66,16 +68,20 @@ deleted at the end. An Intel Mac can't use the AI features.
   pytorch.org. ExtraStudio knows the exact files it wants and throws away any whose
   checksum (SHA-256) is different. They have their makers' own licences, and the NVIDIA
   and DirectML parts include closed-source libraries from NVIDIA and Microsoft.
-- **NVIDIA RTX 50 cards** are newer than this CUDA version supports, so ExtraStudio
-  recommends DirectML for them on Windows, and the processor on Linux.
+- **NVIDIA RTX 50 cards** need a newer CUDA version than other NVIDIA cards, so they have
+  their own entry under **AI parts for**: "NVIDIA RTX 50 (CUDA 12.8, experimental)". On
+  Linux it's the recommended one. On Windows, DirectML is recommended, and CUDA 12.8 is
+  there to try: it may be faster. It's called experimental because nobody has run it on
+  an RTX 50 yet, so please
+  [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how it goes.
 - **"Can't use your graphics card"** after installing means AI works but runs on the
   processor. Update the graphics driver, or choose another entry under **AI parts for**.
 - **Remove:** click **Remove…** in the same window. If ExtraStudio is using the files,
   they're deleted the next time it starts.
 
 **What has been tested:** one Windows 11 PC with an AMD RX 9070 XT, running on the
-graphics card (DirectML). On the same PC the processor-only set works, and the NVIDIA set
-installs and loads, but it has never run on an actual NVIDIA card. On GitHub's
+graphics card (DirectML). On the same PC the processor-only set works, and both NVIDIA
+sets (the RTX 50 one too) install and load, but no NVIDIA card has been tried yet. On GitHub's
 build machines, the Linux processor-only set and the Mac set (on an Apple GPU) install and
 pass a short calculation, but the AI features themselves haven't been tried there. Intel
 graphics and NVIDIA on Linux are untested.
@@ -96,8 +102,8 @@ Setup picks the AI packages that fit the machine:
 
 | Hardware | AI runs on |
 |---|---|
-| NVIDIA GPU | the GPU (CUDA) |
-| NVIDIA RTX 50 card (too new for this CUDA version) | the GPU (DirectML) on Windows; the CPU on Linux |
+| NVIDIA RTX 50 card | the GPU: DirectML on Windows, CUDA 12.8 (experimental) on Linux |
+| Other NVIDIA GPU | the GPU (CUDA) |
 | Any other Windows GPU (AMD Radeon, Intel Arc or built-in) | the GPU (DirectML) |
 | Apple silicon | the GPU (MPS) |
 | No usable GPU | the CPU, which is much slower |
@@ -110,6 +116,8 @@ Options, typed in a terminal in the ExtraStudio folder:
 
 - `.\setup.bat --no-ai` leaves the AI packages out. Run `.\setup.bat` later to add them.
 - `.\setup.bat --cpu` installs AI but doesn't use the graphics card.
+- `.\setup.bat --cuda` uses CUDA 12.8 instead of DirectML on an RTX 50 card (experimental).
+  Run `.\setup.bat` without it to go back.
 
 **The AI models** are separate from the packages. Each downloads by itself the first
 time a feature needs it, and works offline after that:
@@ -163,8 +171,33 @@ Neither has been tried with a real camera yet.
 - **macOS: Wi-Fi only.** macOS claims the camera as a disk, so ExtraStudio can't
   talk to it over USB.
 
-On connect, ExtraStudio unlocks the camera with a per-connection handshake.
-Nothing is installed on the camera to do this.
+### How ExtraStudio unlocks a stock camera
+
+You don't need a modified camera. Lytro's own firmware already contains a command
+console and remote controls, but keeps them locked. ExtraStudio unlocks them each
+time it connects, over USB or Wi-Fi, with nothing for you to do:
+
+1. It asks the camera for its serial number.
+2. It adds the text ` please` (with the space) and works out the SHA-1 hash of the
+   result. That hash is the camera's unlock code, so each camera has its own.
+3. It sends the code to the camera, which then accepts the locked commands. The Camera
+   tab shows **Connected (USB) — unlocked**, or the same with Wi-Fi.
+
+**What it opens up:** the console commands behind much of the Camera tab, such as
+listing photos, setting the clock, and taking pictures with manual exposure.
+
+**What it doesn't do:** unlocking doesn't replace or patch the firmware, install
+anything, or add new menus to the camera. It isn't a permanent change either:
+ExtraStudio sends the code again on every connection. Some features you use afterwards
+do change things on the camera, such as its clock; see [Camera tab](#camera-tab) and
+[Safety](#safety).
+
+This has been tested on one camera, with firmware 1.0a208. Other firmware versions
+haven't been tried. Because the code comes from the serial number, remove the serial
+from logs and screenshots before you share them.
+
+The unlock was discovered by the [lytro_unlock](https://github.com/ea/lytro_unlock)
+project, which explains how it was found.
 
 ## Camera tab
 
