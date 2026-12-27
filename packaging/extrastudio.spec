@@ -17,6 +17,9 @@ from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 BRAND = os.path.join(ROOT, "studio", "assets", "brand")
+sys.path.insert(0, os.path.join(ROOT, "packaging"))
+import notices  # noqa: E402
+
 ICON = os.path.join(BRAND, "extrastudio.ico" if sys.platform == "win32" else "png/icon-512.png")
 
 
@@ -64,6 +67,11 @@ a = Analysis(
               "tkinter", "matplotlib", "IPython", "pytest"],
     noarchive=False,
 )
+# licence texts for everything collected above, as licenses/ in the bundle
+a.datas += [(dest, src, "DATA") for dest, src in notices.collect(
+    [name for name, *_ in a.pure] + [name for name, _, kind in a.binaries if kind == "EXTENSION"],
+    [(name, src) for name, src, _ in a.binaries],
+    os.path.join(workpath, "licenses"), ROOT)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ExtraStudio",
           console=False, icon=ICON)

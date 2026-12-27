@@ -152,8 +152,8 @@ later version** (GPL-3.0-or-later). It comes with no warranty.
 
 The DistgSSR network in `extralytro/third_party/` keeps its MIT license
 ([LICENSE-BasicLFSR.txt](extralytro/third_party/LICENSE-BasicLFSR.txt)). Every
-dependency is GPL-compatible: PySide6 is LGPL, torch BSD, transformers and
-Swin2SR Apache-2.0.
+dependency is GPL-compatible: PySide6 is LGPL, FFmpeg GPL, torch BSD, transformers and
+Swin2SR Apache-2.0. The download lists everything it contains under **Help → Licences**.
 
 Builds on [lytro_unlock](https://github.com/ea/lytro_unlock) and
 [lytroctrl](https://github.com/ea/lytroctrl), DistgSSR ([BasicLFSR](https://github.com/ZhengyuLiang24/BasicLFSR), MIT) and
