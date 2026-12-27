@@ -3,6 +3,7 @@
 <img src="studio/assets/brand/github/extrastudio-banner.png" alt="ExtraStudio: the desktop studio for Lytro cameras">
 
 [![Tests](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml/badge.svg)](https://github.com/ExtraLytro/ExtraStudio/actions/workflows/tests.yml)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18890/badge)](https://www.bestpractices.dev/projects/18890)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-E9A23B?style=flat-square)](LICENSE)
 ![Platform: Windows, Linux, macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-15171A?style=flat-square)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-15171A?style=flat-square&logo=python&logoColor=white)
