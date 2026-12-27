@@ -913,7 +913,7 @@ These risk the hardware or the connection:
   probe, and `rfiresetsetting`
 
 `extralytro/safety.py` blocks these (since 2026-12-26) as well as the brick and erase
-commands. Of `rfimcu*` it blocks only `rfimcuflash` and `rfimcusetserno`. `rfibat` is
+commands. All six `rfimcu*` commands are blocked. `rfibat` is
 allowed only without arguments, `rfiwifimode` only alone or with `share` / `sync`, and
 settings writes only for the manual exposure and ND filter keys `shooting.py` uses, each
 with its verified setter. The check sees the command line only: inline Lua (`rfilua3`)
