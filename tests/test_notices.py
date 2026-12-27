@@ -27,6 +27,14 @@ def test_collects_a_text_for_every_component():
                 "licenses/FFmpeg/LICENSE", "licenses/libusb/LGPL-2.1.txt"} <= dests
 
 
+def test_ffmpeg_source_link_matches_the_build():
+    for version, link in (
+            ("9.0.2-essentials_build-www.gyan.dev", "releases/ffmpeg-9.0.2.tar.xz"),
+            ("n9.0.2-17-g2a571b6068-20260930", "FFmpeg/FFmpeg/tree/2a571b6068"),
+            ("9.0", "releases/ffmpeg-9.0.tar.xz")):
+        assert link in notices._ffmpeg_text(version), version
+
+
 def test_stops_when_a_package_has_no_licence_text():
     real = notices.licence_files
     notices.licence_files = lambda dist: []
@@ -43,5 +51,6 @@ def test_stops_when_a_package_has_no_licence_text():
 
 if __name__ == "__main__":
     test_collects_a_text_for_every_component()
+    test_ffmpeg_source_link_matches_the_build()
     test_stops_when_a_package_has_no_licence_text()
     print("notices tests done")

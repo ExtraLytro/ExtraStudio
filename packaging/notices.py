@@ -102,8 +102,13 @@ library files in the PySide6 and shiboken6 folders of this program."""
 
 def _ffmpeg_text(version):
     plain = re.match(r"\d+(\.\d+)+", version)
-    source = (f"https://ffmpeg.org/releases/ffmpeg-{plain.group()}.tar.xz" if plain
-              else "https://ffmpeg.org/download.html")
+    commit = re.search(r"-g([0-9a-f]{7,40})", version)     # built between two releases
+    if commit:
+        source = f"https://github.com/FFmpeg/FFmpeg/tree/{commit.group(1)}"
+    elif plain:
+        source = f"https://ffmpeg.org/releases/ffmpeg-{plain.group()}.tar.xz"
+    else:
+        raise SystemExit(f"notices: don't know where the source of ffmpeg {version} is")
     lines = ["Copyright (C) the FFmpeg developers. https://ffmpeg.org",
              "Used under the GNU General Public License, version 3 (GPL-3.0). A separate program,",
              "unmodified, from the imageio-ffmpeg package on pypi.org. It includes x264, x265 and",
