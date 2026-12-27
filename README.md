@@ -76,9 +76,9 @@ The downloads aren't signed yet, so Windows or macOS may warn you the first time
 The [user guide](docs/USER_GUIDE.md#the-download) explains what to do.
 
 **For the AI features**, choose **Settings → AI features…**. ExtraStudio finds your
-graphics card and shows what it would download: about 235 MB for AMD and Intel cards,
-about 2.5 GB for NVIDIA. Nothing is fetched until you agree, and you can remove it again.
-So far this has been tested on one AMD card; see
+graphics card and shows what it would download. On Windows that's about 235 MB for AMD,
+Intel and NVIDIA RTX 50 cards, and about 2.5 GB for other NVIDIA cards. Nothing is fetched
+until you agree, and you can remove it again. So far this has been tested on one AMD card; see
 [what has been tested](docs/USER_GUIDE.md#adding-ai-to-the-download).
 
 ### From source
@@ -96,7 +96,8 @@ online for that. On Linux or a Mac, run `./setup.sh` once and `./run.sh` after t
 ### Connect the camera
 
 Turn the camera on, plug it in, then open the **Camera** tab and click **Connect**.
-Linux needs a one-time USB rule, and a Mac connects over Wi-Fi only; see the
+ExtraStudio [unlocks a stock camera](docs/USER_GUIDE.md#how-extrastudio-unlocks-a-stock-camera)
+by itself, without changing its firmware. Linux needs a one-time USB rule, and a Mac connects over Wi-Fi only; see the
 [user guide](docs/USER_GUIDE.md#linux-and-macos).
 
 ## Is it safe for my camera?

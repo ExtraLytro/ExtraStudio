@@ -60,8 +60,11 @@ calculation on the GPU. numpy and Pillow always come from the bundle, so the spe
 all of both, plus the whole standard library.
 
 - **Change a version:** edit the pins in `aiparts.py`, then
-  `pip install uv packaging` and `python tools/lock_ai_packages.py`. Users with older
+  `pip install uv packaging` and `python tools/lock_ai_packages.py` (add target names to
+  redo only those). Users with older
   parts keep them and are told a newer set is available.
+- **PyTorch versions:** everything uses 2.4.1, the only one torch-directml works with,
+  except RTX 50 cards (`win-cuda128`, `linux-cuda128`): they need CUDA 12.8, so a newer torch.
 - **Build with Python 3.12.** The wheels are made for it.
 - **Test a build:** `ExtraStudio --ai-install FOLDER [TARGET]` does the whole install
   without a window and writes `FOLDER/result.json`. Targets are the keys in

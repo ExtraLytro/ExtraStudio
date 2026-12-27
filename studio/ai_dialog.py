@@ -218,7 +218,7 @@ class AiDialog(QDialog):
                 msg += (" They can't use your graphics card, though, so AI will run on the "
                         "processor, which is slow. A newer graphics driver may help"
                         + (", or choose DirectML above." if "win-directml" in self.targets
-                           and value["target"] == "win-cuda" else "."))
+                           and value["target"].startswith("win-cuda") else "."))
             self.lbl_msg.setText(msg)
         elif kind == "cancelled":
             self.lbl_msg.setText("Cancelled. What has already arrived is kept, so you can "
