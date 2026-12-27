@@ -37,6 +37,9 @@ continue if you got the file from the page above.
 - **macOS**: try to open it once, then go to **System Settings → Privacy & Security**
   and click **Open Anyway**.
 
+**Help → Licences** lists the open-source software inside the download, with its licences
+and where to get its source code.
+
 ### Adding AI to the download
 
 1. Choose **Settings → AI features…** (picking an AI upscale on the Edit tab opens it

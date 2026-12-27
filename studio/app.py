@@ -24,6 +24,15 @@ AMBER = QColor(0xE9, 0xA2, 0x3B)        # brand accent (assets/brand/BRAND.md)
 VERSION = "0.1.0-alpha.1"
 
 
+def licences_file():
+    """The licence notices: in the packaged app they cover everything bundled with it
+    (packaging/notices.py); from source there's only ExtraStudio's own licence."""
+    root = getattr(sys, "_MEIPASS", None)
+    if root:
+        return os.path.join(root, "licenses", "THIRD_PARTY_NOTICES.txt")
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LICENSE")
+
+
 class ConsoleTab(QWidget):
     """Advanced: read-only monitor commands (safety.check_console is the allowlist)."""
 
@@ -120,6 +129,9 @@ class MainWindow(QMainWindow):
         a = QAction("Open log folder", self)
         a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(applog.LOG_DIR)))
         m.addAction(a)
+        a = QAction("Licences", self)
+        a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(licences_file())))
+        m.addAction(a)
         a = QAction("About", self)
         a.triggered.connect(self.about)
         m.addAction(a)
@@ -187,7 +199,10 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME}</b> {VERSION}<br>"
                           "Manage and develop photos from first-generation Lytro "
                           "light-field cameras: import over Wi-Fi or USB, refocus, change "
-                          "viewpoint, extract depth, upscale and export.")
+                          "viewpoint, extract depth, upscale and export.<br><br>"
+                          "Copyright © 2026 the ExtraLytro contributors. Free software under "
+                          "the GNU GPL, version 3 or later, with no warranty. "
+                          "See Help → Licences.")
 
     def closeEvent(self, e):
         if self.ai_dialog:

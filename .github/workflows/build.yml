@@ -42,6 +42,11 @@ jobs:
           exe=dist/ExtraStudio/ExtraStudio
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe"
+      - name: Licence notices are in the bundle
+        shell: bash
+        run: |
+          f=$(find dist -name THIRD_PARTY_NOTICES.txt | head -1)
+          [ -n "$f" ] && cat "$f"
       - name: AI parts test (download, verify, load; no GPU on these machines)
         shell: bash
         run: |
