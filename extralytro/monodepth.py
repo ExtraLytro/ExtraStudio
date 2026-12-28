@@ -47,12 +47,12 @@ class DepthAnythingV2:
     def _load(self):
         if self._pipe is not None:
             return
-        import torch
         from transformers import pipeline
+        from .device import get_device
         from .modelfiles import hub_model
         folder, safe = hub_model(self.model_id)
-        dev = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self._pipe = pipeline("depth-estimation", model=folder, device=dev,
+        self._pipe = pipeline("depth-estimation", model=folder,
+                              device=self.device or get_device(),
                               model_kwargs={"use_safetensors": safe})
 
     def predict(self, rgb: np.ndarray) -> np.ndarray:

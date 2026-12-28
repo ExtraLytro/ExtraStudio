@@ -73,9 +73,10 @@ class AiDialog(QDialog):
         form.addRow("AI parts for", self.cmb)
         form.addRow("Size", self.lbl_size)
         form.addRow("Folder", row)
-        note = QLabel("The parts come straight from the Python Package Index (pypi.org) and "
-                      "pytorch.org, under their makers' own licences; the NVIDIA and DirectML "
-                      "parts include closed-source libraries from NVIDIA and Microsoft. Each "
+        note = QLabel("The parts come straight from the Python Package Index (pypi.org), "
+                      "pytorch.org and, for Radeon cards, amd.com, under their makers' own "
+                      "licences; the NVIDIA, AMD and Intel parts include closed-source "
+                      "libraries. Each "
                       "file is checked before use. The AI models (14 to 95 MB each) download "
                       "the first time you use a feature.")
         note.setWordWrap(True)
@@ -107,7 +108,7 @@ class AiDialog(QDialog):
 
     # -- state -----------------------------------------------------------
     def _detected(self, hw):
-        self.targets = aiparts.available_targets(hw) if hw else []
+        self.targets = aiparts.offered_targets(hw, self.manifest) if hw else []
         names = list(hw["gpus"]) if hw else []
         if hw and hw["nvidia"] and not any("nvidia" in n.lower() for n in names):
             names.insert(0, "NVIDIA card")
@@ -137,8 +138,8 @@ class AiDialog(QDialog):
                 text += f", running on {have['device']}"
             if aiparts.needs_restart(have):
                 text += ". Restart ExtraStudio to use them"
-            elif have["lock"] != aiparts.lock_id(self.manifest["targets"].get(
-                    have["target"], [])):
+            elif have["lock"] != aiparts.lock_id(
+                    aiparts.packages(self.manifest, have["target"])):
                 text += ". A newer set is available"
             self.lbl_state.setText(text + ".")
         else:
@@ -216,9 +217,7 @@ class AiDialog(QDialog):
                     else " and ready to use.")
             if gpu_target and not value.get("gpu"):
                 msg += (" They can't use your graphics card, though, so AI will run on the "
-                        "processor, which is slow. A newer graphics driver may help"
-                        + (", or choose DirectML above." if "win-directml" in self.targets
-                           and value["target"].startswith("win-cuda") else "."))
+                        "processor, which is slow. A newer graphics driver may help.")
             self.lbl_msg.setText(msg)
         elif kind == "cancelled":
             self.lbl_msg.setText("Cancelled. What has already arrived is kept, so you can "

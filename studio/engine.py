@@ -715,7 +715,7 @@ class EnhancedLightField(LightField):
 def enhance(lf: LightField, scale=2, prefer="auto", cache_dir=None, progress=None):
     """AI light-field super-resolution (DistgSSR) -> EnhancedLightField.
 
-    Runs on CUDA / DirectML (any DX12 GPU) / Apple MPS / CPU, falling back to the
+    Runs on CUDA / ROCm / XPU / Apple MPS / CPU, falling back to the
     CPU if the GPU back-end can't run it. Cached per photo (it is slow on CPU).
     """
     from extralytro import superres

@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-time setup on Linux / macOS: creates .venv and installs everything,
-# picking the AI back-end that matches this computer (CUDA / Apple GPU / CPU).
+# picking the AI back-end that matches this computer (CUDA / ROCm / XPU / Apple GPU / CPU).
 set -e
 cd "$(dirname "$0")"
 if [ ! -x .venv/bin/python ]; then

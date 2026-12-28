@@ -22,10 +22,10 @@ Only the latest release gets fixes.
   number private.
 - The AI parts and models are downloaded over HTTPS and checked against known SHA-256
   checksums. Models are checked again each time, before they're opened.
-- The AI parts use older versions of torch (2.4.1) and transformers (4.49.0) that have
-  published vulnerabilities, because AMD and Intel graphics support on Windows
-  (torch-directml) needs that torch. As far as we know, the serious ones need a
-  tampered model file, which the checksums stop, or a feature ExtraStudio doesn't use.
+- v0.1.0-alpha.1 used older versions of torch (2.4.1) and transformers (4.49.0) that have
+  published vulnerabilities. Later versions use newer ones that had none when they were
+  chosen (December 2026). If you added AI to that release, open **Settings → AI features…**
+  after updating and install the newer set.
 - The downloads aren't signed yet. Only get them from the
   [Releases page](https://github.com/ExtraLytro/ExtraStudio/releases), which shows each
   file's SHA-256. Releases after v0.1.0-alpha.1 also carry a build attestation. To check that a

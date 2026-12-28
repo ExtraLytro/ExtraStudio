@@ -166,15 +166,19 @@ from the RAM-loader test after that backup. No errors in the app log.
   marked experimental until they've run on hardware.
 - **AI in the packaged app: built 2026-12-26.** Settings → AI features… finds the
   graphics card, shows the download size, and fetches the matching parts after the user
-  agrees (CUDA, DirectML, MPS or CPU, the same choice as `tools/install_deps.py`).
-  - **RTX 50 (added 2026-12-27):** torch 2.4.1's CUDA build has no code for these cards, so
-    they have their own set, torch 2.11.0 with CUDA 12.8. It's the default on Linux. On
-    Windows DirectML stays the default, with CUDA 12.8 as a choice in the window or
-    `setup.bat --cuda`. Everything else stays on 2.4.1, which torch-directml requires.
-    Tested here on the processor only: the Windows set installs, loads in the packaged
-    build, and DistgSSR, Swin2SR and Depth Anything give the same results as 2.4.1. The
-    Linux set hasn't been installed anywhere. Make CUDA the Windows default once
-    someone confirms it on a real card.
+  agrees (CUDA, ROCm, XPU, MPS or CPU, the same choice as `tools/install_deps.py`).
+  - **New torch (2026-12-27):** torch 2.4.1 and transformers 4.49 had dozens of
+    known vulnerabilities, and torch-directml was the only thing holding them back. DirectML
+    is gone. Everything is on torch 2.15.0 and transformers 5: AMD through ROCm (AMD's own
+    index), Intel Arc through XPU, NVIDIA through CUDA 13.2, or torch 2.14.1 with CUDA 12.6
+    for older cards and drivers. Radeon cards before the RX 5000 and older Intel graphics
+    lose GPU support.
+    **Tested on the RX 9070 XT**, from source and with the packaged app's parts: DistgSSR,
+    Swin2SR and Depth Anything match the old version's processor results. (DirectML's
+    Swin2SR 4x didn't: it was badly wrong.) DistgSSR x2 takes about 20 s per photo, once
+    MIOpen is off (see `device.py`). All five Windows sets install and load in the packaged
+    app. **Not tried:** NVIDIA and Intel cards, and the Linux and Mac sets. The "Tested"
+    notes below are about the old sets.
   - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
     einops from an outside folder without trouble, next to the app's own numpy 2.5. A
     helper process or per-GPU archives would add upkeep and hosting for nothing. It needed
@@ -899,7 +903,7 @@ sectors to a file is the route to a full image.
   `QDesktopServices.openUrl`; `tools/linux/60-extralytro.rules` (udev, VID 24cf
   PID 00a1, `uaccess`) for USB without root; macOS refuses USB with a "use
   Wi-Fi" message, since the OS claims the camera as a disk; the installer skips
-  AI on Intel Macs (torch 2.4.1 has no Intel-Mac build). CI now runs the tests
+  AI on Intel Macs (torch has no Intel-Mac build). CI now runs the tests
   on Windows and Ubuntu (`tests.yml`) and on macOS daily (`tests-macos.yml`).
 - **Packaged builds, added 2026-12-07.** `packaging/extrastudio.spec`
   (PyInstaller) and `.github/workflows/build.yml` (all three OSes, by hand or on
@@ -949,11 +953,11 @@ against their own short list.
 
 ## Environment
 
-- **Environment:** `.venv` is Python 3.12 + torch 2.4.1 + torch-directml. This is
-  needed for the RX 9070 XT; transformers is pinned below 4.50 for torch 2.4.
-- **Setup:** `setup.bat` picks CUDA / DirectML / MPS / CPU per machine.
+- **Environment:** `.venv` is Python 3.12. Run `setup.bat` again to move an older one from
+  torch 2.4.1 + torch-directml to the current torch.
+- **Setup:** `setup.bat` picks CUDA / ROCm / XPU / MPS / CPU per machine.
 - **Old venv:** `.venv-old-cpu` can be deleted.
-- **AI weights:** in `~/.extralytro/models`. DistgSSR x2 takes about 60 s per photo
+- **AI weights:** in `~/.extralytro/models`. DistgSSR x2 takes about 20 s per photo
   on the 9070 XT, and results are cached per photo.
 - **Research repo:** ExtraLytro stays the research repo. The `extralytro/`
   package here was copied from it and has since diverged (usb, formats, camops,

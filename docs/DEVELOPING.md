@@ -10,7 +10,7 @@
   [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo, which is
   where new experiments start). Includes `superres.py` (DistgSSR, network
   vendored in `third_party/`, MIT), `lffx.py` (all-in-focus, flicker-free
-  wiggle), `device.py` (CUDA/DirectML/MPS/CPU + CPU fallback), `darkframe.py`,
+  wiggle), `device.py` (CUDA/ROCm/XPU/MPS/CPU + CPU fallback), `darkframe.py`,
   `hdr.py`. Studio-only: `usb.py`, `formats.py` (.lfp/.STK/thumbnails), `camops.py`.
   `safety.py` holds the command blocklist and the Console's allowlist; `luatools.py`
   packs and checks the scripts in `lua/`
@@ -66,8 +66,16 @@ all of both, plus the whole standard library.
   `pip install uv packaging` and `python tools/lock_ai_packages.py` (add target names to
   redo only those). Users with older
   parts keep them and are told a newer set is available.
-- **PyTorch versions:** everything uses 2.4.1, the only one torch-directml works with,
-  except RTX 50 cards (`win-cuda128`, `linux-cuda128`): they need CUDA 12.8, so a newer torch.
+- **PyTorch versions:** everything uses 2.15.0, the newest that AMD builds for Windows,
+  except NVIDIA cards older than the GTX 16 / RTX 20 or with a driver older than 580
+  (`win-cuda126`, `linux-cuda126`): 2.14.1 was the last for CUDA 12.6. Don't go below 2.13,
+  which fixed the last known vulnerability.
+- **AMD:** the packages come from AMD's index, not PyTorch's. `win-rocm` and `linux-rocm`
+  hold every chip's files; a target like `win-rocm-gfx1201` picks one chip's. AMD gives no
+  checksums, so locking either downloads several GB into uv's cache.
+- **MIOpen is off** (`device.py`): AMD's convolution library made DistgSSR 17 times slower on an
+  RX 9070 XT. Measure again when moving to a newer ROCm.
+- **Intel on Linux** only works from source: Intel's libraries need a real Python environment.
 - **Build with Python 3.12.** The wheels are made for it.
 - **Test a build:** `ExtraStudio --ai-install FOLDER [TARGET]` does the whole install
   without a window and writes `FOLDER/result.json`. Targets are the keys in

@@ -1,7 +1,7 @@
 """Learned light-field spatial super-resolution (x2) via BasicLFSR's DistgSSR.
 
 Upscales each sub-aperture view ~2x while keeping angular consistency, so refocus
-and depth still work on the result. DistgSSR is pure 2D-conv (DirectML-friendly)
+and depth still work on the result. DistgSSR is pure 2D-conv
 and trained at 5x5, so we feed the central 5x5 of our light field. Y channel is
 super-resolved by the net; Cb/Cr are bicubic-upscaled and rejoined — the model's
 own pipeline, which keeps colour angularly consistent.
@@ -9,7 +9,7 @@ own pipeline, which keeps colour angularly consistent.
     from extralytro import superres
     Lsr = superres.super_resolve_lf(L, scale=2)      # L[U,V,H,W,3] -> [5,5,2H,2W,3]
 
-Runs on CUDA (NVIDIA Pascal servers) / DirectML (Radeon 9070XT on Windows) / CPU
+Runs on CUDA (NVIDIA) / ROCm (AMD) / XPU (Intel) / MPS (Apple) / CPU
 via extralytro.device. Needs: torch, einops, and the DistgSSR model + weights
 (vendored in extralytro/third_party; weights in ~/.extralytro/models, fetched
 from the BasicLFSR release on first use). Denoise the light field

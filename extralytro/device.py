@@ -1,8 +1,8 @@
 """Pick a torch device on whatever hardware is present, out of the box.
 
 'auto' priority:
-    CUDA      NVIDIA (CUDA torch build)
-    DirectML  any DirectX 12 GPU on Windows — AMD, NVIDIA or Intel (torch-directml)
+    CUDA      NVIDIA (CUDA torch build), or AMD (ROCm build: torch calls it "cuda" too)
+    XPU       Intel Arc graphics (XPU torch build)
     MPS       Apple silicon GPU
     CPU       always works
 
@@ -19,36 +19,50 @@ import logging
 
 log = logging.getLogger("extralytro")
 
-CHOICES = ("auto", "cuda", "directml", "mps", "cpu")
+CHOICES = ("auto", "cuda", "xpu", "mps", "cpu")
 
 
-def _directml():
-    try:
-        import torch_directml
-        if torch_directml.is_available():
-            return torch_directml
-    except Exception:            # noqa: BLE001
-        pass
-    return None
+def _best_cuda():
+    """The graphics card, not the graphics built into the processor, when a PC has both."""
+    import torch
+    if getattr(torch.version, "hip", None):
+        # AMD's convolution library (MIOpen, which torch switches with this flag) makes
+        # DistgSSR 17 times slower on an RX 9070 XT than torch's own convolutions
+        torch.backends.cudnn.enabled = False
+    n = torch.cuda.device_count()
+    if n < 2:
+        return torch.device("cuda")
+
+    def rank(i):
+        p = torch.cuda.get_device_properties(i)
+        return not getattr(p, "is_integrated", False), p.total_memory
+    return torch.device("cuda", max(range(n), key=rank))
+
+
+def _xpu_available():
+    import torch
+    xpu = getattr(torch, "xpu", None)
+    return xpu is not None and xpu.is_available()
 
 
 def get_device(prefer: str = "auto"):
     import torch
     prefer = (prefer or "auto").lower()
+    if prefer not in CHOICES:            # "directml", saved by an earlier version
+        prefer = "auto"
 
     if prefer in ("auto", "cuda") and torch.cuda.is_available():
-        return torch.device("cuda")
+        return _best_cuda()
     if prefer == "cuda":
-        raise RuntimeError("CUDA requested but not available (need a CUDA torch "
-                           "build + NVIDIA GPU)")
+        raise RuntimeError("CUDA requested but not available (need an NVIDIA GPU with a "
+                           "CUDA torch build, or an AMD GPU with a ROCm one)")
 
-    if prefer in ("auto", "directml"):
-        dml = _directml()
-        if dml is not None:
-            return dml.device()
-        if prefer == "directml":
-            raise RuntimeError("DirectML requested but torch-directml is not "
-                               "installed/available (pip install torch-directml)")
+    if prefer in ("auto", "xpu"):
+        if _xpu_available():
+            return torch.device("xpu")
+        if prefer == "xpu":
+            raise RuntimeError("XPU requested but not available (need Intel Arc graphics "
+                               "and an XPU torch build)")
 
     if prefer in ("auto", "mps"):
         mps = getattr(torch.backends, "mps", None)
@@ -75,16 +89,17 @@ def describe(device=None) -> str:
         try:
             i = device.index or 0
             name = torch.cuda.get_device_name(i)
+            if getattr(torch.version, "hip", None):
+                return f"ROCm: {name}"
             cap = torch.cuda.get_device_capability(i)
             return f"CUDA: {name} (sm_{cap[0]}{cap[1]})"
         except Exception:        # noqa: BLE001
             return "CUDA device"
-    if "privateuse" in t or "dml" in t:            # DirectML shows as privateuseone
-        dml = _directml()
+    if t == "xpu":
         try:
-            return f"DirectML: {dml.device_name(0).split(chr(0))[0].strip()}" if dml else "DirectML"
+            return f"XPU: {torch.xpu.get_device_name(device.index or 0)}"
         except Exception:        # noqa: BLE001
-            return "DirectML"
+            return "Intel GPU (XPU)"
     if t == "mps":
         return "Apple GPU (MPS)"
     return f"CPU ({os.cpu_count()} threads)"
@@ -98,10 +113,9 @@ def available_devices():
     except Exception:            # noqa: BLE001
         return out + [("cpu", "CPU (AI features need torch)")]
     if torch.cuda.is_available():
-        out.append(("cuda", describe(torch.device("cuda"))))
-    dml = _directml()
-    if dml is not None:
-        out.append(("directml", describe(dml.device())))
+        out.append(("cuda", describe(_best_cuda())))
+    if _xpu_available():
+        out.append(("xpu", describe(torch.device("xpu"))))
     mps = getattr(torch.backends, "mps", None)
     if mps is not None and mps.is_available():
         out.append(("mps", "Apple GPU (MPS)"))
