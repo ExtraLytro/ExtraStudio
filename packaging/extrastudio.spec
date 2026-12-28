@@ -10,6 +10,7 @@
 # Build with Python 3.12: the downloaded wheels are made for it.
 # Depth Anything Base/Large weights (CC-BY-NC) must never be bundled.
 import importlib.util
+import json
 import os
 import sys
 
@@ -48,6 +49,14 @@ def stdlib_modules():
     return out
 
 
+def ai_modules():
+    """Top-level modules of everything the app may download later."""
+    with open(os.path.join(ROOT, "extralytro", "ai_packages.json"), encoding="utf-8") as f:
+        targets = json.load(f)["targets"].values()
+    names = {p["name"].replace("-", "_") for pkgs in targets for p in pkgs}
+    return sorted(names | {"yaml", "functorch", "torchgen", "rocm_sdk"})
+
+
 a = Analysis(
     [os.path.join(ROOT, "studio", "__main__.py")],
     pathex=[ROOT],
@@ -61,9 +70,9 @@ a = Analysis(
     hiddenimports=["usb.backend.libusb1", "libusb_package", *stdlib_modules(),
                    *collect_submodules("numpy", filter=without_tests), "numpy.testing",
                    *collect_submodules("PIL")],
-    excludes=["torch", "torchvision", "torch_directml", "transformers", "einops",
-              # partial copies of these would hide the complete ones in the AI parts
-              "setuptools", "_distutils_hack", "pkg_resources", "packaging",
+    # partial copies of the AI parts' packages would hide the complete ones, and a build
+    # from a Python that has them would pick some up
+    excludes=[*ai_modules(), "_distutils_hack", "pkg_resources",
               "tkinter", "matplotlib", "IPython", "pytest"],
     noarchive=False,
 )

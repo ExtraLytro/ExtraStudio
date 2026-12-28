@@ -3,12 +3,13 @@
 The packaged app leaves torch and transformers out (hundreds of MB, and a different
 build per GPU type). This module lets it add them later, without pip or Python:
 
-    target = choose_target(detect())        # "win-directml", "linux-cuda", ...
+    target = choose_target(detect())        # "win-cuda", "win-rocm-gfx1201", ...
     install(root, target)                   # download, verify, unpack, try out
     activate(root)                          # put them on sys.path
 
 `ai_packages.json` pins every wheel per target by URL, size and SHA-256 (made by
-tools/lock_ai_packages.py). A wheel is only unpacked after its hash matches, and the
+tools/lock_ai_packages.py). AMD's set is one target, "win-rocm" or "linux-rocm", whose
+packages for a single kind of card carry a "gpus" list; "win-rocm-gfx1201" picks from it. A wheel is only unpacked after its hash matches, and the
 parts only count as installed after a separate process has loaded them, so a crash
 in a native library can't take the app down. numpy and Pillow come from the app:
 the parts go last on sys.path and must not bring a second copy.
@@ -18,16 +19,19 @@ before anything else is installed.
 """
 from __future__ import annotations
 import errno
+import glob
 import hashlib
 import importlib
 import json
 import logging
 import os
 import platform
+import re
 import shutil
 import ssl
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.request
@@ -35,28 +39,44 @@ import zipfile
 
 log = logging.getLogger("extralytro.aiparts")
 
-# torch-directml pins torch 2.4.1; keep every back-end but one on the same torch so the
-# app code paths are identical, and pick transformers that supports it.
-TORCH = "torch==2.4.1"
-VISION = "torchvision==0.19.1"
-TRANSFORMERS = "transformers>=4.45,<4.50"
+# 2.15.0 is the newest torch that AMD builds for Windows. Keep every back-end at 2.13 or
+# later: older ones have known vulnerabilities.
+TORCH = "torch==2.15.0"
+VISION = "torchvision==0.29.2"
+TRANSFORMERS = "transformers>=5.27.1,<6"
 EINOPS = "einops"
-CUDA_INDEX = "https://download.pytorch.org/whl/cu124"
+CUDA_INDEX = "https://download.pytorch.org/whl/cu132"
 CPU_INDEX = "https://download.pytorch.org/whl/cpu"
-# RTX 50 cards need CUDA 12.8, which torch 2.4.1 was never built for. 2.11 is the last
-# torch with a CUDA 12.8 build.
-TORCH_128 = "torch==2.11.0"
-VISION_128 = "torchvision==0.26.0"
-CUDA128_INDEX = "https://download.pytorch.org/whl/cu128"
+XPU_INDEX = "https://download.pytorch.org/whl/xpu"
+# CUDA 13 needs a GTX 16 / RTX 20 or newer (compute capability 7.5) and driver 580. Older
+# cards and drivers get CUDA 12.6, which torch 2.14 was the last to be built for.
+TORCH_126 = "torch==2.14.1"
+VISION_126 = "torchvision==0.29.1"
+CUDA126_INDEX = "https://download.pytorch.org/whl/cu126"
+CUDA_DRIVER = 580
+# AMD's own builds: PyTorch's index has them for Linux only
+ROCM = "10.2.0"
+ROCM_INDEX = "https://stable.repo.amd.com/rocm/whl-next/"
+# the chips AMD builds for, graphics cards before the ones built into a processor. Left
+# out: gfx1036, the two-core graphics in desktop Ryzens, slower than the processor.
+ROCM_GPUS = ("gfx1201", "gfx1200", "gfx1100", "gfx1101", "gfx1102", "gfx1030", "gfx1031",
+             "gfx1032", "gfx1034", "gfx1010", "gfx1011", "gfx1012",
+             "gfx1151", "gfx1150", "gfx1152", "gfx1153", "gfx1103", "gfx1035", "gfx1033")
 
 MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_packages.json")
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".extralytro", "ai")
-LABELS = {"cuda": "NVIDIA (CUDA)", "cuda128": "NVIDIA RTX 50 (CUDA 12.8, experimental)",
-          "directml": "Any DirectX 12 card (DirectML)", "mps": "Apple GPU (MPS)",
-          "cpu": "Processor only (slow)"}
+LABELS = {"cuda": "NVIDIA (CUDA)", "cuda126": "NVIDIA, older card or driver (CUDA 12.6)",
+          "rocm": "AMD Radeon (ROCm)", "xpu": "Intel Arc (XPU)", "mps": "Apple GPU (MPS)",
+          "cpu": "Processor only (slow)",
+          # sets from v0.1.0-alpha.1 that may still be installed
+          "directml": "DirectML (no longer supported)", "cuda128": "NVIDIA RTX 50 (CUDA 12.8)"}
 INFO = "installed.json"                  # written last: a folder without it isn't complete
 REMOVE = "remove-me"                     # marker: delete this folder at the next start
 CHECK_FLAG = "--ai-check"
+KFD = "/sys/class/kfd/kfd/topology/nodes/*/properties"          # Linux: AMD's driver
+DRM = "/sys/class/drm/card*/device/vendor"
+# Arc A, Arc B, and the Arc graphics in Core Ultra: Meteor/Arrow Lake-H, Lunar, Panther
+ARC_IDS = re.compile("0x(56|e2|7d55|7d51|7dd1|7dd5|64|b0)")
 CHUNK = 1 << 20
 TIMEOUT = 30
 MARGIN = 200 << 20                       # keep this much disk free
@@ -113,39 +133,98 @@ def cuda_capability():
         return None
 
 
+def nvidia_driver():
+    """The driver's main version (580), or None."""
+    try:
+        out = _run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], 15)
+        return int(out.stdout.split()[0].split(".")[0])
+    except Exception:                # noqa: BLE001
+        return None
+
+
+def amd_chips():
+    """AMD's names for the graphics chips here, like "gfx1201" for an RX 9070 XT."""
+    if sys.platform == "win32":
+        try:                                 # comes with AMD's driver
+            exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                               "clinfo.exe")
+            return re.findall(r"^\s*Name:\s*(gfx[0-9a-f]+)\b", _run([exe], 20).stdout, re.M)
+        except Exception:            # noqa: BLE001
+            return []
+    out = []
+    for path in sorted(glob.glob(KFD)):
+        try:
+            with open(path) as f:
+                n = int(re.search(r"^gfx_target_version (\d+)", f.read(), re.M)[1])
+        except (OSError, TypeError):
+            continue
+        if n:                                # 0 is the processor; 120001 is gfx1201
+            out.append(f"gfx{n // 10000}{n // 100 % 100:x}{n % 100:x}")
+    return out
+
+
+def rocm_gpu(chips):
+    """The best of these chips that AMD's torch runs on, or None."""
+    return next((g for g in ROCM_GPUS if g in chips), None)
+
+
+def has_intel_arc(names):
+    """Intel's torch needs Arc graphics: the cards, or the ones in a Core Ultra."""
+    if sys.platform == "win32":
+        return any(re.search(r"\bintel\b.*\barc\b", n, re.I) for n in names)
+    for path in glob.glob(DRM):
+        try:
+            with open(path) as f, open(os.path.join(os.path.dirname(path), "device")) as g:
+                if f.read().strip() == "0x8086" and ARC_IDS.match(g.read().strip().lower()):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def detect():
-    nvidia = has_nvidia()
+    nvidia, names = has_nvidia(), gpu_names()
     return {"system": sys.platform, "machine": platform.machine().lower(), "nvidia": nvidia,
-            "cuda_cap": cuda_capability() if nvidia else None, "gpus": gpu_names()}
+            "cuda_cap": cuda_capability() if nvidia else None,
+            "driver": nvidia_driver() if nvidia else None, "gpus": names,
+            "amd": rocm_gpu(amd_chips()), "intel": has_intel_arc(names)}
 
 
 def available_targets(hw):
     """Every target this PC can use, best first. Empty when there are none."""
     system, machine = hw["system"], hw["machine"]
     x64 = machine in ("amd64", "x86_64")
-    cap = hw.get("cuda_cap")
-    # the CUDA build of torch 2.4.1 has no code for cards newer than 9.x (RTX 50 is 12.0)
-    cuda = hw["nvidia"] and (cap is None or 5.0 <= cap < 10.0)
-    cuda128 = hw["nvidia"] and cap is not None and 12.0 <= cap < 13.0
-    if system == "win32" and x64:
-        gpu = bool(hw["gpus"]) or hw["nvidia"]
-        # DirectML stays first for RTX 50 until someone has tried CUDA 12.8 on a real card
-        return ((["win-cuda"] if cuda else []) + (["win-directml"] if gpu else [])
-                + (["win-cuda128"] if cuda128 else []) + ["win-cpu"])
-    if system.startswith("linux") and x64:
-        return ((["linux-cuda"] if cuda else []) + (["linux-cuda128"] if cuda128 else [])
-                + ["linux-cpu"])
+    cap, driver = hw.get("cuda_cap"), hw.get("driver")
+    found = []
+    if hw["nvidia"]:
+        if cap is None or 5.0 <= cap < 7.5 or cap < 10.0 and (driver or 0) < CUDA_DRIVER:
+            found.append("cuda126")          # (a very old driver doesn't report cap)
+        elif 7.5 <= cap < 13.0:              # RTX 50 has no older set, whatever its driver
+            found.append("cuda")
+    if hw.get("amd"):
+        found.append(f"rocm-{hw['amd']}")
+    if hw.get("intel"):
+        found.append("xpu")
+    if x64 and (system == "win32" or system.startswith("linux")):
+        return [f"{'win' if system == 'win32' else 'linux'}-{b}" for b in [*found, "cpu"]]
     if system == "darwin" and machine == "arm64":
         return ["mac-mps"]
-    return []                            # Intel Macs, ARM Windows/Linux: no torch 2.4.1 wheels
+    return []                            # Intel Macs have no torch wheels; ARM isn't set up
 
 
 def choose_target(hw):
     return next(iter(available_targets(hw)), None)
 
 
+def offered_targets(hw, manifest):
+    """The available ones that the packaged app can download. Intel on Linux isn't one:
+    its libraries only load from a real Python environment."""
+    return [t for t in available_targets(hw) if packages(manifest, t)]
+
+
 def backend(target):
-    return target.split("-", 1)[1]
+    """"cuda", "rocm"...: "win-rocm-gfx1201" without the system and the chip."""
+    return target.split("-")[1]
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +236,10 @@ def load_manifest(path=MANIFEST):
 
 
 def packages(manifest, target):
-    return manifest["targets"][target]
+    """The target's packages; empty when this version of the app has no such set."""
+    system, back, *gpu = target.split("-")
+    return [p for p in manifest["targets"].get(f"{system}-{back}", [])
+            if "gpus" not in p or gpu and gpu[0] in p["gpus"]]
 
 
 def lock_id(pkgs):
@@ -326,14 +408,29 @@ def _wanted(name):
     """Where a wheel member goes, or None to leave it out."""
     parts = name.split("/")
     if parts[0].endswith(".data"):
-        if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
+        if parts[1:4] == ["data", "Library", "bin"]:
+            parts = parts[2:]            # Intel's DLLs; see _find_dlls
+        elif len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
             return None                  # scripts, headers, man pages
-        parts = parts[2:]
+        else:
+            parts = parts[2:]
     # only needed to compile C++ against torch; 0.8 GB on Windows
     if parts[-1].lower().endswith(".lib") or parts[:2] in (["torch", "include"],
                                                           ["torch", "test"]):
         return None
     return "/".join(parts)
+
+
+def _safe(dst, name):
+    if dst.startswith("/") or "\\" in dst or ":" in dst or ".." in dst.split("/"):
+        raise PartsError(f"Unsafe path in a package: {name}")
+    return dst
+
+
+def sdist_members(t):
+    """The same for a source package. AMD's "rocm" only comes as one, and is plain Python."""
+    return [(i, _safe(i.name.split("/", 2)[2], i.name)) for i in t.getmembers()
+            if i.isfile() and i.name.split("/")[1:2] == ["src"] and ".egg-info/" not in i.name]
 
 
 def members(z):
@@ -342,15 +439,21 @@ def members(z):
     for i in z.infolist():
         dst = None if i.is_dir() else _wanted(i.filename)
         if dst:
-            if (dst.startswith("/") or "\\" in dst or ":" in dst
-                    or ".." in dst.split("/")):
-                raise PartsError(f"Unsafe path in a package: {i.filename}")
-            out.append((i, dst))
+            out.append((i, _safe(dst, i.filename)))
     return out
 
 
 def unpack(paths, dest, progress=None, check=lambda: None):
     for n, path in enumerate(paths):
+        if path.endswith(".tar.gz"):
+            with tarfile.open(path) as t:
+                for info, name in sdist_members(t):
+                    check()
+                    out = os.path.join(dest, *name.split("/"))
+                    os.makedirs(os.path.dirname(out), exist_ok=True)
+                    with t.extractfile(info) as src, open(out, "wb") as f:
+                        shutil.copyfileobj(src, f)
+            continue
         with zipfile.ZipFile(path) as z:
             todo = members(z)
             size = sum(i.file_size for i, _ in todo) or 1
@@ -380,12 +483,22 @@ def check_command(folder, result):
     return [sys.executable, "-m", "studio", CHECK_FLAG, folder, result]
 
 
+def _find_dlls(folder):
+    """Intel's packages keep their DLLs where only a pip install would look. They need
+    PATH as well: without it Windows can't find libmmd.dll for the others."""
+    d = os.path.abspath(os.path.join(folder, "Library", "bin"))
+    if sys.platform == "win32" and os.path.isdir(d):
+        os.add_dll_directory(d)
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+
+
 def check_main(folder, result):
     """Runs inside the separate process: load everything, multiply on the device."""
     import traceback
     out = {"ok": False}
     try:
         sys.path.append(folder)
+        _find_dlls(folder)
         import numpy as np
         import torch
         import einops  # noqa: F401
@@ -455,7 +568,8 @@ def install_main(folder, target="auto"):
             print(f"{f:4.0%} {text}", flush=True)
 
     try:
-        target = choose_target(detect()) if target == "auto" else target
+        if target == "auto":
+            target = next(iter(offered_targets(detect(), load_manifest())), "none")
         info = install(folder, target, progress=progress)
         with open(os.path.join(folder, "result.json"), "w", encoding="utf-8") as f:
             json.dump(info, f)
@@ -545,6 +659,8 @@ def install(root, target, progress=None, cancelled=lambda: False, manifest=None,
     if not python_matches(manifest):
         raise PartsError(f"The AI parts need a build made with Python {manifest['python']}.")
     pkgs = packages(manifest, target)
+    if not pkgs:
+        raise PartsError(f"This version of ExtraStudio has no AI parts called {target}.")
 
     def check():
         if cancelled():
@@ -622,6 +738,7 @@ def activate(root):
         return None
     if info["folder"] not in sys.path:
         sys.path.append(info["folder"])  # last: the app's own numpy and Pillow win
+        _find_dlls(info["folder"])
         importlib.invalidate_caches()
     return info
 

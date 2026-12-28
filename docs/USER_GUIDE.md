@@ -50,41 +50,44 @@ and where to get its source code.
 
 | Hardware | Download | On disk |
 |---|---|---|
-| Windows, AMD or Intel graphics, or NVIDIA RTX 50 (DirectML) | 235 MB | 0.4 GB |
-| Windows, other NVIDIA cards (CUDA) | 2.5 GB | 3.9 GB |
-| Windows, no graphics card | 226 MB | 0.4 GB |
-| Windows, NVIDIA RTX 50 (CUDA 12.8, experimental) | 2.8 GB | 4.4 GB |
-| Linux, NVIDIA RTX 50 (CUDA 12.8, experimental) | 4.0 GB | 6.9 GB |
-| Linux, other NVIDIA cards (CUDA) | 2.9 GB | 5.2 GB |
-| Linux, anything else (processor only) | 228 MB | 0.7 GB |
-| Mac with Apple silicon | 94 MB | 0.4 GB |
+| Windows, AMD Radeon RX 5000 or newer (ROCm) | 1.2 to 1.7 GB | 3.8 to 4.6 GB |
+| Windows, NVIDIA GTX 16, RTX 20 or newer (CUDA) | 2.2 GB | 3.2 GB |
+| Windows, older NVIDIA cards (CUDA 12.6) | 2.7 GB | 4.3 GB |
+| Windows, Intel Arc (XPU) | 1.5 GB | 4.0 GB |
+| Windows, anything else (processor only) | 170 MB | 0.6 GB |
+| Linux, AMD Radeon RX 5000 or newer (ROCm) | 1.6 to 2.1 GB | 6.1 to 7.0 GB |
+| Linux, NVIDIA GTX 16, RTX 20 or newer (CUDA) | 3.0 GB | 5.6 GB |
+| Linux, older NVIDIA cards (CUDA 12.6) | 3.7 GB | 6.6 GB |
+| Linux, anything else (processor only) | 255 MB | 0.8 GB |
+| Mac with Apple silicon (macOS 14 or newer) | 181 MB | 0.7 GB |
 
 Installing needs room for both the download and the unpacked files; the download is
 deleted at the end. An Intel Mac can't use the AI features.
 
 - **Cancelled, or the connection dropped?** Open the same window and click
   **Continue** or **Try again**. It carries on from where it stopped.
-- **Is it safe?** The parts come from the Python Package Index (pypi.org) and
-  pytorch.org. ExtraStudio knows the exact files it wants and throws away any whose
-  checksum (SHA-256) is different. They have their makers' own licences, and the NVIDIA
-  and DirectML parts include closed-source libraries from NVIDIA and Microsoft.
-- **NVIDIA RTX 50 cards** need a newer CUDA version than other NVIDIA cards, so they have
-  their own entry under **AI parts for**: "NVIDIA RTX 50 (CUDA 12.8, experimental)". On
-  Linux it's the recommended one. On Windows, DirectML is recommended, and CUDA 12.8 is
-  there to try: it may be faster. It's called experimental because nobody has run it on
-  an RTX 50 yet, so please
-  [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how it goes.
+- **Is it safe?** The parts come from the Python Package Index (pypi.org), pytorch.org
+  and, for Radeon cards, AMD (repo.amd.com). ExtraStudio knows the exact files it wants and throws away any whose
+  checksum (SHA-256) is different. They have their makers' own licences, and the NVIDIA,
+  AMD and Intel parts include closed-source libraries.
+- **AMD graphics:** Radeon RX 5000 and newer, and the graphics in recent Ryzen processors.
+  ExtraStudio needs AMD's own driver (Adrenalin on Windows) to recognise the card.
+- **NVIDIA:** cards from the GTX 16 and RTX 20 series on need driver 580 or newer. With an
+  older driver you're offered the CUDA 12.6 set, which works too.
+- **Intel:** Arc cards, and Core Ultra processors with Arc graphics. On Linux this only
+  works [from source](#from-source).
+- **Updating from v0.1.0-alpha.1?** Its DirectML set is no longer supported, so AI runs on
+  the processor until you install the new set. Radeon cards before the RX 5000 series and
+  older Intel graphics now use the processor.
 - **"Can't use your graphics card"** after installing means AI works but runs on the
   processor. Update the graphics driver, or choose another entry under **AI parts for**.
 - **Remove:** click **Remove…** in the same window. If ExtraStudio is using the files,
   they're deleted the next time it starts.
 
-**What has been tested:** two Windows 11 PCs with AMD graphics, an RX 9070 XT and an
-RX 7700S laptop, running on the graphics card (DirectML). On the RX 9070 XT PC the processor-only set works, and both NVIDIA
-sets (the RTX 50 one too) install and load, but no NVIDIA card has been tried yet. On GitHub's
-build machines, the Linux processor-only set and the Mac set (on an Apple GPU) install and
-pass a short calculation, but the AI features themselves haven't been tried there. Intel
-graphics and NVIDIA on Linux are untested.
+**What has been tested:** on a Windows 11 PC with a Radeon RX 9070 XT, every AI feature runs on the graphics
+card and gives the same results as the processor. The Windows NVIDIA and Intel sets install and
+load there, but haven't been tried on an NVIDIA or Intel card. The Linux and Mac sets haven't been
+tried yet. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
 
 ### From source
 
@@ -92,7 +95,7 @@ graphics and NVIDIA on Linux are untested.
    versions can't use the AI packages.
 2. On the project page choose **Code → Download ZIP** and unzip it.
 3. Double-click **`setup.bat`** once. It creates a `.venv` folder and installs
-   everything into it. Allow about 2.5 GB of disk space, or more with an NVIDIA card.
+   everything into it. Allow about 2.5 GB of disk space, or up to 8 GB with a graphics card.
 4. Double-click **`run.bat`** from then on. (It runs setup by itself the first time.)
 
 On Linux and macOS use `./setup.sh` and `./run.sh` instead. Linux also needs
@@ -102,22 +105,20 @@ Setup picks the AI packages that fit the machine:
 
 | Hardware | AI runs on |
 |---|---|
-| NVIDIA RTX 50 card | the GPU: DirectML on Windows, CUDA 12.8 (experimental) on Linux |
-| Other NVIDIA GPU | the GPU (CUDA) |
-| Any other Windows GPU (AMD Radeon, Intel Arc or built-in) | the GPU (DirectML) |
+| NVIDIA GPU | the GPU (CUDA) |
+| AMD Radeon RX 5000 or newer, recent Ryzen graphics | the GPU (ROCm) |
+| Intel Arc, or Core Ultra with Arc graphics | the GPU (XPU) |
 | Apple silicon | the GPU (MPS) |
 | No usable GPU | the CPU, which is much slower |
 | Intel Mac | not available; the rest of the app works |
 
-If you changed your graphics card, or set up an RTX 50 card with an earlier version, run
+If you changed your graphics card, or installed an earlier version of ExtraStudio, run
 setup again: it replaces the AI packages that don't fit.
 
 Options, typed in a terminal in the ExtraStudio folder:
 
 - `.\setup.bat --no-ai` leaves the AI packages out. Run `.\setup.bat` later to add them.
 - `.\setup.bat --cpu` installs AI but doesn't use the graphics card.
-- `.\setup.bat --cuda` uses CUDA 12.8 instead of DirectML on an RTX 50 card (experimental).
-  Run `.\setup.bat` without it to go back.
 
 **The AI models** are separate from the packages. Each downloads by itself the first
 time a feature needs it, and works offline after that:
@@ -300,8 +301,8 @@ The F01 resolves about 330×330 per view. The recommended method is
 **AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
 *every view of the light field* together, so refocus, viewpoint and depth keep
 working at 654×654. Turn it on per photo with **Edit → Focus → Upscale the light
-field**, or pick it in **Export → Size**. It takes about a minute per photo on a
-Radeon RX 9070 XT (DirectML) and several minutes on the CPU, and the result is
+field**, or pick it in **Export → Size**. It takes about 20 seconds per photo on a
+Radeon RX 9070 XT and several minutes on the CPU, and the result is
 cached. x4 adds resolution but also grain.
 
 Other options:

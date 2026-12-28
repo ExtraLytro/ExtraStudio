@@ -77,9 +77,9 @@ The downloads aren't signed yet, so Windows or macOS may warn you the first time
 The [user guide](docs/USER_GUIDE.md#the-download) explains what to do.
 
 **For the AI features**, choose **Settings → AI features…**. ExtraStudio finds your
-graphics card and shows what it would download. On Windows that's about 235 MB for AMD,
-Intel and NVIDIA RTX 50 cards, and about 2.5 GB for other NVIDIA cards. Nothing is fetched
-until you agree, and you can remove it again. So far this has been tested on two AMD cards; see
+graphics card and shows what it would download. On Windows that's 1.2 to 1.7 GB
+for AMD cards, 1.5 GB for Intel Arc and 2.2 to 2.7 GB for NVIDIA. Nothing is fetched
+until you agree, and you can remove it again. For what has been tried on real cards, see
 [what has been tested](docs/USER_GUIDE.md#adding-ai-to-the-download).
 
 ### From source

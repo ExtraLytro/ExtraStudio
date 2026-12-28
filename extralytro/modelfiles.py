@@ -1,7 +1,7 @@
 """Known-good AI model files: nothing is opened until its SHA-256 matches.
 
-Loading a tampered model can run code on the PC, even with torch's
-weights_only=True (CVE-2025-32434 affects torch 2.4.1, which torch-directml needs).
+Loading a tampered model can run code on the PC, and torch's weights_only=True hasn't
+always stopped that (CVE-2025-32434, fixed in torch 2.6).
 So each model is tied to one published version, and every file of it is checked each
 time, just before torch or transformers opens it. A file that doesn't match is
 downloaded once more, then refused.

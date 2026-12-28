@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extralytro-studio"
-version = "0.1.0a1"
+version = "0.2.0a1"
 description = "Manage and develop photos from first-generation Lytro light-field cameras"
 authors = [{name = "ExtraLytro contributors"}]
 requires-python = ">=3.11"
@@ -27,9 +27,9 @@ dependencies = [
 
 [project.optional-dependencies]
 # AI depth (Depth Anything v2) and AI upscaling (Swin2SR); weights download on first use
-ai = ["torch==2.4.1", "transformers>=4.45,<4.50", "einops"]
-# any DirectX 12 GPU on Windows (AMD, Intel, NVIDIA); setup.bat picks this automatically
-directml = ["torch-directml"]
+# (setup.bat / setup.sh pick the torch build for this PC: CUDA, ROCm, XPU, MPS or CPU).
+# 2.13 is the first torch without known vulnerabilities
+ai = ["torch>=2.13", "torchvision", "transformers>=5.27.1,<6", "einops"]
 # USB on Linux/macOS, or on Windows after binding WinUSB (Zadig)
 usb = ["pyusb", "libusb-package"]
 

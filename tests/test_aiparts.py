@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.error
@@ -23,9 +24,10 @@ from extralytro import aiparts as A  # noqa: E402
 PY = "%d.%d" % sys.version_info[:2]
 
 
-def hw(system="win32", machine="amd64", nvidia=False, cap=None, gpus=()):
+def hw(system="win32", machine="amd64", nvidia=False, cap=None, driver=None, gpus=(),
+       amd=None, intel=False):
     return {"system": system, "machine": machine, "nvidia": nvidia, "cuda_cap": cap,
-            "gpus": list(gpus)}
+            "driver": driver, "gpus": list(gpus), "amd": amd, "intel": intel}
 
 
 def wheel(files):
@@ -49,7 +51,7 @@ def manifest(base="http://test.invalid", wheels=WHEELS, python=PY):
            "url": f"{base}/{n}-1-py3-none-any.whl", "size": len(b),
            "sha256": hashlib.sha256(b).hexdigest(), "unpacked": 4 << 20}
           for n, b in wheels.items()]
-    return {"python": python, "targets": {"win-directml": pk, "win-cpu": pk[:1]}}
+    return {"python": python, "targets": {"win-xpu": pk, "win-cpu": pk[:1]}}
 
 
 class Resp(io.BytesIO):
@@ -84,7 +86,7 @@ def fake_test(folder, check):
     return {"ok": True, "device": "Fake GPU", "gpu": True}
 
 
-def install(root, net, target="win-directml", **k):
+def install(root, net, target="win-xpu", **k):
     k.setdefault("tester", fake_test)
     k.setdefault("manifest", manifest())
     return A.install(root, target, opener=net, **k)
@@ -114,50 +116,71 @@ def fails(fn, text, kind=A.PartsError):
 
 def test_choice():
     C = A.choose_target
-    assert C(hw(gpus=["AMD Radeon RX 9070 XT"])) == "win-directml"
-    assert C(hw(gpus=["Intel Arc"])) == "win-directml"
-    assert C(hw(nvidia=True, cap=8.6, gpus=["NVIDIA"])) == "win-cuda"
-    assert C(hw(nvidia=True, cap=None, gpus=["NVIDIA"])) == "win-cuda"
-    assert C(hw(nvidia=True, cap=12.0, gpus=["NVIDIA"])) == "win-directml"   # RTX 50
-    assert C(hw()) == "win-cpu"
-    assert C(hw("linux", "x86_64", nvidia=True, cap=8.6)) == "linux-cuda"
-    assert C(hw("linux", "x86_64", nvidia=True, cap=12.0)) == "linux-cuda128"
-    assert C(hw("linux", "x86_64", nvidia=True, cap=13.0)) == "linux-cpu"    # not out yet
+    new = dict(nvidia=True, driver=595)
+    assert C(hw(amd="gfx1201")) == "win-rocm-gfx1201"
+    assert C(hw("linux", "x86_64", amd="gfx1100")) == "linux-rocm-gfx1100"
+    assert C(hw(intel=True)) == "win-xpu"
+    assert C(hw("linux", "x86_64", intel=True)) == "linux-xpu"
+    assert C(hw(cap=7.5, **new)) == C(hw(cap=8.6, **new)) == C(hw(cap=12.0, **new)) == "win-cuda"
+    assert C(hw(cap=6.1, **new)) == "win-cuda126"                 # GTX 10
+    assert C(hw(nvidia=True, cap=8.6, driver=566)) == "win-cuda126"      # old driver
+    assert C(hw(nvidia=True)) == "win-cuda126"                    # so old it reports nothing
+    assert C(hw(nvidia=True, cap=12.0, driver=572)) == "win-cuda"        # no older set fits
+    assert C(hw("linux", "x86_64", cap=13.0, **new)) == "linux-cpu"      # not out yet
+    assert C(hw(cap=3.5, **new)) == "win-cpu"
+    assert C(hw()) == C(hw(gpus=["Intel(R) UHD Graphics"])) == "win-cpu"
     assert C(hw("linux", "x86_64")) == "linux-cpu"
     assert C(hw("darwin", "arm64")) == "mac-mps"
     for h in (hw("darwin", "x86_64"), hw("linux", "aarch64"), hw("win32", "arm64")):
         assert C(h) is None and A.available_targets(h) == []
-    assert A.available_targets(hw(nvidia=True, cap=8.6)) == ["win-cuda", "win-directml",
-                                                             "win-cpu"]
-    assert A.available_targets(hw(nvidia=True, cap=12.0)) == ["win-directml", "win-cuda128",
-                                                              "win-cpu"]
+    assert A.available_targets(hw(cap=8.6, amd="gfx1036", **new)) == [
+        "win-cuda", "win-rocm-gfx1036", "win-cpu"]
+    # the packaged app only offers what it can download
+    m = {"targets": {"linux-cpu": [{"name": "torch"}]}}
+    assert A.offered_targets(hw("linux", "x86_64", intel=True), m) == ["linux-cpu"]
+
+
+def test_packages_per_chip():
+    m = {"targets": {"win-rocm": [{"name": "torch"}, {"name": "a", "gpus": ["gfx1200", "gfx1201"]},
+                                  {"name": "b", "gpus": ["gfx1100"]}]}}
+
+    def names(t):
+        return [p["name"] for p in A.packages(m, t)]
+    assert names("win-rocm-gfx1201") == ["torch", "a"] and names("win-rocm-gfx1100") == ["torch", "b"]
+    assert names("win-directml") == []                 # a set from an earlier version
+    assert A.backend("win-rocm-gfx1201") == "rocm" and A.backend("win-cpu") == "cpu"
 
 
 def test_setup_choice():
     """setup.bat / setup.sh pick the back-end the packaged app would."""
     sys.path.insert(0, os.path.join(os.path.dirname(A.MANIFEST), "..", "tools"))
     import install_deps as D
-    rtx50 = dict(nvidia=True, cap=12.0, gpus=["NVIDIA GeForce RTX 5080"])
-    rtx40 = dict(nvidia=True, cap=8.9, gpus=["NVIDIA GeForce RTX 4080"])
-    assert D.choose_backend(hw(**rtx50)) == "directml"
-    assert D.choose_backend(hw(**rtx50), cuda=True) == "cuda128"
-    assert D.choose_backend(hw(**rtx50), cpu=True) == "cpu"
-    assert D.choose_backend(hw("linux", "x86_64", **rtx50)) == "cuda128"
-    for h in (hw(**rtx40), hw("linux", "x86_64", **rtx40), hw(nvidia=True)):
-        assert D.choose_backend(h) == "cuda"            # cap unknown (old driver): CUDA as before
-        assert D.choose_backend(h, cpu=True) == "cpu"
-        assert D.choose_backend(h, cuda=True) == "cuda"
-    amd = hw(gpus=["AMD Radeon RX 9070 XT"])
-    assert D.choose_backend(amd) == D.choose_backend(amd, cuda=True) == "directml"
+    rtx = hw(nvidia=True, cap=8.9, driver=595)
+    assert D.choose_backend(rtx) == "cuda" and D.choose_backend(rtx, cpu=True) == "cpu"
+    amd = hw(amd="gfx1201")
+    assert D.choose_backend(amd) == "rocm"
+    assert D.torch_args("rocm", amd)[0] == f"torch[device-gfx1201]==2.15.0+rocm{A.ROCM}"
+    assert D.torch_args("rocm", amd)[-1] == A.ROCM_INDEX
+    assert D.torch_args("cuda126", rtx)[0] == A.TORCH_126
+    assert D.torch_args("mps", amd) == [A.TORCH, A.VISION]
     assert D.choose_backend(hw()) == D.choose_backend(hw("linux", "aarch64")) == "cpu"
     assert D.choose_backend(hw("darwin", "arm64")) == "mps"
-    # an earlier setup's CUDA build has to go, and the other way round
-    assert D.wrong_build("2.4.1+cu124", "directml") and D.wrong_build("2.4.1+cpu", "cuda")
-    assert not D.wrong_build("2.4.1+cu124", "cuda") and not D.wrong_build("2.4.1+cpu", "cpu")
-    assert D.wrong_build("2.4.1+cu124", "cuda128") and D.wrong_build("2.11.0+cu128", "cuda")
-    assert D.wrong_build("2.11.0+cu128", "directml") and D.wrong_build("2.4.1", "cuda128")
-    assert not D.wrong_build("2.11.0+cu128", "cuda128") and not D.wrong_build("2.4.1", "mps")
-    assert not D.wrong_build(None, "cuda")
+    # an earlier setup's build has to go when it's for other hardware
+    for version, want in (("2.4.1+cu124", "cuda"), ("2.4.1+cu124", "rocm"), ("2.4.1", "rocm"),
+                          ("2.15.0+cpu", "cuda"), ("2.15.0+cu132", "cuda126"),
+                          ("2.15.0+xpu", "cpu"), ("2.15.0+cu132", "cpu")):
+        assert D.wrong_build(version, want), (version, want)
+    for version, want in (("2.15.0+cu132", "cuda"), ("2.14.1+cu126", "cuda126"),
+                          (f"2.15.0+rocm{A.ROCM}", "rocm"), ("2.15.0+xpu", "xpu"),
+                          ("2.15.0+cpu", "cpu"), ("2.15.0", "mps"), (None, "cuda")):
+        assert not D.wrong_build(version, want), (version, want)
+
+
+CLINFO = """  Device Type:\t\t\t\t CL_DEVICE_TYPE_GPU
+  Board name:\t\t\t\t AMD Radeon 780M Graphics
+  Name:\t\t\t\t\t gfx1103
+  Name:\t\t\t\t\t gfx1102
+"""
 
 
 def test_detection():
@@ -166,51 +189,96 @@ def test_detection():
     class R:
         def __init__(self, out, code=0):
             self.stdout, self.returncode = out, code
+
+    def tools(cmd, t):
+        if "clinfo" in cmd[0]:
+            return R(CLINFO)
+        if "nvidia-smi" in cmd[0]:
+            return R("6.1\n8.9\n" if "--query-gpu=compute_cap" in cmd else
+                     "595.12\n" if "--query-gpu=driver_version" in cmd else "GPU\n")
+        return R("AMD Radeon RX 7700S\n\nIntel(R) Arc(TM) B580 Graphics\n")
     try:
         A.sys.platform = "win32"
         A.shutil.which = lambda n: None
-        A._run = lambda cmd, t: R("AMD Radeon RX 9070 XT\n\nIntel(R) UHD\n")
+        A._run = tools
         d = A.detect()
-        assert d["gpus"] == ["AMD Radeon RX 9070 XT", "Intel(R) UHD"] and not d["nvidia"]
+        assert d["gpus"] == ["AMD Radeon RX 7700S", "Intel(R) Arc(TM) B580 Graphics"]
+        assert not d["nvidia"] and d["intel"]
+        assert d["amd"] == "gfx1102"                     # the card, not the built-in graphics
         A.shutil.which = lambda n: "nvidia-smi"
-        A._run = lambda cmd, t: R("6.1\n8.9\n" if "--query-gpu=compute_cap" in cmd else "GPU\n")
         d = A.detect()
-        assert d["nvidia"] and d["cuda_cap"] == 8.9
+        assert d["nvidia"] and d["cuda_cap"] == 8.9 and d["driver"] == 595
         A._run = lambda cmd, t: R("", 9)                 # driver tool there, no card
-        assert not A.detect()["nvidia"]
+        d = A.detect()
+        assert not d["nvidia"] and d["amd"] is None and not d["intel"]
 
         def boom(cmd, t):
             raise OSError("no")
         A._run = boom
         d = A.detect()
-        assert not d["nvidia"] and d["gpus"] == []
+        assert not d["nvidia"] and d["gpus"] == [] and d["amd"] is None
     finally:
         A._run, A.shutil.which, A.sys.platform = old
+    assert not A.has_intel_arc(["Intel(R) UHD Graphics 770"]) or sys.platform != "win32"
+    assert A.rocm_gpu(["gfx1036"]) is None and A.rocm_gpu([]) is None
+
+
+def test_detection_linux():
+    old = A.KFD, A.DRM, A.sys.platform
+    with tempfile.TemporaryDirectory() as d:
+        def put(name, text):
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
+        for i, n in enumerate((0, 100306, 90010, 120001)):
+            put(f"kfd/{i}/properties", f"simd_count 1\ngfx_target_version {n}\n")
+        put("drm/card0/vendor", "0x8086\n")
+        put("drm/card0/device", "0xa780\n")               # UHD 770
+        try:
+            A.sys.platform = "linux"
+            A.KFD, A.DRM = os.path.join(d, "kfd/*/properties"), os.path.join(d, "drm/card*/vendor")
+            assert A.amd_chips() == ["gfx1036", "gfx90a", "gfx1201"]
+            assert A.rocm_gpu(A.amd_chips()) == "gfx1201"
+            assert not A.has_intel_arc([])
+            put("drm/card1/vendor", "0x8086\n")
+            put("drm/card1/device", "0xe20b\n")           # Arc B580
+            assert A.has_intel_arc([])
+        finally:
+            A.KFD, A.DRM, A.sys.platform = old
 
 
 def test_real_manifest():
     m = A.load_manifest()
     assert m["python"] == "3.12"
-    assert set(m["targets"]) == {"win-cuda", "win-cuda128", "win-directml", "win-cpu",
-                                 "linux-cuda", "linux-cuda128", "linux-cpu", "mac-mps"}
+    assert set(m["targets"]) == {"win-cuda", "win-cuda126", "win-rocm", "win-xpu", "win-cpu",
+                                 "linux-cuda", "linux-cuda126", "linux-rocm", "linux-cpu",
+                                 "mac-mps"}
+    builds = {"cuda": "+cu132", "cuda126": "+cu126", "rocm": f"+rocm{A.ROCM}", "xpu": "+xpu"}
     for t, pkgs in m["targets"].items():
         names = [p["name"] for p in pkgs]
         assert len(set(names)) == len(names)
         # the app brings its own numpy and Pillow; a second copy would clash
         assert not {"numpy", "pillow", "pyside6"} & set(names), t
-        assert {"torch", "transformers", "einops"} <= set(names)
-        assert ("torch-directml" in names) == (t == "win-directml")
+        assert {"torch", "torchvision", "transformers", "einops"} <= set(names)
         torch = next(p for p in pkgs if p["name"] == "torch")
-        pin = A.TORCH_128 if t.endswith("cuda128") else A.TORCH
+        pin = A.TORCH_126 if t.endswith("cuda126") else A.TORCH
         assert torch["version"].split("+")[0] == pin.split("==")[1]
-        assert ("cu128" in torch["version"]) == t.endswith("cuda128")
-        assert ("cu124" in torch["version"]) == t.endswith("cuda")
+        assert tuple(map(int, torch["version"].split("+")[0].split("."))) >= (2, 13)
+        want = builds.get(A.backend(t))
+        assert torch["version"].endswith(want) if want else "+cu" not in torch["version"], t
         for p in pkgs:
             assert re.fullmatch(r"[0-9a-f]{64}", p["sha256"]) and p["size"] > 0 < p["unpacked"]
-            assert re.match(r"https://(files\.pythonhosted|download\.pytorch)\.org/", p["url"])
-            assert p["file"].endswith(".whl") and "/" not in p["file"]
-            if "none-any" not in p["file"]:
+            assert re.match(r"https://(files\.pythonhosted\.org|download\.pytorch\.org"
+                            r"|stable\.repo\.amd\.com)/", p["url"])
+            assert "/" not in p["file"]
+            assert p["file"].endswith(".whl") or p["name"] == "rocm"
+            if p["file"].endswith(".whl") and "none-any" not in p["file"]:
                 assert {"win": "win_amd64", "lin": "x86_64", "mac": "macosx"}[t[:3]] in p["file"]
+        if A.backend(t) == "rocm":
+            for g in A.ROCM_GPUS:
+                one = {p["name"] for p in A.packages(m, f"{t}-{g}")}
+                assert {f"{k}-device-{g}" for k in ("amd-torch", "amd-torchvision",
+                                                    "rocm-sdk")} <= one
 
 
 # -- install -----------------------------------------------------------------
@@ -230,7 +298,7 @@ def test_install_and_remove():
         assert A.installed(root)["device"] == "Fake GPU"
         path = list(sys.path)
         try:
-            assert A.activate(root)["target"] == "win-directml"
+            assert A.activate(root)["target"] == "win-xpu"
             A.activate(root)
             assert sys.path == path + [d]                             # last, and once
             import aa_ep
@@ -294,7 +362,7 @@ def test_offline_then_retry():
     with tempfile.TemporaryDirectory() as root, quick():
         fails(lambda: install(root, Net(None, *off)), "couldn't download bb")
         assert A.installed(root) is None and not os.path.exists(os.path.join(root, "staging"))
-        pk = manifest()["targets"]["win-directml"]
+        pk = manifest()["targets"]["win-xpu"]
         assert A.remaining_download(root, pk) == pk[1]["size"]
         net = Net()
         install(root, net)
@@ -362,6 +430,26 @@ def test_unsafe_paths():
         fails(lambda z=z: A.members(z), "unsafe")
 
 
+def test_intel_dlls_and_source_package():
+    files = {"x-1.data/data/Library/bin/sycl.dll": "d", "x-1.data/data/Library/lib/sycl.lib": "l",
+             "x-1.data/data/share/doc/a.txt": "t", "x/__init__.py": ""}
+    got = [d for _, d in A.members(zipfile.ZipFile(io.BytesIO(wheel(files))))]
+    assert got == ["Library/bin/sycl.dll", "x/__init__.py"]
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "abc-rocm-1.tar.gz")
+        with tarfile.open(path, "w:gz") as t:
+            for name in ("rocm-1/setup.py", "rocm-1/src/rocm_sdk/__init__.py",
+                         "rocm-1/src/rocm.egg-info/PKG-INFO"):
+                i = tarfile.TarInfo(name)
+                i.size = 2
+                t.addfile(i, io.BytesIO(b"#\n"))
+        A.unpack([path], os.path.join(d, "out"))
+        assert os.listdir(os.path.join(d, "out")) == ["rocm_sdk"]
+        with tarfile.open(path, "w:gz") as t:
+            t.addfile(tarfile.TarInfo("rocm-1/src/../../evil.py"))
+        fails(lambda: A.unpack([path], os.path.join(d, "out")), "unsafe")
+
+
 def test_try_out_reports_failure():
     """The real separate process: an empty folder can't work, and must say so."""
     old = A.check_command
@@ -404,7 +492,7 @@ def test_real_http():
     try:
         with tempfile.TemporaryDirectory() as root, quick():
             m = manifest(f"http://127.0.0.1:{srv.server_port}")
-            assert A.install(root, "win-directml", manifest=m, tester=fake_test,
+            assert A.install(root, "win-xpu", manifest=m, tester=fake_test,
                              opener=A._open)
     finally:
         A._open = old
@@ -443,12 +531,12 @@ def test_dialog():
     try:
         with tempfile.TemporaryDirectory() as root, quick():
             d = ai_dialog.AiDialog(Settings({"ai/folder": root}), manifest=manifest(),
-                                   detect=lambda: hw(gpus=["Radeon Test"]),
+                                   detect=lambda: hw(gpus=["Arc Test"], intel=True),
                                    install=lambda *a, **k: A.install(*a, opener=net,
                                                                      tester=fake_test, **k))
             settle(lambda: d.cmb.count())
-            assert d.cmb.count() == 2 and d.cmb.currentData() == "win-directml"
-            assert "recommended" in d.cmb.itemText(0) and "Radeon Test" in d.lbl_gpu.text()
+            assert d.cmb.count() == 2 and d.cmb.currentData() == "win-xpu"
+            assert "recommended" in d.cmb.itemText(0) and "Arc Test" in d.lbl_gpu.text()
             assert "3 MB download" in d.lbl_size.text() and d.b_get.isEnabled()
             assert net.log == [] and os.listdir(root) == []    # nothing before the user agrees
             d.start()
