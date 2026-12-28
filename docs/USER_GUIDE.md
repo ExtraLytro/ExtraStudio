@@ -85,9 +85,9 @@ deleted at the end. An Intel Mac can't use the AI features.
   they're deleted the next time it starts.
 
 **What has been tested:** on a Windows 11 PC with a Radeon RX 9070 XT, every AI feature runs on the graphics
-card and gives the same results as the processor. The Windows NVIDIA and Intel sets install and
-load there, but haven't been tried on an NVIDIA or Intel card. The Linux and Mac sets haven't been
-tried yet. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
+card and gives the same results as the processor. AI upscaling also works on a laptop with a
+Radeon RX 7700S. The Windows NVIDIA and Intel sets install and load, but haven't been tried on an
+NVIDIA or Intel card. The Linux and Mac sets haven't been tried on real graphics hardware. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
 
 ### From source
 

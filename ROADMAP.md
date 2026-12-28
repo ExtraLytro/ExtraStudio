@@ -177,8 +177,10 @@ from the RAM-loader test after that backup. No errors in the app log.
     Swin2SR and Depth Anything match the old version's processor results. (DirectML's
     Swin2SR 4x didn't: it was badly wrong.) DistgSSR x2 takes about 20 s per photo, once
     MIOpen is off (see `device.py`). All five Windows sets install and load in the packaged
-    app. **Not tried:** NVIDIA and Intel cards, and the Linux and Mac sets. The "Tested"
-    notes below are about the old sets.
+    app. The v0.2.0-alpha.1 download also works on a laptop with an RX 7700S (gfx1102): it
+    picks that card, and AI upscaling runs. The Linux processor and Mac sets install and load
+    on GitHub's machines. **Not tried:** NVIDIA and Intel cards, and Linux and Mac graphics
+    hardware. The "Tested" notes below are about the old sets.
   - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
     einops from an outside folder without trouble, next to the app's own numpy 2.5. A
     helper process or per-GPU archives would add upkeep and hosting for nothing. It needed
