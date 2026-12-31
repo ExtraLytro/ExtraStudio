@@ -1,7 +1,7 @@
 """Upscaling: light-field super-resolution first, then optional AI upscaling.
 
 Recommended chain (best detail per pixel for the F01's ~330 px lenslet grid):
-    1. LF super-resolution 2x  (engine.render_hq_linear) — real detail from the
+    1. LF super-resolution 3x  (engine.render_hq) — real detail from the
        other views, no hallucination;
     2. Swin2SR 2x (classical, faithful) or Swin2SR 4x (real-world, sharper but
        invents texture) — via Hugging Face transformers; weights download on first

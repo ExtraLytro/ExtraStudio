@@ -15,7 +15,7 @@ at any time.
 
 - **The download** needs nothing else installed. It comes without AI, and can
   [add it for you](#adding-ai-to-the-download). Everything else works without it,
-  including the "Light field 2x (no AI)" upscale and depth maps.
+  including the "Light field 3x (no AI)" upscale and depth maps.
 - **From source** installs AI during setup. It needs Python 3.12.
 
 ### The download
@@ -86,8 +86,8 @@ deleted at the end. An Intel Mac can't use the AI features.
 
 **What has been tested:** on a Windows 11 PC with a Radeon RX 9070 XT, every AI feature runs on the graphics
 card and gives the same results as the processor. AI upscaling also works on a laptop with a
-Radeon RX 7700S. The Windows NVIDIA and Intel sets install and load, but haven't been tried on an
-NVIDIA or Intel card. The Linux and Mac sets haven't been tried on real graphics hardware. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
+Radeon RX 7700S, and a user reports that AI 2x works on a laptop with an NVIDIA RTX 3050 Ti (4 GB).
+The Windows Intel set installs and loads, but hasn't been tried on an Intel card. The Linux and Mac sets haven't been tried on real graphics hardware. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
 
 ### From source
 
@@ -267,9 +267,15 @@ repair hot pixels. A progress bar shows how far along it is, and it's only done 
 All edits are non-destructive and saved per photo.
 
 - **Click anything to focus on it**, focus slider, aperture (depth of field),
-  viewpoint shift (perspective), all-in-focus.
+  viewpoint shift (perspective), all-in-focus. Colour adjustments and picture exports
+  keep the all-in-focus look; clicking the photo or moving a focus slider leaves it.
 - AI light-field upscaling (x2/x4), with refocus still working afterwards. In the
   download, [add the AI parts](#adding-ai-to-the-download) first.
+- Colours and contrast like Lytro Desktop's. **Automatic white balance** works out the
+  colour of the light from the photo, because the camera's own setting often comes out
+  yellow or green. **Lytro contrast** sets how strong the look is: turn it down if a dim room gets
+  too dark. The preset **Camera colours** switches both off. Photos you adjusted in an
+  earlier version keep the look you gave them.
 - Match the camera's own JPG colours with one checkbox.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
@@ -277,13 +283,23 @@ All edits are non-destructive and saved per photo.
 - Depth map from the light field, sharpened with Depth Anything v2 when AI is
   installed.
 
+**Why do photos look soft?** The sensor records about 3280×3280 pixels, but the camera
+spends them on two things: where light lands and which direction it came from. Each spot
+in the photo uses about 10×10 sensor pixels, which leaves a picture of about 330×330.
+That is what makes refocusing possible, and it looks soft when it fills a window.
+The [high-quality preview and exports](#upscaling) bring out more.
+
+**Why does refocusing sometimes change little?** It shows best when something is close to
+the camera and something else is far behind it. When everything is several metres away, it
+all comes into focus at about the same setting, so there is little to choose between.
+
 ## Export
 
 Each export keeps as much of the light field as the format allows.
 
 | Export | Keeps |
 |---|---|
-| Picture (JPG / PNG / 16-bit TIFF) | chosen focus |
+| Picture (JPG / PNG / 16-bit TIFF) | chosen focus, or all-in-focus |
 | Living picture (.html) | click-to-refocus, opens in any browser |
 | JPEG with depth map | depth (Google depth-photo XMP) |
 | Depth maps (16-bit PNG, float TIFF) | depth |
@@ -295,7 +311,7 @@ Each export keeps as much of the light field as the format allows.
 ## Upscaling
 
 In the download, AI upscaling needs the [AI parts](#adding-ai-to-the-download). Without
-them, use "Light field 2x (no AI)".
+them, use "Light field 3x (no AI)".
 
 The F01 resolves about 330×330 per view. The recommended method is
 **AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
@@ -307,7 +323,16 @@ cached. x4 adds resolution but also grain.
 
 Other options:
 - "x2 + Swin2SR 2x": an extra image upscale, for big prints (~1300 px).
-- "Light field 2x (no AI)": fast, and needs no AI install.
+- "Light field 3x (no AI)": puts every sensor pixel where it really saw the scene and undoes
+  the blur of the camera's tiny lenses. It keeps only detail that opposite sides of the
+  main lens agree on, so noise isn't turned into detail. It needs no AI install. Pictures come
+  out at about 990×990, though the real detail in them is lower: on test charts, about 430
+  lines across the picture against about 250 in the normal view. The first picture of a
+  photo takes roughly 15 seconds, later ones about 7. It also works with all-in-focus, where it helps
+  the most. It adds little in dim photos, at the smallest aperture, or for subjects at focus 0
+  (the slider's middle), where all views saw the same spots, or for very close subjects
+  (the slider's near end).
+  **Preview in high quality (3x)** on the Focus tab shows it before you export.
 
 The models download on first use; see [From source](#from-source).
 
@@ -325,7 +350,7 @@ The models download on first use; see [From source](#from-source).
 | Live view, motion-triggered capture | yes (Wi-Fi) |
 | On-camera scripts | **not yet** |
 | Import from the camera's own shutter | **not yet** |
-| USB on PCs other than the development machine | yes, on one more Windows PC (connect and import) |
+| USB on PCs other than the development machine | yes, on two more Windows PCs (one of them a user's, with their own camera: connect, back up 72 photos and import) |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
 

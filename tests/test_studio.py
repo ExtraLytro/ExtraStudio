@@ -262,6 +262,14 @@ def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     return engine.LightField(cap)
 
 
+def test_shift_repeats_the_edge():
+    """Not the opposite side of the picture (it showed as a line of wrong colour)."""
+    im = np.zeros((12, 12, 3), np.float32)
+    im[-3:] = im[:, -3:] = 1.0
+    assert engine.shift_bilinear(im, 2.4, 1.7)[:5, :5].max() == 0
+    assert np.allclose(engine.shift_bilinear(im, 0.5, 0)[9], 0.5 * (im[9] + im[8]))
+
+
 def test_refocus_finds_plane():
     lf = _synthetic_lf()
     s = lf.focus_at(lf.H / 2, lf.W / 2, win=10)

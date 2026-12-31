@@ -36,11 +36,25 @@ camera, including the calibration files that are unique to your unit.
 
 **Refocus after the shot.** Click anything in a photo to bring it into focus.
 Change the depth of field, shift the viewpoint slightly, or make everything sharp
-at once.
+at once. Photos come out at about 330×330 pixels, because the camera uses most of its
+sensor to record the direction of light. [Why they look soft](docs/USER_GUIDE.md#edit).
 
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
-**Make them look better.** AI upscaling doubles the resolution while keeping
+**Get more out of every photo.** The high-quality preview and exports go back to the raw
+sensor data for detail the normal view can't show, at about 990×990 pixels and without
+AI. Colours and contrast are closer to Lytro Desktop's own, though usually a little
+stronger. "Before" is version 0.2.0-alpha.1.
+
+<img src="docs/images/quality-turtle.jpg" alt="Close-up of a small turtle figure, before and after: less speckle, crisper eyes and mouth, and more contrast">
+
+<img src="docs/images/quality-cat-face.jpg" alt="Close-up of a grey cat's face, before and after: the yellow-green cast is gone and the fur is grey">
+
+<img src="docs/images/quality-cat.jpg" alt="The whole cat with everything in focus, before and after: natural colours on the cat and the carpet">
+
+[How it works](docs/USER_GUIDE.md#upscaling).
+
+**Or let AI help.** AI upscaling doubles the resolution while keeping
 refocus working. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
 
@@ -54,8 +68,8 @@ shot is imported automatically.
 
 ## Get started
 
-> **Early alpha.** Testing so far means one camera (firmware 1.0a208) and two Windows PCs,
-> and [some features haven't been tried on it yet](docs/USER_GUIDE.md#whats-verified-on-real-hardware). Back up your camera first, and please
+> **Early alpha.** Testing so far means two cameras (both firmware 1.0a208) and three Windows PCs,
+> and [some features haven't been tried on a camera yet](docs/USER_GUIDE.md#whats-verified-on-real-hardware). Back up your camera first, and please
 > [report what breaks](https://github.com/ExtraLytro/ExtraStudio/issues).
 
 There are two ways to install it. Both open the same library, so you can start with

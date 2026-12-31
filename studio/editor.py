@@ -17,17 +17,18 @@ from .workers import run_task
 
 # (label, method, scale, extra image upscaler)
 #   "ai"    AI light-field super-resolution (DistgSSR) — real views, keeps refocus
-#   "splat" light-field sample splatting (no AI)
+#   "sensor" from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
     ("AI light field 2x  (recommended)", "ai", 2, None),
     ("AI light field 2x + Swin2SR 2x  (big prints)", "ai", 2, "Swin2SR 2x (faithful)"),
     ("AI light field 4x  (more detail, more grain)", "ai", 4, None),
-    ("Light field 2x  (no AI, fast)", "splat", 2, None),
-    ("Native", "splat", 1, None),
+    ("Light field 3x  (no AI)", "sensor", engine.HQ, None),
+    ("Native", "sensor", 1, None),
 ]
 
 
-SETTINGS_VERSION = 2     # edits.json schema; 2 = auto-focus + stronger sharpening
+SETTINGS_VERSION = 3     # edits.json schema; 2 = auto-focus + stronger sharpening,
+                         # 3 = Lytro contrast + automatic white balance
 
 
 def _view_is_users(saved):
@@ -39,7 +40,7 @@ def _view_is_users(saved):
     v = saved.get("view")
     if not v:
         return False
-    if saved.get("v", 1) >= SETTINGS_VERSION:
+    if saved.get("v", 1) >= 2:
         return True
     return not (v.get("slope", 0) == 0 and v.get("u", 0) == 0 and v.get("v", 0) == 0)
 
@@ -102,6 +103,8 @@ class Editor(QWidget):
         self._busy = False
         self._pending = False
         self._show_depth = False
+        self._aif_on = False                 # showing all-in-focus, not view.slope
+        self._aif = None                     # its linear render (None: being built)
 
         self.canvas = ImageView()
         self.canvas.clicked.connect(self.on_click)
@@ -181,7 +184,7 @@ class Editor(QWidget):
         self.b_cam_focus.clicked.connect(self.camera_focus)
         self.b_aif = QPushButton("All-in-focus")
         self.b_aif.clicked.connect(self.all_in_focus)
-        self.b_hq = QPushButton("Preview in high quality (2x)")
+        self.b_hq = QPushButton("Preview in high quality (3x)")
         self.b_hq.clicked.connect(self.preview_hq)
         for b in (b_reset, self.b_cam_focus, self.b_aif, self.b_hq):
             f.addRow(b)
@@ -194,7 +197,10 @@ class Editor(QWidget):
                                     "all work at the higher resolution. Runs on your GPU when "
                                     "possible; the result is cached per photo.")
         f.addRow("Upscale the light field", self.cmb_enhance)
-        note = QLabel("Light fields keep every focus and viewpoint: nothing here changes "
+        note = QLabel("A first-generation Lytro photo is about 330×330 pixels, so it looks soft "
+                      "when it fills the window. The high-quality preview and "
+                      "exports bring out more.\n\n"
+                      "Light fields keep every focus and viewpoint: nothing here changes "
                       "the original, and settings are saved per photo.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
@@ -209,8 +215,14 @@ class Editor(QWidget):
         self.preset.addItems(list(PRESETS))
         self.preset.activated.connect(lambda i: self.apply_preset(self.preset.itemText(i)))
         f.addRow("Preset", self.preset)
+        self.chk_wb = QCheckBox("Automatic white balance")
+        self.chk_wb.setToolTip("Works out the light's colour from the photo. Off: the setting "
+                               "the camera saved, which often comes out yellow or green")
+        self.chk_wb.setChecked(True)
+        self.chk_wb.toggled.connect(lambda b: self._set_edit("auto_wb", b))
+        f.addRow(self.chk_wb)
         self.adj = {}
-        spec = [("exposure", "Exposure (EV)", -3, 3, 100), ("temperature", "Temperature", -100, 100, 1),
+        spec = [("look", "Lytro contrast", 0, 100, 1), ("exposure", "Exposure (EV)", -3, 3, 100), ("temperature", "Temperature", -100, 100, 1),
                 ("tint", "Tint", -100, 100, 1), ("contrast", "Contrast", -100, 100, 1),
                 ("highlights", "Highlights", -100, 100, 1), ("shadows", "Shadows", -100, 100, 1),
                 ("saturation", "Saturation", -100, 100, 1), ("vibrance", "Vibrance", -100, 100, 1),
@@ -332,6 +344,7 @@ class Editor(QWidget):
         self._save()
         self.item = item
         self.lf = None
+        self._leave_aif()
         self.canvas.set_image(None)
         self.canvas.set_overlay(None)
         self.canvas.marker = None
@@ -378,13 +391,11 @@ class Editor(QWidget):
         else:                                   # first open: auto-focus
             self.view = View(slope=getattr(lf, "auto_slope", None) or 0.0,
                              aperture=lf.c + 1)
-        self.edits = Edits.from_dict(saved.get("edits"))
+        self.edits = Edits.from_saved(saved)
         info = getattr(lf, "info", None) or {}
         if not saved.get("edits") and info.get("rotation"):
             self.edits.rotate = info["rotation"]        # held sideways: auto-rotate
         self._show_info(info)
-        if saved.get("v", 1) < SETTINGS_VERSION and self.edits.sharpen == 20.0:
-            self.edits.sharpen = Edits().sharpen      # old, too-soft default
         self._sync_controls()
         self._enable(True)
         lf_only = self._is_lf()
@@ -394,6 +405,8 @@ class Editor(QWidget):
         self.s_focus.blockSignals(False)
         merged = getattr(lf, "members", None) is not None
         self.cmb_enhance.setEnabled(lf_only and not merged)
+        self.chk_wb.setEnabled(lf_only)
+        self.adj["look"].setEnabled(lf_only)
         self.chk_match.setEnabled(lf_only and getattr(lf, "ref", None) is not None)
         self.cmb_enhance.setCurrentIndex({1: 0, 2: 1, 4: 2}.get(getattr(lf, "enhanced_scale", 1), 0))
         for wdg in (self.s_aperture, self.s_u, self.s_v, self.b_aif, self.b_hq,
@@ -457,7 +470,7 @@ class Editor(QWidget):
 
     def _sync_controls(self):
         widgets = [self.s_focus, self.s_aperture, self.s_u, self.s_v, self.chk_bw, *self.adj.values()]
-        widgets.append(self.chk_match)
+        widgets += [self.chk_match, self.chk_wb]
         for wdg in widgets:
             wdg.blockSignals(True)
         self.s_focus.setValue(int(self.view.slope * 200))
@@ -468,10 +481,12 @@ class Editor(QWidget):
             s.setValue(int(round(getattr(self.edits, k) * s._scale)))
         self.chk_bw.setChecked(self.edits.bw)
         self.chk_match.setChecked(self.edits.match_jpg)
+        self.chk_wb.setChecked(self.edits.auto_wb)
         for wdg in widgets:
             wdg.blockSignals(False)
 
     def _set_view(self, **k):
+        self._leave_aif()
         for a, b in k.items():
             setattr(self.view, a, b)
         self._request()
@@ -488,6 +503,7 @@ class Editor(QWidget):
 
     def reset_view(self):
         if self.lf:
+            self._leave_aif()
             self.view = View(aperture=self.lf.c + 1)
             self._sync_controls()
             self._request()
@@ -515,7 +531,9 @@ class Editor(QWidget):
         self._busy = True
         view = View(**self.view.to_dict())
         edits = Edits.from_dict(self.edits.to_dict())
-        run_task(lambda progress=None: self.lf.render(view, edits),
+        lf, aif = self.lf, self._aif
+        run_task(lambda progress=None: lf.render(view, edits) if aif is None
+                 else lf.render_all_in_focus(edits, lin=aif),
                  on_done=self._rendered, on_error=self._render_err)
 
     def _rendered(self, img):
@@ -564,26 +582,58 @@ class Editor(QWidget):
                  on_done=self._focused, on_error=self.status.emit)
 
     def _focused(self, slope):
+        self._leave_aif()
         self.view.slope = slope
         self._sync_controls()
         self._request()
         self.status.emit(f"Focused (focus {slope:+.2f})")
 
     def all_in_focus(self):
+        """Show everything sharp until the user changes focus or viewpoint. Colour
+        adjustments and picture exports keep it."""
         self.status.emit("Building all-in-focus image…")
-        edits = Edits.from_dict(self.edits.to_dict())
-        run_task(lambda progress=None: self.lf.develop(self.lf.all_in_focus_linear(progress=progress), edits),
-                 on_done=lambda img: (self.canvas.set_image(img), self.progress.setVisible(False),
-                                      self.status.emit("All-in-focus (move a slider to return)")),
-                 on_error=self.status.emit, on_progress=self._prog)
+        self._aif_on, self._aif = True, None
+        lf = self.lf
+
+        def done(lin):
+            self.progress.setVisible(False)
+            if self.lf is not lf or not self._aif_on:
+                return                       # another photo, or focus moved meanwhile
+            self._aif = lin
+            self.status.emit("All-in-focus (click or move Focus to return)")
+            self._render()
+
+        def err(msg):
+            self.progress.setVisible(False)
+            if self.lf is lf:
+                self._leave_aif()
+            self.status.emit(msg)
+
+        run_task(lambda progress=None: lf.all_in_focus_linear(progress=progress),
+                 on_done=done, on_error=err, on_progress=self._prog)
+
+    def _leave_aif(self):
+        self._aif_on, self._aif = False, None
 
     def preview_hq(self):
         self.status.emit("Rendering light-field super-resolution…")
         view, edits = View(**self.view.to_dict()), Edits.from_dict(self.edits.to_dict())
-        run_task(lambda progress=None: self.lf.render(view, edits, hq=True, up=2, progress=progress),
-                 on_done=lambda img: (self.canvas.set_image(img), self.progress.setVisible(False),
-                                      self.status.emit(f"High-quality preview {img.shape[1]}×{img.shape[0]}")),
-                 on_error=self.status.emit, on_progress=self._prog)
+        lf, base, aif_on, aif = self.lf, self._base(), self._aif_on, self._aif
+
+        def work(progress=None):
+            if aif_on:
+                return base.render_all_in_focus(edits, engine.HQ, lin=aif if base is lf else None,
+                                                progress=progress)
+            return base.render(view, edits, hq=True, progress=progress)
+
+        def done(img):
+            self.progress.setVisible(False)
+            if self.lf is not lf:
+                return                       # another photo was opened meanwhile
+            self.canvas.set_image(img)
+            self.status.emit(f"High-quality preview {img.shape[1]}×{img.shape[0]}")
+
+        run_task(work, on_done=done, on_error=self.status.emit, on_progress=self._prog)
 
     # -- depth ------------------------------------------------------------
     def compute_depth(self, then=None):
@@ -669,7 +719,10 @@ class Editor(QWidget):
         self._toggle_depth(False)
         self._save()
         self.status.emit(msg)
-        self._render()
+        if self._aif_on:                     # rebuild it at the new resolution
+            self.all_in_focus()
+        else:
+            self._render()
 
     # -- exports -----------------------------------------------------------
     def _ask(self, title, filt, suffix):
@@ -700,6 +753,7 @@ class Editor(QWidget):
         view, edits = self._snap()
         lf, base, item, pref = self.lf, self._base(), self.item, self.device_pref
         is_lf = self._is_lf()
+        aif_on, aif = self._aif_on, self._aif     # export what the screen shows
 
         def work(progress=None):
             if not is_lf:
@@ -708,7 +762,11 @@ class Editor(QWidget):
                 src = lf if getattr(lf, "enhanced_scale", 1) == up else \
                     engine.enhance(base, up, prefer=pref, cache_dir=item.cache_dir,
                                    progress=lambda f: progress(0.7 * f) if isinstance(f, float) else progress(f))
-                img = src.render(view, edits)
+                img = src.render_all_in_focus(edits, lin=aif if src is lf else None) \
+                    if aif_on else src.render(view, edits)
+            elif aif_on:
+                img = base.render_all_in_focus(edits, up, lin=aif if base is lf else None,
+                                               progress=lambda f: progress(0.4 * f))
             else:
                 img = base.render(view, edits, hq=up > 1, up=up,
                                   progress=lambda f: progress(0.4 * f))
@@ -734,12 +792,12 @@ class Editor(QWidget):
         if not p:
             return
         view, edits = self._snap()
-        lf = self.lf
+        lf, base, aif_on = self.lf, self._base(), self._aif_on
 
         def work(progress=None):
             d, _ = lf.depth_map(progress=lambda f: progress(0.6 * f))
-            img = lf.render(view, edits, hq=True, up=2)
-            aif = upscale.lanczos(lf.develop(lf.all_in_focus_linear(), edits), 2)
+            aif = base.render_all_in_focus(edits, engine.HQ)
+            img = aif if aif_on else base.render(view, edits, hq=True)
             return exports.save_depth_jpeg(img, d, p, aif=aif)
 
         self._run_export(work, "Exporting depth JPEG")
