@@ -362,11 +362,11 @@ class LibraryTab(QWidget):
                                              cache_dir=it.cache_dir)
                         img = src.render(view, edits)
                     else:
-                        img = lf.render(view, edits, hq=True, up=2)
+                        img = lf.render(view, edits, hq=True)
                     out.append(exports.save_image(img, base + ".jpg"))
                 elif mode == 1:
                     dmap, _ = lf.depth_map()
-                    out.append(exports.save_depth_jpeg(lf.render(view, edits, hq=True, up=2), dmap,
+                    out.append(exports.save_depth_jpeg(lf.render(view, edits, hq=True), dmap,
                                                        base + "_depth.jpg"))
                 elif mode == 2:
                     out.append(exports.living_picture(lf, edits, base + ".html", title=it.name))

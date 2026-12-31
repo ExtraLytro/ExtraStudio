@@ -40,7 +40,7 @@ import os
 
 import numpy as np
 
-from .engine import (LightField, SLOPE_RANGE, View, _box, _sharpness, _smoothstep)
+from .engine import (HQ, LightField, SLOPE_RANGE, View, _box, _sharpness, _smoothstep)
 
 SIDECAR = ".FOCUS.json"
 LAMBDA_SLOPE = 0.089        # refocus slope per infinity-lambda unit (F01 at wide; 0.076 at ~4x zoom)
@@ -321,18 +321,22 @@ class FocusMergeLightField(LightField):
             out = img if out is None else out + img
         return out
 
-    def render_hq_linear(self, view: View, up=2, progress=None):
+    def render_hq(self, view: View, up=HQ, progress=None):
         mix = self._mix(view.slope)
-        out = None
+        out = trust = None
         for n, (i, w) in enumerate(mix):
             def prog(p, n=n):
                 if progress:
                     progress((n + p) / len(mix))
-            img = self.members[i].render_hq_linear(self._member_view(i, view), up, prog)
+            img, tr = self.members[i].render_hq(self._member_view(i, view), up, prog)
             s, dy, dx = self.warps[i]
-            img = warp(img, (s, dy * up, dx * up)) * w
+            to = (s, dy * up, dx * up)
+            img = warp(img, to) * w
             out = img if out is None else out + img
-        return out
+            if tr is not None:
+                tr = warp(tr[..., None], to)[..., 0] * w
+                trust = tr if trust is None else trust + tr
+        return out, trust
 
     def focus_at(self, y, x, win=None, steps=33):
         best = None

@@ -7,10 +7,11 @@ adds what the app needs:
   each sub-aperture view is resampled ("splatted") from the real lens centres
   onto a square pixel grid. That removes the zig-zag and the squashed aspect;
 * fast interactive refocus / aperture / perspective on the rectified views;
-* light-field super-resolution — the HQ render splats every (view, lens)
-  sample at its refocused position onto a finer grid. Off the microlens plane
-  different views land between each other's samples, so real detail is
-  recovered (typically ~2x); holes fall back to the 1x render;
+* light-field super-resolution — the 3x HQ render goes back to the sensor pixels,
+  puts each at its refocused position and undoes the microlens blur
+  (extralytro.direct); it keeps only detail that opposite sides of the lens agree on;
+* Lytro Desktop's contrast and a white balance worked out from the photo
+  (extralytro.look);
 * click-to-focus (local sharpness sweep), focal stacks, all-in-focus and depth
   (light-field disparity, optionally fused with Depth Anything v2).
 
@@ -25,6 +26,9 @@ import numpy as np
 
 from extralytro import pipeline, decode, depth as lfdepth
 from extralytro import color as _color
+from extralytro import direct, look
+
+HQ = direct.UP              # size of the high-quality render, output pixels per lenslet
 
 # ---------------------------------------------------------------------------
 # splatting
@@ -80,16 +84,17 @@ def _normalize(acc, wsum, fill=None, min_w=0.05):
 
 
 def shift_bilinear(img, dy, dx):
-    """Shift an (H,W[,C]) image by a fractional (dy, dx) with edge wrap."""
-    iy, ix = int(np.floor(dy)), int(np.floor(dx))
-    fy, fx = dy - iy, dx - ix
-    a = np.roll(img, (iy, ix), (0, 1))
-    if fy == 0 and fx == 0:
-        return a
-    b = np.roll(a, 1, 1)
-    c = np.roll(a, 1, 0)
-    d = np.roll(c, 1, 1)
-    return (a * (1 - fy) * (1 - fx) + b * (1 - fy) * fx + c * fy * (1 - fx) + d * fy * fx)
+    """Shift an (H,W[,C]) image by a fractional (dy, dx); the edges are repeated."""
+    for axis, d in ((0, dy), (1, dx)):
+        i = int(np.floor(d))
+        f, n = d - i, img.shape[axis]
+        at = np.arange(n) - i
+        if i:
+            a = np.take(img, np.clip(at, 0, n - 1), axis)
+        else:
+            a = img
+        img = a if f == 0 else a * (1 - f) + np.take(img, np.clip(at - 1, 0, n - 1), axis) * f
+    return img
 
 
 def _even_tap(img, f, axis):
@@ -209,6 +214,8 @@ class Edits:
     vignette: float = 0.0       # -100..100
     grain: float = 0.0          # 0..100
     bw: bool = False
+    look: float = 100.0         # 0..100: contrast and even corners like Lytro Desktop's
+    auto_wb: bool = True        # white balance from the photo (off: the camera's)
     match_jpg: bool = False     # colour-match to the camera's own JPG
     rotate: int = 0             # 0/90/180/270
     flip: bool = False
@@ -224,6 +231,22 @@ class Edits:
                 setattr(e, k, type(getattr(e, k))(v))
         return e
 
+    @classmethod
+    def from_saved(cls, saved):
+        """The edits of an edits.json. Photos whose colours were adjusted before
+        `look` and `auto_wb` existed (version 3) keep the look they were adjusted to."""
+        d, v = saved.get("edits") or {}, saved.get("v", 1)
+        e, plain = cls.from_dict(d), cls()
+        if v < 2 and e.sharpen == 20.0:
+            e.sharpen = plain.sharpen            # old, too-soft default
+        if v < 3 and any(getattr(e, k) != getattr(plain, k) for k in _TONE):
+            e.look, e.auto_wb = 0.0, False
+        return e
+
+
+_TONE = ("exposure", "temperature", "tint", "contrast", "highlights", "shadows", "saturation",
+         "vibrance", "vignette", "bw", "match_jpg")
+
 
 PRESETS = {
     "Original": {},
@@ -234,6 +257,7 @@ PRESETS = {
     "Cool": {"temperature": -30, "tint": -5},
     "Faded film": {"contrast": -20, "shadows": 30, "saturation": -15, "grain": 25,
                    "temperature": 10},
+    "Camera colours": {"look": 0, "auto_wb": False},
     "High contrast B&W": {"bw": True, "contrast": 40, "sharpen": 50},
     "Soft B&W": {"bw": True, "contrast": -10, "shadows": 20, "grain": 15},
     "Dreamy": {"highlights": 20, "contrast": -15, "vignette": -25, "temperature": 12},
@@ -254,8 +278,9 @@ def apply_edits_linear(rgb_lin, e: Edits):
     return out
 
 
-def apply_edits_display(rgb, e: Edits, seed=0):
-    """Edits in display (gamma) space. rgb float [0,1] (H,W,3)."""
+def apply_edits_display(rgb, e: Edits, seed=0, trust=None):
+    """Edits in display (gamma) space. rgb float [0,1] (H,W,3). `trust`: for a
+    high-quality render, where its detail is real (0..1); only that is sharpened."""
     x = np.clip(rgb, 0, 1).astype(np.float32)
     luma = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     if e.highlights or e.shadows:
@@ -288,7 +313,9 @@ def apply_edits_display(rgb, e: Edits, seed=0):
         yb = _box(y, 3)
         y = y * (1 - 0.25 * k) + yb * (0.25 * k)
         x = np.clip(y[..., None] + chroma, 0, 1)
-    if e.sharpen > 0:
+    if e.sharpen > 0 and trust is not None:
+        x = direct.finish(x, trust, 0.8 * e.sharpen / 50.0)
+    elif e.sharpen > 0:
         # unsharp mask on luma, radius ~5 px (the research repo's "enhanced still"
         # look); luma-only so it doesn't bring the colour speckle back
         a = (e.sharpen / 100.0) * 1.6
@@ -349,6 +376,8 @@ class LightField:
 
     slope_range = SLOPE_RANGE      # refocus range (wider for a focus-bracket merge)
 
+    source = None                  # (raw, txt) paths, for the high-quality render
+
     def __init__(self, cap, rect_up=1, views_cache=None, despeckled=False):
         """`views_cache`: a .npz to keep the rectified views in (they depend only
         on the decode, and despeckle + rectify are ~5 s of every open).
@@ -383,6 +412,8 @@ class LightField:
         self.px = 1.0              # pixels per lenslet (2 for an AI-enhanced x2 field)
         self.ref = None            # camera JPG (uint8 RGB) for colour matching
         self.enhanced_scale = 1
+        self._samples = None       # sensor samples for the high-quality render
+        self._wb = None            # white balance worked out from the photo
 
     # -- setup ---------------------------------------------------------
     @property
@@ -486,52 +517,89 @@ class LightField:
                 tot += w[a, b]
         return acc / max(tot, 1e-9)
 
-    def render_hq_linear(self, view: View, up=2, progress=None):
-        """Light-field super-resolution render at `up`x the lenslet resolution."""
-        w = self._view_weights(view)
-        H, W = self.H * up, self.W * up
-        y = (self.cy - self.y0) / self.pitch
-        x = (self.cx - self.x0) / self.pitch
-        acc = np.zeros((H, W, 3), np.float64)
-        ws = np.zeros((H, W), np.float64)
-        idx = [(a, b) for a in range(self.S) for b in range(self.S) if w[a, b] > 0]
-        for n, (a, b) in enumerate(idx):
-            yy = (y + view.slope * (a - self.c)) * up
-            xx = (x + view.slope * (b - self.c)) * up
-            yy, xx = np.mod(yy, H), np.mod(xx, W)
-            vals = self.L[a, b].reshape(-1, 3) * self.gain[a, b]
-            ac, wsum = _splat(yy, xx, vals, H, W, np.full(len(yy), w[a, b], np.float32))
-            acc += ac
-            ws += wsum
-            if progress:
-                progress((n + 1) / len(idx))
-        base = self.render_linear(view)
-        fill = np.kron(base, np.ones((up, up, 1), np.float32)) if up > 1 else base
-        fill = _box(fill, max(3, up + 1)) if up > 1 else fill
-        # super-res samples are sparse per pixel: soften with a tiny kernel first
-        acc, ws = _box(acc, 3) if up > 1 else acc, _box(ws, 3) if up > 1 else ws
-        return _normalize(acc, ws, fill=fill, min_w=0.15)
+    def samples(self):
+        """This photo's sensor pixels, ready for extralytro.direct (kept: ~5 s to make)."""
+        if self._samples is None and self.source:
+            frame = pipeline.sensor_frame(*self.source)
+            self._samples = direct.collect(frame, self.cap.grid, self.cap.calib.bayer, hdr=self.cap.hdr)
+        return self._samples
 
-    def develop(self, lin, edits: Edits | None = None, seed=0):
+    def _direct(self, view, slope, plain, progress=None):
+        """(3x linear picture, trust) from the sensor pixels, or None if there are none or
+        the aperture lets too few through. `slope`: focus, or an (H,W) map of it."""
+        s = self.samples()
+        if progress:
+            progress(0.4)
+        s = s and direct.stop_down(s, view.aperture, view.u, view.v)
+        if s is None:
+            return None
+        out, trust, *_ = direct.render(s, slope, direct.align(plain), parts=True)
+        if progress:
+            progress(1.0)
+        return out, trust
+
+    def render_hq(self, view: View, up=HQ, progress=None):
+        """(linear picture at `up`x the lenslet resolution, trust or None). 3x works from
+        the sensor pixels; other sizes, and apertures too small for that, enlarge the
+        1x render."""
+        plain = self.render_linear(view)
+        out = self._direct(view, view.slope, plain, progress) if up == HQ else None
+        return out or (np.maximum(direct.enlarge(plain, up), 0), None)
+
+    def render_hq_linear(self, view: View, up=HQ, progress=None):
+        return self.render_hq(view, up, progress)[0]
+
+    @property
+    def wb(self):
+        """White balance worked out from the photo (extralytro.look)."""
+        if self._wb is None:
+            self._wb = look.white_balance(self.render_linear(View()), self.cap.color)
+        return self._wb
+
+    def develop(self, lin, edits: Edits | None = None, seed=0, trust=None):
         """Linear render -> display-ready float sRGB [0,1] with edits applied."""
         e = edits or Edits()
         lin = apply_edits_linear(lin, e)
         if self.cap.color is not None:
-            out = _color.develop(lin, self.cap.color, exposure=self.exposure,
-                                 white=self.white)
+            out = look.develop(lin, self.cap.color, self.exposure, e.look / 100.0,
+                               self.wb if e.auto_wb else None, self.white)
         else:
             out = np.clip(lin * self.exposure, 0, 1) ** (1 / 2.2)
-        return self._finish_display(out, e, seed)
+        return self._finish_display(out, e, seed, trust)
 
-    def _finish_display(self, out, e, seed=0):
+    def _finish_display(self, out, e, seed=0, trust=None):
         if e.match_jpg and self.ref is not None:
             out = _color.match_reference(out, _resize_ref(self.ref, out.shape))
-        return apply_edits_display(out, e, seed=seed)
+        return apply_edits_display(out, e, seed=seed, trust=trust)
 
-    def render(self, view: View, edits: Edits | None = None, hq=False, up=2,
+    def render(self, view: View, edits: Edits | None = None, hq=False, up=HQ,
                progress=None):
-        lin = self.render_hq_linear(view, up, progress) if hq else self.render_linear(view)
-        return self.develop(lin, edits)
+        lin, trust = self.render_hq(view, up, progress) if hq else (self.render_linear(view), None)
+        return self.develop(lin, edits, trust=trust)
+
+    def render_all_in_focus(self, edits: Edits | None = None, up=1, lin=None,
+                            progress=None):
+        """Developed all-in-focus picture. `lin`: an all_in_focus_linear() result
+        of this field, to skip the focal stack. 3x recovers detail like the HQ
+        render, with the focus following the depth found in the stack; AI-enhanced
+        fields and focus-bracket merges are enlarged by interpolation."""
+        if lin is None:
+            lin = self.all_in_focus_linear(
+                progress=(lambda p: progress(0.3 * p)) if progress else None)
+        if up == HQ and self._is_one_photo():
+            hq = self._direct(View(), self.dff[0], lin,
+                              (lambda p: progress(0.3 + 0.7 * p)) if progress else None)
+            if hq is not None:
+                return self.develop(hq[0], edits, trust=hq[1])
+        img = self.develop(lin, edits)
+        if up > 1:
+            from .upscale import lanczos
+            img = lanczos(img, up)
+        return img
+
+    def _is_one_photo(self):
+        """True for one decoded photo: its sensor pixels are there to work from."""
+        return self.enhanced_scale == 1 and getattr(self, "members", None) is None
 
     # -- focus tools ---------------------------------------------------
     def focus_at(self, y, x, win=None, steps=33):
@@ -695,14 +763,21 @@ class EnhancedLightField(LightField):
         self.enhanced_scale = scale
         self.base = base
 
-    def render_hq_linear(self, view, up=2, progress=None):
+    def render_hq(self, view, up=HQ, progress=None):
         from .upscale import lanczos
         img = self.render_linear(view)
-        return lanczos(img, up) if up > 1 else img
+        return (lanczos(img, up) if up > 1 else img), None
 
-    def develop(self, lin, edits=None, seed=0):
+    def develop(self, lin, edits=None, seed=0, trust=None):
         e = edits or Edits()
         x = np.clip(lin, 0, 1)
+        cc = self.cap.color
+        if cc is not None and self.base.white is None and (e.look or e.auto_wb):
+            # undo the colours the network worked in, then develop like any other render
+            back = np.linalg.inv(np.asarray(cc.ccm, np.float64).reshape(3, 3)).T / np.asarray(cc.wb)
+            sensor = (x ** (1 / cc.gamma)) @ back.astype(np.float32) / self.base.exposure
+            return self._finish_display(look.develop(apply_edits_linear(sensor, e), cc, self.base.exposure,
+                                                     e.look / 100.0, self.base.wb if e.auto_wb else None), e, seed)
         if e.exposure:
             x = np.clip(x * (2.0 ** (e.exposure / 2.2)), 0, 1)     # gamma-space gain
         t, g = e.temperature / 100.0, e.tint / 100.0
@@ -784,7 +859,9 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
         try:
             if views and os.path.exists(views) and os.path.getmtime(views) < os.path.getmtime(cache):
                 os.remove(views)           # from an older decode
-            return _load_cache(cache, raw_path, txt_path, views)
+            lf = _load_cache(cache, raw_path, txt_path, views)
+            lf.source = (raw_path, txt_path)
+            return lf
         except Exception:          # noqa: BLE001 - stale/corrupt/old cache: rebuild
             pass
     cap = pipeline.load_light_field(raw_path, txt_path=txt_path)
@@ -800,7 +877,9 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
                  despeckled=np.array(1), dark=np.array(json.dumps(cap.dark) if cap.dark else ""))
         if os.path.exists(views):
             os.remove(views)
-    return LightField(cap, views_cache=views, despeckled=True)
+    lf = LightField(cap, views_cache=views, despeckled=True)
+    lf.source = (raw_path, txt_path)
+    return lf
 
 
 def _drop_derived(cache_dir):

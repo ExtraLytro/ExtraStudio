@@ -153,6 +153,36 @@ from the RAM-loader test after that backup. No errors in the app log.
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
 
+### High-quality render and colours (2026-12-30)
+
+- **3x from the sensor pixels** (`extralytro/direct.py`), for previews, picture and depth-JPEG
+  exports, all-in-focus and focus brackets. It replaces "Light field 2x" and a 2x solver that
+  was tried and dropped: on 12 photos, with a tenth of the sensor pixels hidden and then predicted, it did
+  better than that solver on all 12, in all-in-focus and at one focus (two of those near-ties).
+- **Against AI 2x** (DistgSSR) it is a tie on the same measure: 6 photos, error against the 1x
+  render 0.970 for this and 0.968 for the AI. The AI had seen the hidden pixels.
+- **Colours** (`extralytro/look.py`): Lytro Desktop's contrast and corner brightening, measured from
+  its pictures of 4 photos, and a white balance worked out from the photo. Checked on the white
+  squares of 67 checkerboards: closer to white than the camera's setting on most.
+  It may now go further from the camera's setting, for lamp light: on 33 checkerboards not used
+  to choose that, the error fell from 0.125 to 0.081 (the camera's own: 0.192).
+- **Dark specks** in noisy photos (a grey cat's fur) are mostly gone: detail now has to stand out
+  further from the noise. Cost on 8 photos: at most 0.4% on the hidden-pixel measure.
+- **Colour strength** is 10% lower and the 3x finishing a third gentler (fewer dotted edges). Lytro's
+  room photos would take 20-30% less colour, but flowers and bees get worse below 10%, so it stops there.
+  A looser speck filter keeps more wood grain but brings the specks back, so it was left alone.
+- All-in-focus stays on for adjustments and exports until the focus or viewpoint changes.
+- Fixed: a line of wrong colour at the picture's edge (refocusing wrapped the views around).
+- **Known limits:** Lytro Desktop 5.0.1 makes most ordinary rooms 1.2 to 1.8 times brighter, and
+  very dark photos darker, by no simple rule found so far; a few dark marks remain in carpet;
+  nothing to gain at focus 0, or for very close subjects (focus above about 1.1), where Lytro Desktop
+  is sharper; grass in the hyacinth sample is cooler than Lytro's;
+  coloured specks inside water drops; all-in-focus of a focus bracket is still only enlarged.
+- **Next, from [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21) and our own tests:**
+  - A wider focus range for close-ups: the background of the bee sample is sharpest at about -3.25,
+    but the Focus slider and all-in-focus stop at -1.5. Lytro Desktop can bring it into focus.
+  - Auto-focus sometimes misses the subject: too near in that report, too far on two close-ups of a figure.
+
 ## First alpha (2026-12-26)
 
 - **Console:** Lua mode is gone and only commands that read are accepted
@@ -179,8 +209,9 @@ from the RAM-loader test after that backup. No errors in the app log.
     MIOpen is off (see `device.py`). All five Windows sets install and load in the packaged
     app. The v0.2.0-alpha.1 download also works on a laptop with an RX 7700S (gfx1102): it
     picks that card, and AI upscaling runs. The Linux processor and Mac sets install and load
-    on GitHub's machines. **Not tried:** NVIDIA and Intel cards, and Linux and Mac graphics
-    hardware. The "Tested" notes below are about the old sets.
+    on GitHub's machines. A user ran DistgSSR x2 on an RTX 3050 Ti Laptop (4 GB, CUDA)
+    without trouble ([discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21)).
+    **Not tried:** Intel cards, and Linux and Mac graphics hardware. The "Tested" notes below are about the old sets.
   - **Why in-process:** a frozen build loads torch 2.4.1, torch-directml, transformers and
     einops from an outside folder without trouble, next to the app's own numpy 2.5. A
     helper process or per-GPU archives would add upkeep and hosting for nothing. It needed

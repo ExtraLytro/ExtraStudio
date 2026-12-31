@@ -141,6 +141,21 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
                    hot=0 if hdr or hot_pixels is None else len(hot_pixels), dark=dark_info)
 
 
+def sensor_frame(raw_path, txt_path=None, order="msb"):
+    """The linear Bayer frame load_light_field() decodes (black removed, hot pixels and
+    dark frame dealt with, 1.0 = saturation), before demosaicing."""
+    if is_hdr(raw_path):
+        return np.load(raw_path).astype(np.float32)
+    txt_path = txt_path or find_txt(raw_path)
+    cc = lfp_meta.parse_color(txt_path)
+    n = rawfmt.WIDTH * rawfmt.HEIGHT
+    with open(raw_path, "rb") as f:
+        bayer = rawfmt.unpack12(f.read(n * 3 // 2), order=order)[:n]
+    bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
+    bayer, _ = darkframe.prepare(bayer, cc.black, auto_hot_pixels(txt_path),
+                                 darkframe.path_for(raw_path), order, auto_master(txt_path))
+    return _color.linearize(bayer, cc)
+
 
 def auto_master(txt_path):
     """The registered master dark for this capture's camera, shutter and gain."""

@@ -187,13 +187,11 @@ def save_animation(frames, path, fps=12):
 def saved_view_edits(item, lf):
     """The focus/viewpoint and edits a photo opens with in the editor: the user's
     saved ones, else auto-focus and the capture's auto-rotation."""
-    from .editor import _view_is_users, SETTINGS_VERSION
+    from .editor import _view_is_users
     ed = item.edits()
     view = View.from_dict(ed.get("view")) if _view_is_users(ed) \
         else View(slope=lf.autofocus(), aperture=lf.c + 1)
-    edits = engine.Edits.from_dict(ed.get("edits"))
-    if ed.get("v", 1) < SETTINGS_VERSION and edits.sharpen == 20.0:
-        edits.sharpen = engine.Edits().sharpen
+    edits = engine.Edits.from_saved(ed)
     if not ed.get("edits"):
         try:
             from extralytro import lfp_meta
@@ -236,6 +234,9 @@ def timelapse_video(items, path, fps=12, up=2, progress=None, load=None):
         say(0.8 * (i + 1) / len(items))
     for d, e in zip(devs, deflicker([d.exposure for d in devs])):
         d.exposure = float(e)
+    gains = np.stack([deflicker([d.wb[c] for d in devs]) for c in range(3)], 1)
+    for d, g in zip(devs, gains):
+        d.wb = tuple(g)
     h = min(x.shape[0] for x in lins)
     w = min(x.shape[1] for x in lins)
     import imageio.v2 as imageio
@@ -257,6 +258,7 @@ class _Developer:
     def __init__(self, lf):
         self.cap = types.SimpleNamespace(color=lf.cap.color)
         self.exposure, self.white = lf.exposure, lf.white
+        self.wb = lf.wb if lf.cap.color is not None else (1.0, 1.0, 1.0)
         self.ref = None
         self.enhanced_scale = getattr(lf, "enhanced_scale", 1)
 

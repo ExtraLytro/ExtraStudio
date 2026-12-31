@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extralytro-studio"
-version = "0.2.0a1"
+version = "0.3.0a1"
 description = "Manage and develop photos from first-generation Lytro light-field cameras"
 authors = [{name = "ExtraLytro contributors"}]
 requires-python = ">=3.11"
