@@ -13,6 +13,26 @@ BASE = 28
 SERIAL = "B5000000000"  # fake serial
 
 
+def dir_reply(files, folder, unlistable=()):
+    """The LOAD_DIR_LIST reply for `folder`, given {camera path: bytes}; b"" when
+    there is no such folder. Starts with the label and dot entries of a FAT disk."""
+    base = folder.rstrip("\\") + "\\"
+    here = {}
+    for p, data in files.items():
+        if p.startswith(base):
+            name, _, rest = p[len(base):].partition("\\")
+            here[name] = (0x10, 0) if rest else (0x20, len(data))
+    if folder in unlistable or (not here and len(folder) > 3):
+        return b""
+    items = [("LYTRO", 0x08, 0), (".", 0x10, 0), ("..", 0x10, 0)]
+    items += [(n, a, s) for n, (a, s) in here.items()]
+    recs, pool = b"", b""
+    for n, a, s in items:
+        recs += struct.pack("<III", a, s, 8 + 12 * len(items) + len(pool))
+        pool += n.encode() + b"\0"
+    return struct.pack("<II", 1, len(items)) + recs + pool
+
+
 def _resp(cmd_class, cmd_sub, payload=b""):
     m = P.Message(cmd_class, cmd_sub, payload=payload, is_response=True)
     # response frames carry payload after the padded header, length = payload len
@@ -22,7 +42,7 @@ def _resp(cmd_class, cmd_sub, payload=b""):
 
 
 class FakeCamera(threading.Thread):
-    def __init__(self, host="127.0.0.1", port=0, max_read=None, blob=None, drop_after=None):
+    def __init__(self, host="127.0.0.1", port=0, max_read=None, blob=None, drop_after=None, files=None):
         """max_read: biggest Read the fake honours; bigger ones get an empty
         reply (a guess at how the real camera might refuse). blob: bytes served
         by LOAD_CAMERA_INFO (and any file load) instead of the info block, to test
@@ -32,6 +52,7 @@ class FakeCamera(threading.Thread):
         super().__init__(daemon=True)
         self.max_read = max_read
         self.blob = blob
+        self.files = files or {}         # {camera path: bytes}, for listings and loads
         self.read_sizes = []
         self.drop_after = drop_after
         self.connections = 0
@@ -87,6 +108,11 @@ class FakeCamera(threading.Thread):
         if cclass == P.CMD_LOAD and (csub == P.LOAD_CAMERA_INFO or self.blob is not None):
             self._pending_stream = self.blob if self.blob is not None else self._info_blob()
             self._stream_off = 0
+            conn.sendall(_resp(cclass, csub))
+        elif cclass == P.CMD_LOAD and csub in (P.LOAD_DIR_LIST, P.LOAD_FILE) and self.files:
+            path = payload.split(b"\x00", 1)[0].decode()
+            self._pending_stream = (dir_reply(self.files, path) if csub == P.LOAD_DIR_LIST
+                                    else self.files.get(path, b""))
             conn.sendall(_resp(cclass, csub))
         elif cclass == P.CMD_QUERY and csub == P.QUERY_CONTENT_LENGTH:
             total = len(self._pending_stream or b"")

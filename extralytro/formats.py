@@ -3,7 +3,7 @@
 
 LFP (Lytro Desktop / PlenoptiCam / LF Toolbox container)
     file   = section*            (first section is the 'LFP' file header)
-    section= magic[8] version u32-BE length u32-BE  [sha1 name 80B + data + pad16]
+    section= magic[8] version u32-BE (file header 1, others 0) length u32-BE  [sha1 name 80B + data + pad16]
              magic is b'\\x89LF' + kind + b'\\r\\n\\x1a\\n', kind in P (file), M (meta),
              C (chunk). The 'LFP' header carries no payload. LFM is the top JSON;
              LFC chunks are addressed by their 'sha1-…' name from the JSON refs.
@@ -65,8 +65,11 @@ class LFPFile:
 
 
 def _find_frames(meta: dict):
+    """The frames of a package: {"picture": {"frameArray"}} up to Lytro Desktop 4,
+    {"frames"} in the raw.lfp files of a Lytro Desktop 5 library."""
     try:
-        return [fa["frame"] for fa in meta["picture"]["frameArray"]]
+        return [fa["frame"] for fa in (meta["frames"] if "frames" in meta
+                                       else meta["picture"]["frameArray"])]
     except (KeyError, TypeError):
         return []
 
@@ -97,7 +100,8 @@ def read_lfp(path: str) -> LFPFile:
 
 def _section(magic: bytes, body: bytes) -> bytes:
     name = ("sha1-" + hashlib.sha1(body).hexdigest()).encode("ascii")
-    out = magic + struct.pack(">II", 1, len(body)) + name.ljust(80, b"\x00") + body
+    # version 0: Lytro Desktop 5 reads anything else as "Truncated chunk"
+    out = magic + struct.pack(">II", 0, len(body)) + name.ljust(80, b"\x00") + body
     return out + b"\x00" * ((-len(out)) % 16)
 
 
@@ -106,7 +110,7 @@ def sha1_ref(body: bytes) -> str:
 
 
 def write_lfp(path: str, raw: bytes, txt_json: dict) -> None:
-    """Write a raw light-field .lfp (readable by PlenoptiCam / LF Toolbox).
+    """Write a raw light-field .lfp (for Lytro Desktop, PlenoptiCam, LF Toolbox).
 
     `txt_json` is the camera's per-capture .TXT (its master.picture block and
     per-frame metadata are carried over).
@@ -121,17 +125,20 @@ def write_lfp(path: str, raw: bytes, txt_json: dict) -> None:
                 "metadataRef": sha1_ref(md),
                 "privateMetadataRef": sha1_ref(pm),
                 "imageRef": sha1_ref(raw),
-            }}],
+            }, "parameters": {"vendorContent": {"com.lytro.tags": {
+                "darkFrame": False, "modulationFrame": False}}}}],
             "viewArray": txt_json["master"]["picture"].get("viewArray", []),
             "accelerationArray": [],
+            "derivationArray": [],
         },
-        "version": {"major": 1, "minor": 0, "provenance": {"app": "ExtraLytro"}},
+        "thumbnailArray": [],
+        "version": {"major": 1, "minor": 0, "provisionalDate": "2011-08-03"},
     }
     tj = json.dumps(top, indent=2).encode()
     with open(path, "wb") as f:
         f.write(MAGIC_P + struct.pack(">II", 1, 0))
         f.write(_section(MAGIC_M, tj))
-        for body in (md, pm, raw):
+        for body in (raw, md, pm):              # the order Lytro Desktop 4 used
             f.write(_section(MAGIC_C, body))
 
 

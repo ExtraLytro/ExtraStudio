@@ -40,6 +40,7 @@ CTRL_EXEC_CMD = 0xFF
 LOAD_CAMERA_INFO = 0x00
 LOAD_FILE = 0x01
 LOAD_PHOTO_LIST = 0x02
+LOAD_DIR_LIST = 0x03       # path\0 -> parse_dir_list()
 LOAD_PHOTO = 0x05
 LOAD_CALIBRATION = 0x06
 LOAD_RAW = 0x0A
@@ -141,6 +142,36 @@ def read_uart() -> Message:
 
 def load_file(path: str) -> Message:
     return Message(CMD_LOAD, LOAD_FILE, payload=path.encode("utf-8") + b"\x00")
+
+
+def dir_list(path: str) -> Message:
+    return Message(CMD_LOAD, LOAD_DIR_LIST, payload=path.encode("utf-8") + b"\x00")
+
+
+ATTR_VOLUME, ATTR_DIR = 0x08, 0x10
+
+
+def parse_dir_list(data: bytes) -> list:
+    """LOAD_DIR_LIST reply -> [(name, size, is_folder)], without ".", ".." and the
+    volume label. Layout read from the 1.0a208 firmware: u32 1, u32 n, then n x
+    (u32 FAT attributes, u32 size, u32 offset of the name), then the names.
+    Raises ValueError on a damaged reply, so a short list never passes for whole."""
+    if len(data) < 8:
+        raise ValueError("the folder list is too short")
+    _, n = struct.unpack_from("<II", data, 0)
+    if 8 + 12 * n > len(data):
+        raise ValueError("the folder list is cut off")
+    out = []
+    for i in range(n):
+        attr, size, off = struct.unpack_from("<III", data, 8 + 12 * i)
+        end = data.find(b"\x00", off)
+        if off < 8 + 12 * n or end < 0:
+            raise ValueError("the folder list is damaged")
+        name = data[off:end].decode("utf-8", "replace")
+        if name in ("", ".", "..") or attr & ATTR_VOLUME:
+            continue
+        out.append((name, size, bool(attr & ATTR_DIR)))
+    return out
 
 
 def photo_list() -> Message:

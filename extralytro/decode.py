@@ -41,25 +41,22 @@ def demosaic(bayer: np.ndarray, pattern: str = "grbg", normalize: bool = True) -
     """
     img = bayer.astype(np.float32)
     layout = _BAYER[pattern.lower()]
-    chans = {"R": np.zeros_like(img), "G": np.zeros_like(img), "B": np.zeros_like(img)}
+    chans = {c: np.zeros_like(img) for c in "RGB"}
+    there = {c: np.zeros(img.shape, bool) for c in "RGB"}      # a measured 0 or less counts too
     for idx, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
         chans[layout[idx]][dy::2, dx::2] = img[dy::2, dx::2]
-    R, G, B = chans["R"], chans["G"], chans["B"]
+        there[layout[idx]][dy::2, dx::2] = True
 
-    def fill(ch):
-        # average of available 4-neighbours where the channel is zero
+    def fill(ch, has):
+        # average of the neighbours that have this colour
         s = np.zeros_like(ch)
         n = np.zeros_like(ch)
         for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-            sh = np.roll(np.roll(ch, dy, 0), dx, 1)
-            m = sh > 0
-            s += np.where(m, sh, 0)
-            n += m
-        filled = np.where(ch > 0, ch, np.divide(s, np.maximum(n, 1)))
-        return filled
+            s += np.roll(np.roll(ch, dy, 0), dx, 1)
+            n += np.roll(np.roll(has, dy, 0), dx, 1)
+        return np.where(has, ch, s / np.maximum(n, 1))
 
-    R, G, B = fill(R), fill(G), fill(B)
-    rgb = np.stack([R, G, B], axis=-1)
+    rgb = np.stack([fill(chans[c], there[c]) for c in "RGB"], axis=-1)
     if not normalize:
         return rgb.astype(np.float32)
     mx = float(rgb.max()) or 1.0

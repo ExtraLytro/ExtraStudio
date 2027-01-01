@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 
-from studio.engine import _box, fuse_focal_stack
+from studio.engine import SLOPE_RANGE, LightField, _box, focus_map, fuse_focal_stack, shift_bilinear
 
 
 def _stack(n=9, size=96, seed=0):
@@ -42,6 +42,60 @@ def test_flat_side_is_smooth_and_low_confidence():
     # the old argmax scatters picks over all slices; the fill keeps it near the texture's depth
     assert float(flat.std()) < 1.0
     assert abs(float(np.median(flat)) - 2) < 1.5
+
+
+def test_focus_map_ignores_the_halo_of_a_bright_sky():
+    """A dim, faintly textured scene at one depth under a blown-out sky, and a nearer
+    square: out of focus the sky's edge is the strongest detail around."""
+    rng = np.random.default_rng(1)
+    tex = _box(rng.random((120, 120)), 3) * 0.1 + 0.05
+    near = _box(rng.random((120, 120)), 3) * 0.2 + 0.1
+    tex[:30] = 1.0
+    R = np.zeros((7, 7, 120, 120, 3), np.float32)
+    for a in range(7):
+        for b in range(7):
+            v = shift_bilinear(tex, 0.5 * (a - 3), 0.5 * (b - 3))
+            v[70:105, 40:80] = shift_bilinear(near, -0.6 * (a - 3), -0.6 * (b - 3))[70:105, 40:80]
+            R[a, b] = np.minimum(v, 1)[..., None] + rng.normal(0, 0.003, (120, 120, 1))
+    slope, conf = focus_map(R, np.linspace(-1.5, 1.5, 25))
+    assert np.abs(slope[34:60, 10:-10] + 0.5).max() < 0.2       # right under the sky
+    assert np.abs(slope[83:93, 54:66] - 0.6).max() < 0.2
+    assert conf[34:60, 10:-10].mean() > 0.5
+
+
+def test_depth_map_is_larger_for_nearer():
+    """The Focus slider's near end is the higher slope, and depth is larger = nearer."""
+    lf = LightField.__new__(LightField)
+    rng = np.random.default_rng(2)
+    far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
+    lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+    lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
+    for a in range(7):
+        for b in range(7):
+            v = shift_bilinear(far, 0.5 * (a - 3), 0.5 * (b - 3))            # focus -0.5
+            v[:, 45:] = shift_bilinear(near, -0.7 * (a - 3), -0.7 * (b - 3))[:, 45:]
+            lf.R[a, b] = v[..., None]
+    lf.depth = None
+    d, _ = lf.depth_map(mono=None)
+    assert np.median(d[20:-20, 60:80]) > np.median(d[20:-20, 10:30]) + 0.8
+
+
+def test_all_in_focus_looks_further_out_only_when_needed():
+    rng = np.random.default_rng(3)
+    far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
+    for at, wider in ((-3.0, True), (-0.5, False)):
+        lf = LightField.__new__(LightField)
+        lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+        lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
+        for a in range(7):
+            for b in range(7):
+                v = shift_bilinear(far, -at * (a - 3), -at * (b - 3))
+                v[:, 45:] = shift_bilinear(near, -0.7 * (a - 3), -0.7 * (b - 3))[:, 45:]
+                lf.R[a, b] = v[..., None]
+        out = lf.all_in_focus_linear()
+        assert (lf.map_range[0] < SLOPE_RANGE[0]) == wider and lf.slope_range == SLOPE_RANGE
+        assert abs(np.median(lf.dff[0][20:-20, 14:28]) - at) < 0.2
+        assert np.corrcoef(out[20:-20, 14:28, 0].ravel(), far[20:-20, 14:28].ravel())[0, 1] > 0.85
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ Part of the ExtraLytro project, alongside the [ExtraLytro](https://github.com/Ex
 **Get your photos back.** Plug the camera in with its USB cable (no driver, no
 admin rights) or connect over its Wi-Fi. ExtraStudio finds the photos, copies them
 to your PC and checks that every file arrived complete. One click backs up the whole
-camera, including the calibration files that are unique to your unit.
+camera, including all the calibration files that are unique to your unit.
 
 **Open your old Lytro library.** Photos you saved with Lytro Desktop years ago
 (`.lfp` files) open too, fully editable.
@@ -42,9 +42,10 @@ sensor to record the direction of light. [Why they look soft](docs/USER_GUIDE.md
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
 **Get more out of every photo.** The high-quality preview and exports go back to the raw
-sensor data for detail the normal view can't show, at about 990×990 pixels and without
-AI. Colours and contrast are closer to Lytro Desktop's own, though usually a little
-stronger. "Before" is version 0.2.0-alpha.1.
+sensor data for detail the normal view can't show, at about 990×990 pixels and with no AI
+to install. On 39 photos compared with Lytro Desktop 5, typical sharpness and colour strength
+are now level with its pictures; it is still sharper in some, mostly very close subjects and dim
+shots. The pictures below are from version 0.3.0-alpha.1; "before" is 0.2.0-alpha.1.
 
 <img src="docs/images/quality-turtle.jpg" alt="Close-up of a small turtle figure, before and after: less speckle, crisper eyes and mouth, and more contrast">
 

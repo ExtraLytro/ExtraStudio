@@ -333,7 +333,7 @@ class LibraryTab(QWidget):
         if not items:
             QMessageBox.information(self, "Batch export", "Select one or more light-field photos first.")
             return
-        choices = ["JPEG (saved focus & edits, AI light field 2x)", "JPEG + depth map",
+        choices = ["JPEG (saved focus & edits, light field 3x)", "JPEG + depth map",
                    "Living pictures (HTML)", "Raw .lfp files", "Full light-field packages (.zip)"]
         c, ok = QInputDialog.getItem(self, "Batch export", f"{len(items)} photos as:", choices, 0, False)
         if not ok:
@@ -356,14 +356,7 @@ class LibraryTab(QWidget):
                 lf.ref = camera_preview(it)
                 view, edits = exports.saved_view_edits(it, lf)   # as the editor opens it
                 if mode == 0:
-                    from extralytro import superres
-                    if superres.available():
-                        src = engine.enhance(lf, 2, prefer=self.settings.value("ai/device", "auto"),
-                                             cache_dir=it.cache_dir)
-                        img = src.render(view, edits)
-                    else:
-                        img = lf.render(view, edits, hq=True)
-                    out.append(exports.save_image(img, base + ".jpg"))
+                    out.append(exports.save_image(lf.render(view, edits, hq=True), base + ".jpg"))
                 elif mode == 1:
                     dmap, _ = lf.depth_map()
                     out.append(exports.save_depth_jpeg(lf.render(view, edits, hq=True), dmap,

@@ -30,6 +30,33 @@ def test_lfp_roundtrip():
         assert back["master"]["picture"]["frameArray"][0]["frame"]["metadata"] == md
 
 
+def test_lfp_is_what_lytro_desktop_reads():
+    """Lytro Desktop 5 refuses sections whose version isn't 0 ("Truncated chunk")."""
+    txt = {"master": {"picture": {"frameArray": [{"frame": {
+        "metadata": {"a": 1}, "privateMetadata": {"p": 2}}}]}}}
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "a.lfp")
+        formats.write_lfp(p, bytes(formats.RAW_BYTES), txt)
+        data = open(p, "rb").read()
+    assert struct.unpack(">II", data[8:16]) == (1, 0)
+    pos, kinds = 16, []
+    while pos < len(data):
+        version, n = struct.unpack(">II", data[pos + 8:pos + 16])
+        assert version == 0
+        kinds.append(data[pos:pos + 8])
+        pos += 96 + n
+        pos += (-pos) % 16
+    assert kinds == [formats.MAGIC_M] + 3 * [formats.MAGIC_C] and pos == len(data)
+
+
+def test_lytro_desktop_5_library_raw():
+    """raw.lfp in a Lytro Desktop 5 library lists its frames under "frames"."""
+    meta = {"frames": [{"frame": {"metadataRef": "m", "privateMetadataRef": "p", "imageRef": "i"}}]}
+    raw = bytes(formats.RAW_BYTES)
+    got = formats.LFPFile(meta, {"m": b'{"a": 1}', "p": b'{"b": 2}', "i": raw}).raw_frame()
+    assert got == (raw, {"a": 1}, {"b": 2})
+
+
 def test_stk_parse():
     jp = [b"\xff\xd8\xff" + bytes([i]) * 50 + b"\xff\xd9" for i in range(3)]
     body = b"".join(struct.pack("<I", len(j)) + j for j in jp)
@@ -114,12 +141,18 @@ def test_listing_survives_firmware_log_and_cwd():
 def test_parse_rfibat():
     """Format string from the fw 1.0a208 image (what the camera UI parses)."""
     txt = ("\x1b[m[00000012.000001] noise\r\nVbus: 1; Dplusdminus: 0;\r\n"
+           "From power driver:\r\nBattery at 3.98 volts (64%), acquired at 76323214371\r\n"
+           "From battery gauge:\r\n"
            "Average Current: 0.412000 A State of Charge: 73% Voltage: 3.981000 V "
            "Temperature: 27.500000 C\r\n")
     st = camops.parse_rfibat(txt)
-    assert st["percent"] == 73 and abs(st["volts"] - 3.981) < 1e-6
+    assert st["percent"] == 64 and st["gauge_percent"] == 73      # the screen's number
+    assert abs(st["volts"] - 3.981) < 1e-6
     assert st["usb_power"] and st["charging"] and st["temp_c"] == 27.5
-    assert camops.describe_battery(st).startswith("73% · charging")
+    assert camops.describe_battery(st).startswith("64% · charging")
+    # no usable screen figure: the gauge's stands in
+    for bad in (txt.replace("(64%)", "(123%)"), txt.replace("Battery at", "")):
+        assert camops.parse_rfibat(bad)["percent"] == 73
     assert camops.describe_battery({}) == "unknown"
 
 
@@ -200,7 +233,10 @@ def test_low_battery_releases_keep_awake():
         def shell(self, c, allow_dangerous=False):
             self.cmds.append(c)
             if c == "rfibat":
-                return (f"Average Current: {self.amps} A State of Charge: {self.pct}% "
+                # the gauge chip reads higher than the screen, as on the camera
+                gauge = round(23.7 + 0.763 * self.pct)
+                return (f"Battery at 3.60 volts ({self.pct}%), acquired at 1\r\n"
+                        f"Average Current: {self.amps} A State of Charge: {gauge}% "
                         "Voltage: 3.6 V Temperature: 25.0 C Vbus: 1;")
             if c.startswith("rfiidle"):
                 return "Disabling idle timeout\r\n"

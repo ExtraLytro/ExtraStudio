@@ -34,6 +34,10 @@ BLOCK = 128               # smoothing block, in pixels of one Bayer channel
 HOT_SIGMA = 8.0           # live hot pixel: excess over neighbours > 8 robust sigmas
 HOT_FLOOR = 60.0          # ... and at least this many levels
 MATCH = 0.02              # exposure must match within 2 %
+# Without any dark frame: how far each colour (B, G, G, R in the 2x2 tile) sits above the
+# nominal black at full gain. The same at 1/16 and 1/60 s, on the one camera measured. Left
+# in, it turns the shadows of dim photos green.
+TYPICAL = (0.5, 4.2, 3.2, 0.9)
 
 
 def path_for(raw_path):
@@ -125,6 +129,7 @@ def hot_pixels(dark: np.ndarray, level: np.ndarray | None = None,
 MASTER_DIR = "darks"          # <calibration dir>/<serial>/darks/
 MASTER_MIN = 8                # fewer frames leave too much noise in the pattern
 GAIN_MATCH = 0.01
+MASTER_REACH = 4.0            # a master serves shutter times up to this many times longer or shorter
 
 
 def master_name(shutter_s: float, gain: float) -> str:
@@ -181,19 +186,35 @@ def load_master(path) -> dict:
 
 
 def find_master(roots, serial, shutter_s, gain):
-    """Path of a master dark for this camera at this shutter and gain, or None.
+    """Path of the master dark for this camera at this gain with the nearest shutter time,
+    or None. The pattern hardly depends on the shutter: 1/16 s and 1/60 s masters agree
+    (0.83), and photos at 1/18 to 1/44 s hold it as strongly as those at 1/16 s.
     `roots`: calibration directories (as registered for hot-pixel maps)."""
     if not (serial and shutter_s and gain):
         return None
+    best = None
     for root in roots:
         d = os.path.join(root, serial, MASTER_DIR)
         if not os.path.isdir(d):
             continue
         for name in sorted(os.listdir(d)):
             k = parse_master_name(name)
-            if k and abs(k[0] - shutter_s) <= MATCH * shutter_s and abs(k[1] - gain) <= GAIN_MATCH * gain:
-                return os.path.join(d, name)
-    return None
+            if k and abs(k[1] - gain) <= GAIN_MATCH * gain:
+                off = abs(np.log(k[0] / shutter_s))
+                if off <= np.log(MASTER_REACH) and (best is None or off < best[0]):
+                    best = off, os.path.join(d, name)
+    return best and best[1]
+
+
+def strength(bayer, fp) -> float:
+    """How strongly a master's fixed pattern `fp` is in this frame (0..1): it drifts over
+    the years. From differences between same-colour neighbours, which the scene shares."""
+    def d(x):
+        return (x[:, 4:] - 2 * x[:, 2:-2] + x[:, :-4])[::2, ::3]
+    q = d(fp)
+    ok = np.abs(q) < 8 * np.median(np.abs(q)) + 1e-6
+    q = np.where(ok, q, 0).astype(np.float64)
+    return float(np.clip((d(bayer) * q).sum() / max((q * q).sum(), 1e-9), 0, 1))
 
 
 def correct(bayer: np.ndarray, level: np.ndarray, black: float) -> np.ndarray:
@@ -212,13 +233,15 @@ def read_bayer(raw_path, order="msb") -> np.ndarray:
     return b.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
 
 
-def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb", master_path=None):
+def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb", master_path=None,
+            typical=False):
     """The cleanup every decoder applies to a sensor frame before anything else:
     with a dark frame, its smoothed level replaces the nominal `black` and its
     own hot pixels are repaired too; the factory hot pixels always are. With a
-    master dark (same shutter and gain), its fixed pattern is subtracted per
+    master dark (same gain, similar shutter), its fixed pattern is subtracted per
     pixel and its hot pixels repaired; without a live dark its level is used
     (taken at another time, so it may be a few levels off).
+    typical: a photo at full gain, so without either TYPICAL is taken off.
     Returns (bayer float32, info dict or None)."""
     from . import hotpixel
     bayer = np.asarray(bayer, np.float32)
@@ -237,7 +260,7 @@ def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb", master_
             level = master["level"]
         bayer = correct(bayer, level, black)
         if master is not None:
-            bayer = bayer - master["fp"]
+            bayer = bayer - strength(bayer, master["fp"]) * master["fp"]
             live = np.union1d(live, master["hot"]).astype(np.uint32)
         extra = live if factory_hot is None else np.setdiff1d(live, factory_hot)
         info = dict(summary(level), hot=int(len(extra)))
@@ -247,6 +270,10 @@ def prepare(bayer, black, factory_hot=None, dark_path=None, order="msb", master_
             info["master"] = os.path.basename(master_path)
             info["master_frames"] = master["meta"].get("frames")
         repair = extra if factory_hot is None else np.union1d(factory_hot, extra)
+    elif typical:
+        bayer = bayer.copy()
+        for k, off in enumerate(TYPICAL):
+            bayer[k // 2::2, k % 2::2] -= off
     if repair is not None and len(repair):
         bayer = hotpixel.repair(bayer, np.asarray(repair, np.uint32))
     return bayer, info

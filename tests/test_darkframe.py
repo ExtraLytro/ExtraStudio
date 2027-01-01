@@ -274,6 +274,23 @@ def test_master_dark_beats_level_only():
     assert np.corrcoef(fp.ravel(), fp_true.ravel())[0, 1] > 0.95
 
 
+def test_typical_black_without_a_dark_frame():
+    bayer = np.full((8, 8), 170.0, np.float32)
+    for k, off in enumerate(DF.TYPICAL):
+        bayer[k // 2::2, k % 2::2] += off
+    assert np.allclose(DF.prepare(bayer, 168.0, typical=True)[0], 170.0)
+    assert np.allclose(DF.prepare(bayer, 168.0)[0], bayer)
+
+
+def test_master_pattern_is_taken_off_as_strongly_as_it_is_there():
+    fp_true, darks = _pattern_darks(16)
+    fp, level, hot = DF.build_master(darks)
+    rng = np.random.default_rng(9)
+    for true in (0.0, 0.5, 0.95):
+        photo = 168 + np.linspace(20, 200, 256)[None] + true * fp_true + rng.normal(0, 18, fp.shape)
+        assert abs(DF.strength(photo.astype(np.float32), fp) - true) < 0.08, true
+
+
 def test_master_dark_saved_found_and_applied():
     from extralytro import pipeline, hotpixel
     _, darks = _pattern_darks(9)
@@ -285,7 +302,12 @@ def test_master_dark_saved_found_and_applied():
         assert DF.parse_master_name(name) == (0.0625, 15.875)
         assert DF.find_master([root], "A1", 0.0625, 15.875) == path
         assert DF.find_master([root], "A1", 0.0625, 7.9) is None       # other gain
-        assert DF.find_master([root], "A1", 0.125, 15.875) is None     # other shutter
+        assert DF.find_master([root], "A1", 0.03, 15.875) == path      # a similar shutter will do
+        assert DF.find_master([root], "A1", 0.5, 15.875) is None       # not one so different
+        near = os.path.join(root, "A1", DF.MASTER_DIR, DF.master_name(1 / 60, 15.875))
+        DF.save_master(near, fp, level, hot, {"frames": 8})
+        assert DF.find_master([root], "A1", 1 / 50, 15.875) == near    # the nearest
+        assert DF.find_master([root], "A1", 0.0625, 15.875) == path
         assert DF.find_master([root], "B2", 0.0625, 15.875) is None    # other camera
         # decode: master alone (no live dark) uses its level and pattern
         out, info = DF.prepare(darks[8], 168.0, master_path=path)

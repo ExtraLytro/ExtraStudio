@@ -25,6 +25,37 @@ def test_find_txt(tmpdir=None):
     assert pipeline.find_txt(raw).endswith("IMG_9.TXT")
 
 
+def test_dim_photo_keeps_its_scale_without_its_hot_pixels():
+    """The only full pixels of a dim photo are hot ones. Repairing them must not make the
+    views brighter than the sensor frame the 3x render uses (it drew rings)."""
+    import tempfile
+    from types import SimpleNamespace
+    import numpy as np
+    from extralytro import decode, lfp_meta, rawfmt
+    h, w = rawfmt.HEIGHT, rawfmt.WIDTH
+    rng = np.random.default_rng(0)
+    img = (168 + rng.uniform(20, 300, (h, w))).astype(np.uint16)
+    hot = np.array([100 * w + 100, 900 * w + 700])
+    img.flat[hot] = 4095
+    cc = SimpleNamespace(black=168.0, white=4095.0, wb=(1.0, 1.0, 1.0))
+    calib = SimpleNamespace(bayer="bggr", to_gridspec=lambda samples: None)
+    keep = lfp_meta.parse, lfp_meta.parse_color, decode.extract_subapertures, pipeline.auto_hot_pixels
+    with tempfile.TemporaryDirectory() as d:
+        raw = os.path.join(d, "A.RAW")
+        with open(raw, "wb") as f:
+            f.write(rawfmt.pack12(img.ravel()))
+        open(raw[:-3] + "TXT", "w").close()
+        try:
+            lfp_meta.parse, lfp_meta.parse_color = (lambda p: calib), (lambda p: cc)
+            decode.extract_subapertures = lambda rgb, grid: rgb[None, None]
+            pipeline.auto_hot_pixels = lambda p: hot
+            views = pipeline.load_light_field(raw, refine=False, drop_ring=0, master=None).L
+            sensor = pipeline.sensor_frame(raw)
+        finally:
+            lfp_meta.parse, lfp_meta.parse_color, decode.extract_subapertures, pipeline.auto_hot_pixels = keep
+    assert abs(views.mean() / sensor.mean() - 1) < 0.02, views.mean() / sensor.mean()
+
+
 def test_load_light_field_real_capture():
     if not (os.path.exists(RAW) and pipeline.find_txt(RAW)):
         print("SKIP test_load_light_field_real_capture (no capture present)")

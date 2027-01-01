@@ -10,7 +10,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from extralytro import usb as U, camops, safety, sha1_hex  # noqa: E402
+from extralytro import usb as U, camops, protocol as P, safety, sha1_hex  # noqa: E402
+from tests.fake_camera import FakeCamera, dir_reply  # noqa: E402
 
 SERIAL = "A100000000"
 
@@ -20,6 +21,8 @@ class FakeBackend:
 
     def __init__(self, files=None, lag=2, asleep=False):
         self.files = files or {}
+        self.unlistable = ()      # folders the camera fails to list
+        self.broken = ()          # files that come back short
         self.stream = b""
         self.uart = []            # queued console chunks
         self.lag = lag            # empty reads before a reply shows up
@@ -60,7 +63,11 @@ class FakeBackend:
             self.stream = self._info()
             return b""
         if (cls, sub) == (0xC2, 0x01):
-            self.stream = self.files.get(data.rstrip(b"\0").decode(), b"")
+            path = data.rstrip(b"\0").decode()
+            self.stream = self.files.get(path, b"")[:-1 if path in self.broken else None]
+            return b""
+        if (cls, sub) == (0xC2, 0x03):
+            self.stream = dir_reply(self.files, data.rstrip(b"\0").decode(), self.unlistable)
             return b""
         if (cls, sub) == (0xC6, 0x00):
             assert length == 4
@@ -201,6 +208,109 @@ def test_backup_system_keeps_present_files_and_skips_missing():
         assert kept == 2, kept
         again = camops.backup_system(cam, d)          # resumable
         assert again[r"C:\T1CALIB\MLACALIBRATION.TXT"] == "skip"
+
+
+# files the firmware never names, like the test camera's other 61 white images
+UNNAMED = {r"C:\T1CALIB\MOD_0003.RAW": b"white" * 999, r"C:\T1CALIB\GCFN_0100_0830.BIN": b"g" * 2105,
+           r"C:\CALIB\ACC.TXT": b"x", r"C:\NEW\DEEP\DOWN.BIN": b"deep", r"B:\EMPTY.MRK": b""}
+
+
+def _saved(d):
+    root = os.path.join(d, "system")
+    return sorted(os.path.relpath(os.path.join(p, f), root) for p, _, fs in os.walk(root) for f in fs)
+
+
+def test_backup_system_finds_files_the_firmware_does_not_name():
+    import tempfile
+    files = {**UNNAMED, r"C:\T1CALIB\MOD_0002.RAW": b"w2", r"A:\AE.BIN": b"ae"}
+    cam, be = _cam(files=files)
+    with tempfile.TemporaryDirectory() as d:
+        res = camops.backup_system(cam, d)
+        assert {p for p, s in res.items() if s == "ok"} == set(files)
+        for p, data in files.items():
+            assert open(camops.system_local_path(d, p), "rb").read() == data, p
+        assert len(_saved(d)) == len(files)          # no stray or .part files
+        assert "NOT COMPLETE" not in camops.system_summary(res.values())
+        # the camera rewrote one since: the first copy is kept, and it says so
+        be.files[r"A:\AE.BIN"] = b"longer now"
+        again = camops.backup_system(cam, d)
+        assert again[r"A:\AE.BIN"] == "differs"
+        assert open(camops.system_local_path(d, r"A:\AE.BIN"), "rb").read() == b"ae"
+        assert all(s in ("skip", "missing", "differs") for s in again.values())
+
+
+def test_backup_system_says_when_it_is_not_complete():
+    import tempfile
+    files = {**UNNAMED, r"C:\T1CALIB\MOD_0002.RAW": b"w2"}
+    for unlistable, want in (
+            (("C:\\",), {"C:\\"}),                 # its known folders are still read
+            ((r"C:\T1CALIB",), {r"C:\T1CALIB"}),    # listed by C:, so it must be reported
+            ((r"C:\NEW\DEEP",), {r"C:\NEW\DEEP"})):
+        cam, be = _cam(files=files)
+        be.unlistable = unlistable
+        with tempfile.TemporaryDirectory() as d:
+            res = camops.backup_system(cam, d)
+            assert {p for p, s in res.items() if s == "NOT LISTED"} == want
+            assert res[r"C:\T1CALIB\MOD_0002.RAW"] == "ok"      # the firmware's list still works
+            assert "NOT COMPLETE" in camops.system_summary(res.values())
+            if unlistable == ("C:\\",):
+                assert res[r"C:\T1CALIB\MOD_0003.RAW"] == "ok"
+    cam, be = _cam(files=files)
+    be.broken = (r"C:\CALIB\ACC.TXT", r"C:\T1CALIB\MOD_0003.RAW")
+    real, camops.time.sleep = camops.time.sleep, lambda s: None
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            res = camops.backup_system(cam, d)
+            assert {p for p, s in res.items() if s == "FAIL"} == set(be.broken)
+            assert "2 file(s)" in camops.system_summary(res.values())
+            assert not any("ACC" in f or "MOD_0003" in f for f in _saved(d))
+    finally:
+        camops.time.sleep = real
+
+
+def test_backup_system_refuses_names_that_leave_the_backup_folder():
+    import tempfile
+
+    class Cam:
+        def dir_list(self, p):
+            return [("../../evil.txt", 4, False), ("D:x", 4, False), ("ok.txt", 2, False),
+                    ("LOOP", 0, True)]                # an endless folder tree
+
+        def download_file(self, p, progress=None):
+            return b"ok" if p.lower().endswith("ok.txt") else b""
+    with tempfile.TemporaryDirectory() as d:
+        res = camops.backup_system(Cam(), os.path.join(d, "b"))
+        assert res["C:\\../../evil.txt"] == res["C:\\D:x"] == "NOT LISTED"
+        assert os.listdir(d) == ["b"]
+        assert all(f.endswith("ok.txt") for f in _saved(os.path.join(d, "b")))
+
+
+def test_dir_list_is_the_same_over_wifi():
+    from extralytro import LytroClient
+    fake = FakeCamera(files=UNNAMED)
+    fake.start()
+    usb, _ = _cam(files=UNNAMED)
+    with LytroClient(host="127.0.0.1", port=fake.port) as cam:
+        want = [("MOD_0003.RAW", 4995, False), ("GCFN_0100_0830.BIN", 2105, False)]
+        assert cam.dir_list(r"C:\T1CALIB") == usb.dir_list(r"C:\T1CALIB") == want
+        assert ("T1CALIB", 0, True) in cam.dir_list("C:\\")
+        for c in (cam, usb):
+            try:
+                c.dir_list(r"C:\NOPE")
+            except IOError:
+                continue
+            raise AssertionError("a folder that isn't there must raise")
+
+
+def test_damaged_folder_list_raises():
+    good = dir_reply(UNNAMED, r"C:\T1CALIB")
+    assert len(P.parse_dir_list(good)) == 2
+    for bad in (b"", good[:6], good[:30], good[:-1], struct.pack("<II", 1, 10 ** 9)):
+        try:
+            P.parse_dir_list(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad[:12])
 
 
 def test_download_refuses_files_past_chunk_index_limit():

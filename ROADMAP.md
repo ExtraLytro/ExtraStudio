@@ -48,6 +48,14 @@ Verified over USB: all 41 calibration and config files match the research repo's
 as it's used (FSCK.LOG, LENSODOMETER, STATE, USER). The old LOAD_CALIBRATION
 `calibration.bin` request is disabled: it crashes and reboots the camera.
 
+**Backup was missing most of the calibration; fixed (2027-01-01).** The firmware's own
+list of names covers only 21 of the 190 files on the test camera's `C:`. Backups
+missed 61 of the 62 white images and the lens grid maps, about 1 GB. "Back up everything"
+now asks the camera for its folder lists (LOAD 0x03) and copies every file on A:, B: and C:.
+It says so when something couldn't be read. Checked over USB: 242 files listed in 0.8 s,
+and the 155 names and sizes in `C:\T1CALIB` were all right. Not tried over Wi-Fi on a
+real camera yet. Older backups need running again.
+
 **Safety list** synced with the research repo (2026-12-06): about 50 more
 commands are blocked or flagged, e.g. `rfical`, `lsccal`, `rfimcusetserno`,
 `gpioset`, `shmoo`, the erase commands, and `cmdex` / `!script`, which would run
@@ -153,6 +161,159 @@ from the RAM-loader test after that backup. No errors in the app log.
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
 
+### All-in-focus, brightness and `.lfp` export (2026-12-31, in 0.4.0-alpha.1)
+
+Found on a user's outdoor photo that Lytro Desktop rendered far better.
+
+- **All-in-focus** (`focus_map` in `studio/engine.py`): sharpness was judged spot by spot, and the
+  glow around bright sky passed for sharp detail, which smeared faces and trees. Single photos now
+  choose the distance where the views agree, smoothed along surfaces. On the hidden-pixel measure a
+  prototype beat the old way on 8 of 8 photos, and the final version on the 3 it was run on.
+  Focus brackets still merge the old way.
+- **Compared with Lytro Desktop 5** on 39 photos: 25 from 2015, mostly outdoors, run through it for this,
+  and 14 room photos. Average difference from its pictures, 0.3.0-alpha.1 -> 0.4.0-alpha.1: 0.071 -> 0.047 and
+  0.081 -> 0.050; closer on 29 of the 39. The settings below were fitted on largely the same photos.
+- **Brightness** (`exposed` in `extralytro/look.py`): the automatic exposure is kept, except that it now
+  has a floor and a ceiling: dull daylight gets brighter, photos taken in the dark stay darker. Photos with
+  saved adjustments change too; the preset Camera colours does not.
+- **Bright parts** (`SHOULDER`): sunlit gravel and sky keep their detail instead of turning white.
+- **Crispness** (`direct.finish`): the detail was there but faint, at about 3/4 of Lytro's strength. Detail
+  some 5 px wide is now sharpened everywhere, the finest still only where it is trusted. It now matches.
+- **Fine detail**: the filter against dark specks is looser for clean photos, unchanged for grainy ones.
+- **Depth maps were inverted**: larger is now nearer. This had also made AI depth ignore the camera's own.
+- **Exported `.lfp`**: Lytro Desktop 5.0.1 refused them ("Truncated chunk") because of a wrong version
+  number in each section. Fixed to match Lytro's own files; 25 exported photos have been imported
+  and processed there. Raw files from a Lytro 5 library now keep their camera settings here.
+- **Learned finishing step** (`extralytro/refine.py`, 0.5 million numbers, numpy only, no AI install): a small
+  network trained on this camera's own photos. Whole lenslets are hidden and it is rewarded for predicting
+  them, so it recovers recorded detail and has nothing to invent from (measured before the last rule below). On 13 photos it was not trained on, the error
+  on hidden lenslets fell 8.0% below the 3x render's (which is itself 8.0% below the 1x picture), better on all
+  13. It acts only on all-in-focus pictures and the in-focus parts of others, and where its change stands out from
+  the grain. Without that last rule the gain is 10.7%, but flat areas and noisy photos turn grainy.
+  Trained on 26 photos (16 from 2015, 10 of rooms), about 4 s more per picture; the training scripts are not in the repo yet.
+  It frayed edges in photos where hardly any detail is confirmed (grainy ones, close-ups), so it now stays out
+  of those (`CONFIRMED` in `direct.py`): 17 of the 39 get less of it or none, mostly room photos.
+- **Colours** (`DARK`, `COLOUR` in `extralytro/look.py`): the typical colour was 0.82 of Lytro's strength (0.76 in
+  0.3.0-alpha.1). Mostly the dark ones were weak, so there the contrast now works on each colour alone. Dark
+  colours went from 0.74 to 0.90 of its strength, the rest is level with it; the colour error fell from 18.7
+  to 17.6 (0.3.0-alpha.1: 21.1), closer on 37 of 39 photos, and colour grain hardly rose (1.29 -> 1.32, Lytro 1.00).
+  A small boost on top stops where a colour would clip, so it keeps its hue.
+- **Colour grain** (`_even_colour` in `extralytro/direct.py`): blotches 4-8 px wide passed the old 5 px colour blur,
+  up to twice as strong as Lytro's in room photos. Colour differences no stronger than the photo's own colour noise are
+  now flattened, size by size, brightness untouched; the old blur is gentler on the 3x render in return.
+  Grain (2-16 px, flat parts) against Lytro's: 1.28 -> 0.55, below it on 39 of 39 photos (was 2). Colour error
+  17.6 -> 17.2, lower on all 39. The price: in room photos the finest colour detail (about 4 px) at edges
+  fell from 0.83 to 0.61 of Lytro's, part of which was grain both share; outdoors 0.91 -> 0.87. 0.2 s a picture.
+- **Pale dark subjects** (`paleness`, `deepen` in `extralytro/look.py`): on two gravestones on sunlit grass nothing
+  came out dark (darkest 5% at 0.39 and 0.43 of white, Lytro 0.14 and 0.21). Where that happens in good light and with a
+  wide range of tones, the shadows are now pulled down: contrast in the stone up 1.7-2x, level with Lytro's, a touch lighter
+  and without its green cast. Difference from its pictures 0.136 -> 0.075 and 0.124 -> 0.057. Of 86 photos
+  80 are untouched, four change by less than 0.01. Only those two showed the problem, so the settings rest on them.
+  Not for HDR merges or the preset Camera colours.
+- **Tried for bright pink that fades to white, and dropped:** estimating the full red from unblown parts near by
+  helped one photo a little and tinted whites in 12 others (limited to strong colours it left those alone, but the
+  gain was too small for the code); not fading strong colours was worse on 17 of the 25 photos it touched. A
+  correction per hue did not hold up on scenes left out of the fit. (A later version that only uses parts with the
+  same green to blue works: see "Red full on the sensor" below.)
+- **White balance:** a constant shift towards warmer light helped for a while, but once the other colour steps were
+  in, it was itself the error. Without it, white squares on 83 checkerboards are more neutral (0.072 -> 0.051; the
+  camera's own: 0.171) and the average colour error against Lytro's pictures is lower too (17.2 -> 16.3), though
+  only 19 of the 39 photos got closer.
+- **Warm lamps** (2700 K bulbs) left white doors pink. The camera's setting hardly moves for them, and white balance stayed
+  near it; the line of lights also asked for too much blue there (`BLUEST`). Now it goes further when next to nothing is
+  greyish near the camera's setting but much is further on (`LAMP`). Three white doors: 0.15 -> 0.04 off (ln); 78 sheets of
+  white paper in other light unchanged (0.05). One warm sheet of paper is still missed: hardly anything in it looked grey.
+- **Light blue glow around lamps:** red runs out first on the sensor there. It is now filled in up to the other two
+  (`_refill`; only red: with all three, a bright pink shirt went pale).
+- **Rings in dim photos** (camera with master dark frames): the decoder scaled each photo by its brightest pixel, taken to be
+  saturation. In a dim one that was a hot pixel; once repaired, the views came out up to 5x too bright, no longer matched the
+  sensor data and the 3x render drew rings. Fixed (decode version 6: photos are decoded again once when opened).
+- **Outdoor blues and pinks** looked less rich than Lytro's (0.88, 0.77). It was white balance, not those colours: with
+  the greys of both pictures matched they are at 0.95 and 0.91 with the right hue. Where the two differ most, Lytro
+  turns grey gravestones teal, so it isn't followed there.
+- **Picture's border:** two checks kept detail out of the outer pixels. One compares opposite halves of the lens, but
+  near the border one half sees nothing (now the other pair decides); the other took the thinning samples for uneven
+  coverage. Detail 9-15 px from the border: 0.81 -> 0.92 of Lytro's (39 photos). Letting the learned step run up to
+  the border was dropped: it made up detail there.
+- **Soft subjects at focus 0** (`off_zero` in `extralytro/direct.py`): there all pixels under a lens see the same spot, so
+  the 3x render had nothing to add, and all-in-focus showed it most (a woven basket in a hallway). Those parts are now
+  focused 0.07 beside it: a blur of a quarter lenslet, for real detail. Six photos with many such areas against
+  Lytro's: agreement the same or slightly better, fine detail 0.58 -> 0.63 of its strength.
+- **Hard, jagged edges in grainy photos:** the learned step and the finest sharpening get 30% of their strength there
+  (`DIM`). Clean photos are as before. Limiting the overshoot next to edges everywhere was tried and dropped: it cost
+  detail in clean photos, whose outlines are already fainter than Lytro's.
+- **Purple haze in dim photos:** sensor values below black were cut to zero before averaging, which lifts shadows, blue
+  and red most. They are now kept (`linearize`, `demosaic`); in simulated dim photos every colour is within about 1% of the truth.
+  Lytro's own pictures have the same haze, so dim photos now differ *more* from them in colour, on purpose. Decode
+  version 7: photos are decoded again once when opened.
+- **Row and column noise** at full gain (`extralytro/linenoise.py`): half to two thirds of its variance is removed, measured
+  from the dark pixels between lenslets. It was the faint grid on dark fur.
+- **Dark frames:** a master at the same gain is now used up to 4x away in shutter time, its pattern scaled to what
+  the photo shows. Full-gain photos without any dark frame get a typical black level per colour (`TYPICAL`),
+  measured on one camera only.
+- **Colour where the sensor can't tell** (`UNSURE` in `extralytro/look.py`): at full gain the black level is known to 1-2
+  of 4096 levels, so the very darkest parts fade to grey instead of a guessed tint.
+- **Learned clean-up for dim photos** (`refine.clean`, `dimlight.npz`, 1.9 MB, numpy only): trained on 75 well-lit photos of this
+  camera, darkened and given its noise, with the untouched photo's picture as the answer. On 18 photos it never
+  saw, the error fell from 0.041 to 0.035, lower on all 18. It firms up edges and texture; it hardly lowers
+  grain in flat areas (2.34% -> 2.25%) and colour specks not at all. A second version trained harder on colour
+  was no better. Off in clean photos. Training scripts are not in the repo yet.
+- **Cool greens and pinkish skin in sunny photos** (`SUNNY`, `SURE`, `NEARER`, `COLOUR` in `extralytro/look.py`): the line of
+  daylight colours white balance picks from was straight, and had too much blue at its sunny end. It now bends there, and
+  in good light the camera's own setting counts for more when it says sun. Colours are 5% stronger. Against Lytro Desktop 5
+  on 39 photos the colour error went from 18.9 to 17.6 (daylight 19.0 to 17.0, indoors unchanged), better on 17, worse on 4;
+  on one of those 4 Lytro's own grass is blue-green. Chosen on the same photos; an earlier version of it, scored on
+  photos left out of the choice, gave 17.9.
+- **More contrast in leaves and grass** (`LEAVES`, `_leaves` in `extralytro/direct.py`): only green, uneven areas with confirmed
+  detail; for the whole picture it made faces harsh. In 9 leafy photos detail 1.5-3 px wide is now 0.94-1.18 of Lytro's
+  (0.90-1.13 before).
+- **Red full on the sensor** (`_true_red` in `extralytro/look.py`): a pink shirt in the sun went white in its folds. Red is now
+  worked out from parts nearby with the same green to blue where it wasn't full. On that photo, colour and brightness error
+  where it changed fell by half against Lytro Desktop 5; folds are still a bit paler than Lytro's.
+- **Glow around candles and lamps** (`_glow` in `extralytro/look.py`): where two colours are full it went plain white. It now
+  takes 70% of the warmth of what is right beside it, if that is warm. Still weaker than Lytro's.
+- **Texture of close things in clean photos** (`EVEN_NEAR` in `extralytro/direct.py`): at close focus the samples lie a little
+  unevenly and all detail was refused there, so a wet orange cutting board went smooth. In clean photos nearer than focus
+  0.4-0.6 more unevenness is let through; in simulated photos that lowers the error. The board's drops are back, its finest
+  texture is still fainter than Lytro's, and its colour is more yellow.
+- **Pink and grey clouds on pale walls in dim photos** (`_only_detail` in `extralytro/direct.py`): the learned clean-up above also
+  shifted plain surfaces a little. A broad change now keeps the colour that was there, and plain surfaces stay as they were.
+  Seen on 3 real photos of a pale wall; the simulated photos don't show it. On 18 of those, error goes from 0.0549 without the
+  clean-up to 0.0493 (0.0488 before this fix). Training with large plain walls might get both.
+- **Colour blotches in dark parts of dim photos** (`GUESS`, `WIDE`, `HARDER` in `extralytro/direct.py`): where colour noise is
+  above 5-15% of the brightness, colour is now flattened up to 16 px wide (was 4) and harder. On 6 simulated dim photos the
+  colour error in the darkest third fell from 1.97 to about 1.3, and a little at colour edges too. Bright photos are unchanged. The
+  same for brightness gained nothing. Feeding Swin2SR a smaller picture, or twice, was hardly better for big prints.
+- **All-in-focus reaches further out** (`FAR` in `studio/engine.py`): when over 1% of a photo is clearly stuck at the far end of the
+  range, it now searches down to -4. Grass and flowers behind the bee come out instead of a blur. Other photos are
+  untouched. Nearer than 1.5 gained nothing on the one sample that gets there. The learned step stays out beyond
+  1.5 (`LEARNED_TO`): it drew lines along the border. The Focus slider and click-to-focus still stop at -1.5.
+- **Streaks and swirls in far backgrounds of close-ups** (Lytro's bee sample; not in 0.3.0-alpha.1): beyond the focus
+  range (1.5) the learned step drew the lens rows as detail, and specks of the focus map jumped to the other end. No detail is added
+  there now (`BEYOND`), and the specks are put back. Found by running 11 samples from other cameras, which look better than in
+  0.3.0-alpha.1. Lytro's own versions of four of them still have more contrast in the thistle, richer
+  colour in the hyacinth and a patch of bee fur that is soft here.
+- **Exports use the 3x render by default**, also in batch export. With the AI parts installed they used to default to
+  "AI light field 2x", which starts from the small views: on 8 photos the 3x agreed better with Lytro's detail on
+  all 8 and had less colour grain on the 7 where that was measured. "Big prints" now doubles the 3x picture.
+- **darktable and RawTherapee** (both GPL 3, like this project): darktable's highlight repair ("opposed") changed
+  nothing measurable on 28 photos with blown parts; its white balance detection was further off than ours
+  (checkerboards 0.128 against 0.072, Lytro's pictures 0.144 against 0.097). Colour boost in Oklab was no better.
+  RawTherapee's automatic white balance and darktable's AgX, sigmoid and filmic were only read about, not
+  tried. No ready-made colour profile for this camera was found; each photo carries its own colour matrix.
+- **DLSS and FSR 4** were looked into and don't fit: they need a game's motion vectors, depth and a stream of
+  shifted frames. The 3x render already combines shifted views, from the lenslets.
+- **Swin2SR** on top of the 3x render: 2x (faithful) adds a little crispness, 4x invents detail, also in faces.
+- **Still behind Lytro Desktop:** the outermost 8 pixels or so are softer (0.6-0.75 of its detail); very bright pink is
+  paler, and the glow around flames weaker. Its pictures have jagged edges around people, ours do not.
+- **State at the end of this work** (39 photos against Lytro Desktop 5, medians, 0.3.0-alpha.1 -> 0.4.0-alpha.1): sharpness 0.64 -> 1.05
+  of its, colour strength 0.70 -> 1.02, grain 0.73 -> 0.91, colour difference 19.5 -> 14.6, brightness difference
+  60 -> 28. Lytro's is sharper on 14 of the 39, about half of them dim shots where much of its detail is noise. Mostly
+  the same photos the settings were chosen on.
+- **Light-field packages** now list the focal stack's focus values (`focal_stack_slopes`), which can go past `slope_range`.
+- **Tried and dropped:** ignoring views that miss the picture's rim. Hidden-pixel error on 4 photos
+  went up as often as down.
+
 ### High-quality render and colours (2026-12-30)
 
 - **3x from the sensor pixels** (`extralytro/direct.py`), for previews, picture and depth-JPEG
@@ -173,14 +334,13 @@ from the RAM-loader test after that backup. No errors in the app log.
   A looser speck filter keeps more wood grain but brings the specks back, so it was left alone.
 - All-in-focus stays on for adjustments and exports until the focus or viewpoint changes.
 - Fixed: a line of wrong colour at the picture's edge (refocusing wrapped the views around).
-- **Known limits:** Lytro Desktop 5.0.1 makes most ordinary rooms 1.2 to 1.8 times brighter, and
-  very dark photos darker, by no simple rule found so far; a few dark marks remain in carpet;
-  nothing to gain at focus 0, or for very close subjects (focus above about 1.1), where Lytro Desktop
+- **Known limits** (room brightness has since been improved, see above): a few dark marks remain in carpet;
+  little to gain for very close subjects (focus above about 1.1), where Lytro Desktop
   is sharper; grass in the hyacinth sample is cooler than Lytro's;
   coloured specks inside water drops; all-in-focus of a focus bracket is still only enlarged.
 - **Next, from [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21) and our own tests:**
   - A wider focus range for close-ups: the background of the bee sample is sharpest at about -3.25,
-    but the Focus slider and all-in-focus stop at -1.5. Lytro Desktop can bring it into focus.
+    but the Focus slider stops at -1.5. Lytro Desktop can bring it into focus. (All-in-focus now reaches it, see above.)
   - Auto-focus sometimes misses the subject: too near in that report, too far on two close-ups of a figure.
 
 ## First alpha (2026-12-26)
@@ -428,10 +588,11 @@ ambiguous.
   metadata, so no lookup is needed. (Its y step is ~0.2 % larger than hex ×
   scale and doesn't match the photos; its convention is unclear.)
 - **Flat-fielding with the white image does NOT work** for these photos: its lenslet
-  discs fall off much faster than the photos' (only one white image is on the
-  camera, presumably for one zoom/focus), so dividing by it made the outer views
+  discs fall off much faster than the photos' (it is the one for zoom 100, focus
+  1224; the camera has 62), so dividing by it made the outer views
   ~2.2× brighter than the centre view instead of ~0.7×, doubled the colour spread
-  between views and washed out refocused images. Not used.
+  between views and washed out refocused images. Not used. White images for the right
+  zoom and focus were tested later and lost too (see "Flat field" below).
 - `T2CALIB\HOTPIXEL.RAW` is a dark frame (mean 216, ~15,000 pixels above 1000). Not
   used yet: at the ISOs in the library, sensor noise dominates.
 
@@ -458,6 +619,11 @@ Tested offline (fake camera + offscreen Camera tab); not yet seen on the camera.
 over 2 minutes showed +0.13 → +0.11 A (charging, tapering), 4.20 V, 29 → 31 °C.
 So this port does charge the awake camera; the guard matters for weaker ports
 and hubs.
+**Battery number fixed (2027-01-01).** `rfibat` prints two charges and Studio used the
+gauge chip's. The camera's screen shows a scaled one that reaches 0% with about 24% left by the
+gauge, so the 15% guard only acted once the camera was past its own 0%. The label, the
+guard and the time-lapse stop now use the screen's number. This may be part of why the camera
+was found flat; not proven.
 
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
@@ -796,6 +962,24 @@ Features the user wants eventually, not now:
 - **Persistent Wi-Fi:** have the camera auto-join a home network through its
   settings DB, so Studio and the phone app can reach it without switching
   networks. It writes settings, so it needs its own safety review first.
+- **More comfortable 3D pictures:** the stereo pair and anaglyph put whatever is in focus
+  level with the screen, so nearer things cut off by the frame stick out awkwardly. Work
+  out the nearest thing along the picture's edge and put that level with the screen
+  instead. Only the two views' sideways offset changes; they stay real views.
+- **Focus animations that follow the subjects:** the focus sweep runs over the whole range,
+  also where nothing is in focus. Find the distances where the photo has something sharp and
+  move between those, resting on each. Real refocusing only, no painted blur.
+- **Flag flat photos:** a "not much depth" label in the Library for photos where refocusing
+  and 3D will do little, from how far the focus map spreads (ignoring blank areas).
+- **More accurate depth exports:** with the AI installed, `depth_map` scales the AI's guess to
+  the light field with one straight-line fit, which can put things at the wrong distance. At
+  the exported depths the views disagreed 2 to 11 times as much as at the focus map's on 3
+  close-ups, and about 10% more on 3 other photos (2027-01-01). Keep the focus map's
+  distances instead, and use the photo and the AI only for outlines: each pixel averages the
+  focus map over nearby pixels of similar colour and similar AI depth, weighted by
+  confidence. A trial of that stayed within 1.5 times on all 6, with clean outlines. For
+  depth maps and depth JPEGs only: all-in-focus gained nothing from it and lost a few fine
+  fibres, so it keeps the focus map.
 
 ## From the research roadmap
 
@@ -810,7 +994,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" above). |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
-| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: blocked on a matching white image** (see "Flat field" below). |
+| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: tested with matching white images and not used**, because our own estimate is better (see "Flat field" below). |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 
@@ -819,7 +1003,7 @@ everything" now does the same, including the system files (see Status).
 
 ### Flat field (2026-12-07)
 
-The only white image on the camera is `C:\T1CALIB\MOD_0002.RAW` (in the backup
+The only white image we knew of then was `C:\T1CALIB\MOD_0002.RAW` (in the backup
 under `system/C/T1CALIB/`); dividing by it already failed (see "Factory
 calibration files" above). Decoded like a photo, its views fall off far more
 steeply than real photos': two views left of centre it is 0.61 of the centre
@@ -829,11 +1013,29 @@ varies 0.61–1.10 across the frame. Most likely `0002` is entry 2 of
 `MLACALIBRATION.TXT`'s zoom/focus table, i.e. **zoom 100 (tele, about 8×), focus 1224**,
 where the exit pupil is much closer (43.9 mm against effectively infinite at
 the first focus). So dividing wide shots by it would over-brighten their outer
-views; it hasn't been wired into decode. Next: shoot one plain, evenly lit
-scene at zoom 100, focus ~1224 and check its view falloff against the white
-image. If they match, apply it to photos near that zoom only; for other zooms
-a per-zoom falloff model (from this camera's own photos, or new white shots
-against a diffuser) would be needed.
+views; it hasn't been wired into decode.
+
+**Result (2027-01-01): tested with matching white images, not used.** Lytro Desktop
+keeps the camera's full factory set on the PC: 62 white images, covering 31
+zoom/focus positions at 1/100 s and 1/200 s each. We compared them with the falloff
+that `extralytro/direct.py` measures from each photo. In 14 photos (10 of them dim),
+8% of the sensor pixels were hidden and then predicted from the rest:
+
+| Falloff from | Error compared with our estimate |
+|---|---|
+| White images nearest in zoom and focus (1/100 s) | Worse on 13 of 14 photos, by 0.05% to 91% |
+| 1/100 s and 1/200 s blended to fit each photo | Worse on the same 13, by 0.05% to 29% |
+
+The 14th photo (zoom 100) showed no real difference.
+
+- **Why they lose:** the falloff changes with shutter speed. The lens centre is about
+  1.20 times the lens average at 1/60 to 1/100 s, and 1.31 times at 1/239 s. At the same
+  zoom and shutter speed, the white images are also brighter at the lens rim than real
+  photos.
+- **In finished pictures** the typical difference is only 0.1 to 0.5% (3 photos checked),
+  but one lost real carpet texture with the white images.
+- **Not tested:** the effect on depth maps and side views. The test scripts are not in
+  the repo.
 
 ### Raw eMMC image (2026-12-07)
 
@@ -978,7 +1180,8 @@ against their own short list.
   - `.STK` holds 3 JPEG strips of 320×1280, i.e. 12 camera-rendered refocus slices.
   - `.128`/`.048` are YUYV thumbnails.
   - `.INF` is JSON.
-- **Battery:** `rfibat` prints `State of Charge: N%`, `Voltage: V`, and `Vbus: d;`
+- **Battery:** `rfibat` prints `Battery at V volts (N%)` (the screen's number),
+  `State of Charge: N%` (the gauge chip's, higher), `Voltage: V`, and `Vbus: d;`
   for USB power.
 - **Clock:** `rfigettimestamp` gives `timestamp = <Unix s, UTC>`, and
   `rfisettimestamp <s>` sets it. The clock resets to 2011-01-01 when power is lost.

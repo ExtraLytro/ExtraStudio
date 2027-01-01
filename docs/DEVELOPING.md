@@ -12,6 +12,10 @@
   vendored in `third_party/`, MIT), `lffx.py` (all-in-focus, flicker-free
   wiggle), `device.py` (CUDA/ROCm/XPU/MPS/CPU + CPU fallback), `darkframe.py`,
   `hdr.py`. Studio-only: `usb.py`, `formats.py` (.lfp/.STK/thumbnails), `camops.py`.
+  The picture itself: `direct.py` (3x render from the sensor pixels), `refine.py` (two small
+  networks in plain numpy, for detail and for dim photos; weights in `refine.npz` and
+  `dimlight.npz`), `look.py` (white balance, tone and colour like Lytro Desktop's),
+  `linenoise.py` (row and column noise).
   `safety.py` holds the command blocklist and the Console's allowlist; `luatools.py`
   packs and checks the scripts in `lua/`
 - `tools/install_deps.py`: hardware-aware installer used by `setup.bat`

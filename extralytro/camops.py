@@ -104,12 +104,13 @@ def list_captures(cam, since=None):
 
 
 # Every A:/B:/C: path the stock firmware names (the research repo's
-# re/system_paths.txt, 2026-12-06); 47 exist on the test camera. They include the
-# per-unit calibration: the T1CALIB white image + MLA calibration, the T2CALIB
-# hot pixels, L50CALIB and the C:\DEVICES configs. Copying these files IS the
-# calibration backup. The LOAD_CALIBRATION "calibration.bin" request is never
-# used: it crashes the camera (see capture.download_calibration). Reading these
-# files is a plain download, verified on hardware 2026-12-06.
+# re/system_paths.txt, 2026-12-06). This is NOT every file: the test camera has 190
+# files on C: and this list names 21 of them (found 2027-01-01: 61 of the 62 factory
+# white images in C:\T1CALIB and the lens grid maps were missing from backups). So
+# backup_system lists the camera's folders; these paths tell it where else to look,
+# and are the fallback for a drive that can't be listed. The LOAD_CALIBRATION
+# "calibration.bin" request is never used: it crashes the camera (see
+# capture.download_calibration). Reading files is a plain download.
 SYSTEM_PATHS = (
     r'A:\FIRMWARE.TXT', r'A:\MODELS\MODEL.TXT', r'A:\AE.BIN', r'A:\AF.BIN',
     r'A:\AGC.BIN', r'A:\AGC1.BIN', r'A:\AGCCFG.BIN', r'A:\AWBCFG.BIN',
@@ -213,30 +214,113 @@ def system_local_path(dst, cam_path):
     return os.path.join(dst, "system", drive.upper(), *rest.strip("\\").split("\\"))
 
 
+SYSTEM_DRIVES = ("A:\\", "B:\\", "C:\\")
+_BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+MAX_DEPTH, MAX_SYSTEM_FILES = 8, 5000       # stop on a damaged, endless folder tree
+
+
+def list_system(cam):
+    """Every file on the camera's A:, B: and C: drives.
+
+    Returns ({cam_path: size, or None if only the firmware's list names it},
+    {folder: why it couldn't be listed}). Starts at each drive's root and at the
+    folders of SYSTEM_PATHS, so one unreadable root doesn't hide the rest."""
+    files, problems, failed, seen = {}, {}, {}, set()
+    found = {d.upper() for d in SYSTEM_DRIVES}      # folders known to be there
+    known = sorted({p.rsplit("\\", 1)[0] for p in SYSTEM_PATHS if p.count("\\") > 1})
+    todo = [(d, 0) for d in SYSTEM_DRIVES] + [(f, 1) for f in known]
+    while todo:
+        folder, depth = todo.pop(0)
+        if folder.upper() in seen:
+            continue
+        seen.add(folder.upper())
+        try:
+            entries = cam.dir_list(folder)
+        except Exception as e:                      # noqa: BLE001
+            failed[folder] = str(e)
+            continue
+        for name, size, is_folder in entries:
+            path = folder.rstrip("\\") + "\\" + name
+            if _BAD_NAME.search(name) or name.strip(". ") == "":
+                problems[path] = "unusable name"
+            elif is_folder:
+                found.add(path.upper())
+                if depth < MAX_DEPTH:
+                    todo.append((path, depth + 1))
+                else:
+                    problems[path] = "too deep"
+            elif len(files) >= MAX_SYSTEM_FILES:
+                problems[folder] = "too many files"
+                break
+            else:
+                files[path] = size
+    # a SYSTEM_PATHS folder this camera simply doesn't have is no problem
+    problems.update({f: e for f, e in failed.items() if f.upper() in found})
+    have = {p.upper() for p in files}
+    for p in SYSTEM_PATHS:
+        if p.upper() not in have:
+            files[p] = None
+    return files, problems
+
+
 def backup_system(cam, dst, progress=None):
-    """Copy the A:/B:/C: system files, including this camera's calibration, into
-    dst/system/. Files already saved are skipped. A file this unit doesn't have
-    comes back empty and is not kept ("missing"). Returns {cam_path: status}."""
+    """Copy every file on the A:/B:/C: drives, including this camera's calibration,
+    into dst/system/. Returns {cam_path: status}:
+
+        ok, ok-retry   saved now
+        skip           already saved
+        differs        saved before with another size (the camera rewrites some
+                       files as it's used); the saved copy is kept
+        missing        named by the firmware but not on this camera
+        FAIL           couldn't be read: the backup is not complete
+        NOT LISTED     a folder that couldn't be listed: files may be missing
+    """
+    files, problems = list_system(cam)
     out = {}
-    for i, cam_path in enumerate(SYSTEM_PATHS):
+    total = len(files) + len(problems)
+
+    def done(path, status):
+        out[path] = status
+        if progress:
+            progress(len(out), total, path, status)
+    for path in problems:
+        done(path, "NOT LISTED")
+    for cam_path, size in files.items():
         local = system_local_path(dst, cam_path)
         if os.path.exists(local):
-            out[cam_path] = "skip"
-        else:
+            same = size is None or os.path.getsize(local) == size
+            done(cam_path, "skip" if same else "differs")
+        elif size == 0:                             # an empty marker file
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            open(local, "wb").close()
+            done(cam_path, "ok")
+        elif size is None:
             status, n = fetch(cam, cam_path, local, retries=1)
             if status.startswith("ok") and n == 0:
                 os.remove(local)
                 status = "missing"
-            out[cam_path] = status
-        if progress:
-            progress(i + 1, len(SYSTEM_PATHS), cam_path, out[cam_path])
+            done(cam_path, status)
+        else:
+            done(cam_path, fetch(cam, cam_path, local, expect=size)[0])
     return out
+
+
+def system_summary(statuses) -> str:
+    """One line on a backup_system result; says so when it isn't complete."""
+    v = list(statuses)
+    bad, unlisted = v.count("FAIL"), v.count("NOT LISTED")
+    saved = sum(s.startswith("ok") for s in v)
+    line = f"system files: {saved} saved, {v.count('skip') + v.count('differs')} already there"
+    if bad or unlisted:
+        line += (f"; NOT COMPLETE: {bad} file(s) couldn't be read, "
+                 f"{unlisted} folder(s) couldn't be listed")
+    return line
 
 
 def backup_all(cam, dst, progress=None, system=True, system_progress=None):
     """Full, resumable camera backup into `dst`: one subfolder per DCIM folder,
-    every file in the I: root (logs, crash dumps), and, with `system`, the
-    A:/B:/C: system files including this camera's calibration."""
+    every file in the I: root (logs, crash dumps), and, with `system`, every file
+    on the A:/B:/C: drives, including this camera's calibration."""
     os.makedirs(dst, exist_ok=True)
     total = 0
     caps = list_captures(cam)
@@ -259,7 +343,8 @@ def backup_all(cam, dst, progress=None, system=True, system_progress=None):
     return caps, total
 
 _BAT = {
-    "percent": re.compile(r"State of Charge:\s*(-?[\d.]+)\s*%"),
+    "percent": re.compile(r"Battery at\s*-?[\d.]+\s*volts\s*\((-?[\d.]+)\s*%\)"),
+    "gauge_percent": re.compile(r"State of Charge:\s*(-?[\d.]+)\s*%"),
     "volts": re.compile(r"Voltage:\s*(-?[\d.]+)\s*V"),
     "amps": re.compile(r"Average Current:\s*(-?[\d.]+)\s*A"),
     "temp_c": re.compile(r"Temperature:\s*(-?[\d.]+)\s*C"),
@@ -268,11 +353,15 @@ _BAT = {
 
 
 def parse_rfibat(txt: str) -> dict:
-    """Parse the monitor's `rfibat` gas-gauge report.
+    """Parse the monitor's `rfibat` report (format from the fw 1.0a208 image).
 
-    Format from the fw 1.0a208 image: "Average Current: %f A State of Charge:
-    %.0f%% Voltage: %f V Temperature: %f C", plus "Vbus: %d;" (USB power). The
-    firmware's own Lua reads the same fields for its battery icon.
+    It prints two charges. "Battery at 3.84 volts (3%)" is what the camera's screen
+    shows -> "percent". "State of Charge: 27%" is the gauge chip's figure for the
+    whole cell -> "gauge_percent"; the camera holds back the bottom of the cell and
+    shows 0% with about 24% left by the gauge (measured 2027-01-01). Use "percent":
+    at 15% by the gauge the camera is already below its own 0%. The gauge's figure
+    stands in only when the first line is missing or out of range.
+    Also "Vbus: %d;" (USB power), current, voltage and temperature.
     """
     out = {}
     t = clean_listing(txt)
@@ -280,6 +369,10 @@ def parse_rfibat(txt: str) -> dict:
         m = rx.search(t)
         if m:
             out[k] = float(m.group(1))
+    if not 0 <= out.get("percent", -1) <= 100:      # 123% means it has no reading
+        out.pop("percent", None)
+        if "gauge_percent" in out:
+            out["percent"] = out["gauge_percent"]
     if "vbus" in out:
         out["usb_power"] = out.pop("vbus") == 1
     if "amps" in out:
@@ -292,7 +385,7 @@ def battery_status(cam) -> dict:
     return parse_rfibat(cam.shell("rfibat"))
 
 
-LOW_BATTERY = 15          # percent: below this, never hold the camera awake
+LOW_BATTERY = 15          # percent, as on the camera's screen: below this, never hold the camera awake
 
 
 def awake_ok(st: dict) -> bool:

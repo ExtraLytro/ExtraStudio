@@ -6,6 +6,7 @@ class at byte 0 and the sub-command at byte 2 (per martin-pr/lyli):
 
     camera info   C2 00 00 …        then content-length + read
     load file     C2 00 01 …  + data-out: path\\0
+    list folder   C2 00 03 …  + data-out: path\\0   (verified 2027-01-01)
     content len   C6 00 00 …        data-in 4 bytes (LE)
     read chunk    C4 00 01 00 00 <n> …   data-in 65536, n = chunk index (0-255)
     exec command  C0 00 FF …  + data-out: text\\0      (unlock hash, shell)
@@ -33,6 +34,7 @@ import sys
 import threading
 import time
 
+from . import protocol as P
 from . import safety
 from .client import sha1_hex, strip_uart_header, UART_CHUNK_MIN
 
@@ -414,6 +416,16 @@ class LytroUSBClient:
         with self._lock:
             self._scsi(cdb(0xC2, 0x01), DATA_OUT, cam_path.encode() + b"\x00")
             return self._read_stream(progress)
+
+    def dir_list(self, cam_path: str) -> list:
+        """[(name, size, is_folder)] of a camera folder, from the camera's own list
+        (exact names, unlike the console's `dir`). Raises if it can't be read."""
+        with self._lock:
+            self._scsi(cdb(0xC2, P.LOAD_DIR_LIST), DATA_OUT, cam_path.encode() + b"\x00")
+            data = self._read_stream()
+        if not data:
+            raise IOError(f"the camera could not open {cam_path}")
+        return P.parse_dir_list(data)
 
     def battery(self) -> bytes:
         return self._scsi(cdb(0xC6, 0x06), DATA_IN, length=0xFF)

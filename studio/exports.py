@@ -259,6 +259,7 @@ class _Developer:
         self.cap = types.SimpleNamespace(color=lf.cap.color)
         self.exposure, self.white = lf.exposure, lf.white
         self.wb = lf.wb if lf.cap.color is not None else (1.0, 1.0, 1.0)
+        self.pale, self.sensor_gain = lf.pale, lf.sensor_gain
         self.ref = None
         self.enhanced_scale = getattr(lf, "enhanced_scale", 1)
 
@@ -381,7 +382,9 @@ def save_package(lf, item, edits, view, path, progress=None):
             "grid": {"pitch": g.pitch, "oy": g.oy, "ox": g.ox, "ny": g.ny, "nx": g.nx,
                      "rotation": g.rotation, "hexgrid": g.hexgrid, "row_pitch": g.row_pitch},
             "views": {"S": S, "layout": "view_<row>_<col>, centre = (S-1)/2"},
-            "slope_range": list(getattr(lf, "slope_range", engine.SLOPE_RANGE))}, indent=2))
+            "slope_range": list(getattr(lf, "slope_range", engine.SLOPE_RANGE)),
+            # wider than slope_range where something lay far behind a close-up
+            "focal_stack_slopes": [round(float(s), 4) for s in slopes]}, indent=2))
         z.writestr("README.txt", (
             "ExtraLytro light-field package\n\n"
             "original/      untouched camera files (RAW = 3280x3280 12-bit packed, TXT = metadata)\n"
