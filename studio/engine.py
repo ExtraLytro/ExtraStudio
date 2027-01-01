@@ -455,6 +455,8 @@ class LightField:
     map_range = SLOPE_RANGE        # what the all-in-focus map was searched in
 
     source = None                  # (raw, txt) paths, for the high-quality render
+    cache_dir = None               # where load() keeps what it works out
+    live = None                    # studio.live.Live, once prepare_live() has run
     _gain = None                   # sensor_gain, once read
 
     def __init__(self, cap, rect_up=1, views_cache=None, despeckled=False):
@@ -682,12 +684,44 @@ class LightField:
         lin, trust = self.render_hq(view, up, progress) if hq else (self.render_linear(view), None)
         return self.develop(lin, edits, trust=trust)
 
+    # -- live 3x -------------------------------------------------------
+    @staticmethod
+    def full_view():
+        return View()
+
+    def prepare_live(self, progress=None, make=True):
+        """Get render_live() ready: from the cache, or by a full 3x render (some 20 s; not
+        with make=False). False for a focus merge, which has no single sensor picture."""
+        from .live import Live
+        if self.live is None and self._is_one_photo():
+            live = Live.read(self.cache_dir, (self.H, self.W)) if self.cache_dir else None
+            if live is None and make:
+                live = Live.make(self, progress)
+                if live and self.cache_dir:
+                    live.save(self.cache_dir)
+            self.live = live
+        return self.live is not None
+
+    def render_live(self, view: View | None, edits: Edits | None = None, exact=True):
+        """3x display picture of any focus, aperture and viewpoint in a moment; None =
+        everything in focus. After prepare_live(). See Live.render."""
+        return self.live.render(self, view, edits or Edits(), exact)
+
+    @staticmethod
+    def finish_last(img, e):
+        """The edits that only make sense on the finished size: grain, turning."""
+        if not (e.grain or e.rotate or e.flip):
+            return img
+        return apply_edits_display(img, Edits(sharpen=0, denoise=0, grain=e.grain, rotate=e.rotate, flip=e.flip))
+
     def render_all_in_focus(self, edits: Edits | None = None, up=1, lin=None,
                             progress=None):
         """Developed all-in-focus picture. `lin`: an all_in_focus_linear() result
         of this field, to skip the focal stack. 3x recovers detail like the HQ
         render, with the focus following the depth found in the stack; AI-enhanced
         fields and focus-bracket merges are enlarged by interpolation."""
+        if up == HQ and self.live:                          # the very same picture
+            return self.develop(self.live.big, edits, trust=self.live.trust)
         if lin is None:
             lin = self.all_in_focus_linear(
                 progress=(lambda p: progress(0.3 * p)) if progress else None)
@@ -753,12 +787,13 @@ class LightField:
         lo, hi = self.slope_range
         steps = int(round(steps * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0])))
         slopes = np.linspace(lo, hi, steps)
-        sc = []
-        for s in slopes:
+
+        def score(s):
             g = self.render_linear(View(slope=float(s), aperture=99.0), even=True).mean(-1)
             g = _blur(g, 3, 2)          # see focus_search: one box pass still favours slope 0
-            sc.append(float((_sharpness(g) * wgt).sum() / wgt.sum()))
-        sc = np.array(sc)
+            return float((_sharpness(g) * wgt).sum() / wgt.sum())
+        with ThreadPoolExecutor(4) as pool:
+            sc = np.array(list(pool.map(score, slopes)))
         k = int(np.argmax(sc))
         if 0 < k < steps - 1:
             c0, c1, c2 = sc[k - 1:k + 2]
@@ -999,7 +1034,7 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
             if views and os.path.exists(views) and os.path.getmtime(views) < os.path.getmtime(cache):
                 os.remove(views)           # from an older decode
             lf = _load_cache(cache, raw_path, txt_path, views)
-            lf.source = (raw_path, txt_path)
+            lf.source, lf.cache_dir = (raw_path, txt_path), cache_dir
             return lf
         except Exception:          # noqa: BLE001 - stale/corrupt/old cache: rebuild
             pass
@@ -1017,14 +1052,15 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
         if os.path.exists(views):
             os.remove(views)
     lf = LightField(cap, views_cache=views, despeckled=True)
-    lf.source = (raw_path, txt_path)
+    lf.source, lf.cache_dir = (raw_path, txt_path), cache_dir
     return lf
 
 
 def _drop_derived(cache_dir):
-    """Remove caches computed from a previous decode (AI upscales)."""
+    """Remove caches computed from a previous decode (the live 3x, AI upscales)."""
+    from .live import FILE
     for name in os.listdir(cache_dir):
-        if name.startswith("enhanced_x") and name.endswith(".npy"):
+        if name == FILE or name.startswith("enhanced_x") and name.endswith(".npy"):
             try:
                 os.remove(os.path.join(cache_dir, name))
             except OSError:

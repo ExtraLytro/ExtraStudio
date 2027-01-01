@@ -2,16 +2,20 @@
 from __future__ import annotations
 import os
 
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QColor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QListWidget,
                                QListWidgetItem, QLineEdit, QComboBox, QFileDialog, QMessageBox,
                                QProgressBar, QLabel, QMenu, QInputDialog)
 
-from . import exports, engine
+from . import exports, engine, library as lib
 from .workers import run_task
 
 KIND_LABEL = {"raw": "Light field", "stack": "Focal stack", "image": "Image"}
+
+
+class _Paused(Exception):
+    """Previews wait: the user left the library."""
 
 
 class LibraryTab(QWidget):
@@ -67,6 +71,12 @@ class LibraryTab(QWidget):
         h.addWidget(self.info, 1)
         h.addWidget(self.progress)
         v.addLayout(h)
+        self._making = None             # the item whose preview is being made
+        self._failed = set()
+        self._next = QTimer(self)
+        self._next.setSingleShot(True)
+        self._next.setInterval(3000)
+        self._next.timeout.connect(self._better_preview)
         self.refresh()
 
     def refresh(self):
@@ -115,6 +125,75 @@ class LibraryTab(QWidget):
             self.grid.addItem(w)
             shown += 1
         self.info.setText(f"{shown} of {len(items)} photos · {self.library.root}")
+        self._next.start()
+
+    # -- previews ------------------------------------------------------------
+    def thumb_ready(self, item):
+        """Show an item's new preview, without rebuilding the list (and losing the place)."""
+        for i in range(self.grid.count()):
+            w = self.grid.item(i)
+            it = w.data(Qt.UserRole)
+            if it.path == item.path:
+                it.meta.update({k: item.meta[k] for k in ("thumb_v", "thumb_best") if k in item.meta})
+                w.setIcon(QIcon(item.thumb))
+                return
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._next.start()
+
+    def set_previews(self, on):
+        self.settings.setValue("library/best_previews", bool(on))
+        self._next.start()
+
+    def previews_wanted(self):
+        return str(self.settings.value("library/best_previews", True)).lower() in ("true", "1")
+
+    def _better_preview(self):
+        """Replace the camera's small previews by our own full-detail ones, one at a time
+        and only while the library is on the screen with nothing else going on."""
+        if self._making or not self.isVisible() or not self.previews_wanted():
+            return
+        if self.progress.isVisible():               # an import, a merge, an export
+            self._next.start()
+            return
+        shown = [self.grid.item(i).data(Qt.UserRole) for i in range(self.grid.count())]
+        left = [it for it in shown if it.path not in self._failed and lib.wants_best(it)]
+        if not left:
+            return
+        item = self._making = left[0]
+        self.status.emit(f"Making sharper library previews: {len(left)} to go")
+
+        def work(progress=None):
+            def step(p):
+                if not (self._on_screen and self.previews_wanted()):
+                    raise _Paused
+                progress(p)
+            try:
+                return lib.best_thumb(item, progress=step)
+            except _Paused:
+                return None
+
+        def done(path):
+            self._making = None
+            if path and os.path.isdir(item.path):           # not removed meanwhile
+                lib.mark_best(item)
+                self.thumb_ready(item)
+                if len(left) == 1:
+                    self.status.emit("Library previews are up to date")
+            self._next.start(200)
+
+        def err(msg):
+            self._making = None
+            self._failed.add(item.path)
+            self._next.start(200)
+
+        self._on_screen = True
+        run_task(work, on_done=done, on_error=err)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._on_screen = False
 
     def selected(self):
         return [w.data(Qt.UserRole) for w in self.grid.selectedItems()]

@@ -45,6 +45,10 @@ def _view_is_users(saved):
     return not (v.get("slope", 0) == 0 and v.get("u", 0) == 0 and v.get("v", 0) == 0)
 
 
+class _Left(Exception):
+    """The photo a background job was for is no longer open."""
+
+
 class FlatSource:
     """Stand-in for LightField when only a focal stack or flat image exists."""
 
@@ -90,7 +94,7 @@ def _slider(lo, hi, val=0, scale=1.0):
 
 class Editor(QWidget):
     status = Signal(str)
-    thumbChanged = Signal()
+    thumbChanged = Signal(object)        # the item
     aiSetupWanted = Signal()             # packaged app: the user picked an AI feature
 
     def __init__(self, settings, parent=None):
@@ -105,6 +109,7 @@ class Editor(QWidget):
         self._show_depth = False
         self._aif_on = False                 # showing all-in-focus, not view.slope
         self._aif = None                     # its linear render (None: being built)
+        self._exact = False                  # the next render must not be a quick one
 
         self.canvas = ImageView()
         self.canvas.clicked.connect(self.on_click)
@@ -146,6 +151,15 @@ class Editor(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(25)
         self._timer.timeout.connect(self._render)
+        self._settle = QTimer(self)          # after an adjustment: the exact picture
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(350)
+        self._settle.timeout.connect(self._render_exact)
+        self._thumb_timer = QTimer(self)     # the library preview follows, once it's quiet
+        self._thumb_timer.setSingleShot(True)
+        self._thumb_timer.setInterval(1500)
+        self._thumb_timer.timeout.connect(self._thumb_from_screen)
+        self._best = None                    # (item, picture) for it
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(600)
@@ -188,6 +202,14 @@ class Editor(QWidget):
         self.b_hq.clicked.connect(self.preview_hq)
         for b in (b_reset, self.b_cam_focus, self.b_aif, self.b_hq):
             f.addRow(b)
+        self.chk_live = QCheckBox("Live 3x: refocus in full detail")
+        self.chk_live.setToolTip("Every focus, aperture and viewpoint at the detail of a 3x "
+                                 "picture, from the sensor's own pixels (no AI). A photo is "
+                                 "prepared once, in the background, which takes some 20 "
+                                 "seconds; you can keep working meanwhile.")
+        self.chk_live.setChecked(self._live_wanted())
+        self.chk_live.toggled.connect(self.set_live)
+        f.addRow(self.chk_live)
         self.cmb_enhance = QComboBox()
         self.cmb_enhance.addItems(["Off (native resolution)", "AI 2x",
                                    "AI 4x  (more grain)"])
@@ -198,8 +220,7 @@ class Editor(QWidget):
                                     "possible; the result is cached per photo.")
         f.addRow("Upscale the light field", self.cmb_enhance)
         note = QLabel("A first-generation Lytro photo is about 330×330 pixels, so it looks soft "
-                      "when it fills the window. The high-quality preview and "
-                      "exports bring out more.\n\n"
+                      "when it fills the window. Live 3x and exports bring out more.\n\n"
                       "Light fields keep every focus and viewpoint: nothing here changes "
                       "the original, and settings are saved per photo.")
         note.setWordWrap(True)
@@ -339,6 +360,7 @@ class Editor(QWidget):
 
     def open_item(self, item):
         self._save()
+        self._thumb_from_screen()
         self.item = item
         self.lf = None
         self._leave_aif()
@@ -350,11 +372,11 @@ class Editor(QWidget):
         self.title.setText(f"{item.name}   ·   {item.date[:19].replace('T', ' ')}")
         self._enable(False)
         self.status.emit(f"Opening {item.name}…")
-        run_task(self._load, item, on_done=self._loaded, on_error=self._fail,
+        run_task(self._load, item, self._live_wanted(), on_done=self._loaded, on_error=self._fail,
                  on_progress=self._prog)
 
     @staticmethod
-    def _load(item, progress=None):
+    def _load(item, live=False, progress=None):
         if item.kind == "raw":
             from .library import camera_preview
             lf = engine.load(item.raw, item.txt, cache_dir=item.cache_dir)
@@ -369,7 +391,9 @@ class Editor(QWidget):
             saved = item.edits()
             if not _view_is_users(saved):
                 lf.auto_slope = lf.autofocus()
-            want = int(saved.get("enhance", 1))
+            if live and lf.prepare_live(make=False):
+                return lf                       # prepared before: 3x from the start
+            want = 1 if live else int(saved.get("enhance", 1))
             if want > 1 and getattr(lf, "members", None) is None and os.path.exists(os.path.join(item.cache_dir, f"enhanced_x{want}.npy")):
                 en = engine.enhance(lf, want, cache_dir=item.cache_dir)
                 en.auto_slope = getattr(lf, "auto_slope", None)
@@ -402,6 +426,7 @@ class Editor(QWidget):
         self.s_focus.blockSignals(False)
         merged = getattr(lf, "members", None) is not None
         self.cmb_enhance.setEnabled(lf_only and not merged)
+        self.chk_live.setEnabled(lf_only and not merged)
         self.chk_wb.setEnabled(lf_only)
         self.adj["look"].setEnabled(lf_only)
         self.chk_match.setEnabled(lf_only and getattr(lf, "ref", None) is not None)
@@ -419,9 +444,67 @@ class Editor(QWidget):
         if lf_only and not merged and getattr(lf, "enhanced_scale", 1) == 1                 and self._auto_enhance_wanted():
             self.cmb_enhance.setCurrentIndex(1)
             self.set_enhance(1)
+        self._prepare_live()
+
+    # -- live 3x -----------------------------------------------------------
+    def _live_wanted(self):
+        return str(self.settings.value("view/live3x", True)).lower() in ("true", "1")
+
+    def _live(self):
+        """Whether the photo is shown at 3x now."""
+        return self._is_lf() and self.lf.live is not None and self.chk_live.isChecked()
+
+    def set_live(self, on):
+        self.settings.setValue("view/live3x", bool(on))
+        if on and self._is_lf() and getattr(self.lf, "enhanced_scale", 1) > 1:
+            self.cmb_enhance.setCurrentIndex(0)
+            self.set_enhance(0)
+        self._prepare_live()
+        self._render()
+
+    def _prepare_live(self):
+        """Get the photo's 3x detail ready in the background; 1x until then."""
+        lf = self.lf
+        if not (self._is_lf() and self.chk_live.isChecked() and lf._is_one_photo()) \
+                or lf.live is not None or getattr(lf, "preparing", False):
+            return
+        lf.preparing = True
+
+        def work(progress=None):
+            def step(p):
+                if self.lf is not lf:            # another photo was opened: stop here
+                    raise _Left
+                progress(p)
+            try:
+                return lf.prepare_live(progress=step)
+            except _Left:
+                return False
+            finally:
+                lf.preparing = False
+
+        def done(ready):
+            if self.lf is not lf:
+                return
+            self.progress.setVisible(False)
+            if ready:
+                self.status.emit(f"{self.item.name}: full detail ready")
+                self._render_exact()
+
+        self.status.emit(f"{self.item.name}: ready. Bringing out the full detail…")
+        run_task(work, on_done=done, on_error=self._live_failed, on_progress=self._prog)
+
+    def _live_failed(self, msg):
+        self.progress.setVisible(False)
+        self.status.emit("No full detail for this photo: " + msg)
+
+    def _render_exact(self):
+        self._exact = True
+        self._render()
 
     def _auto_enhance_wanted(self):
         """Auto AI-upscale on open: on by default when a GPU is available."""
+        if self.chk_live.isChecked():
+            return False
         v = self.settings.value("ai/auto_enhance")
         if v is not None:
             return str(v).lower() in ("true", "1")
@@ -529,13 +612,28 @@ class Editor(QWidget):
         view = View(**self.view.to_dict())
         edits = Edits.from_dict(self.edits.to_dict())
         lf, aif = self.lf, self._aif
-        run_task(lambda progress=None: lf.render(view, edits) if aif is None
-                 else lf.render_all_in_focus(edits, lin=aif),
-                 on_done=self._rendered, on_error=self._render_err)
+        live, exact, self._exact = self._live(), self._exact, False
 
-    def _rendered(self, img):
+        def work(progress=None):
+            if live:
+                return lf, *lf.render_live(None if aif is not None else view, edits, exact), True
+            return lf, lf.render(view, edits) if aif is None else lf.render_all_in_focus(edits, lin=aif), True, False
+
+        run_task(work, on_done=self._rendered, on_error=self._render_err)
+
+    def _rendered(self, res):
+        lf, img, exact, best = res
         self._busy = False
+        if lf is not self.lf:                # of the photo open before this one
+            self._pending = False
+            self._render()
+            return
         self.canvas.set_image(img)
+        if not exact:
+            self._settle.start()
+        elif best:
+            self._best = (self.item, img)
+            self._thumb_timer.start()
         if self.item is not None and self.item.thumb is None:
             self._save_thumb(img)
         if self._pending:
@@ -545,14 +643,26 @@ class Editor(QWidget):
     def _save_thumb(self, img):
         """Photos without a camera preview (e.g. from .lfp files) get their library
         thumbnail from the first render."""
-        from .library import THUMB, THUMB_VERSION
+        from .library import THUMB_VERSION, write_thumb
         try:
-            im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
-            im.thumbnail((THUMB, THUMB), Image.LANCZOS)
-            im.save(os.path.join(self.item.path, "thumb.jpg"), quality=90)
+            write_thumb(self.item, img)
             self.item.meta["thumb_v"] = THUMB_VERSION
             self.item.save_meta()
-            self.thumbChanged.emit()
+            self.thumbChanged.emit(self.item)
+        except OSError:
+            pass
+
+    def _thumb_from_screen(self):
+        """The library shows the photo as it looks here, in full detail."""
+        from .library import mark_best, write_thumb
+        (item, img), self._best = self._best or (None, None), None
+        self._thumb_timer.stop()
+        if item is None:
+            return
+        try:
+            write_thumb(item, img)
+            mark_best(item)
+            self.thumbChanged.emit(item)
         except OSError:
             pass
 
@@ -588,9 +698,14 @@ class Editor(QWidget):
     def all_in_focus(self):
         """Show everything sharp until the user changes focus or viewpoint. Colour
         adjustments and picture exports keep it."""
+        lf = self.lf
+        if self._live():
+            self._aif_on, self._aif = True, lf.live.plain
+            self.status.emit("All-in-focus (click or move Focus to return)")
+            self._request()
+            return
         self.status.emit("Building all-in-focus image…")
         self._aif_on, self._aif = True, None
-        lf = self.lf
 
         def done(lin):
             self.progress.setVisible(False)
@@ -720,6 +835,7 @@ class Editor(QWidget):
             self.all_in_focus()
         else:
             self._render()
+        self._prepare_live()
 
     # -- exports -----------------------------------------------------------
     def _ask(self, title, filt, suffix):
@@ -839,7 +955,8 @@ class Editor(QWidget):
         view, edits = self._snap()
         lf = self.lf
         self._run_export(lambda progress=None: ", ".join(
-            exports.save_stereo(*exports.stereo_pair(lf, edits, view.slope), base)), "Exporting stereo")
+            exports.save_stereo(*exports.stereo_pair(lf, edits, view.slope, progress=progress), base)),
+            "Exporting stereo")
 
     def export_lfp(self):
         p = self._ask("Export raw light field", "Lytro light field (*.lfp)", ".lfp")

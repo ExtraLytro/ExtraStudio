@@ -30,7 +30,7 @@ from PIL import Image
 
 from extralytro import camops, darkframe, formats, hotpixel, lfp_meta
 
-THUMB = 256
+THUMB = 512
 
 
 def default_root():
@@ -517,10 +517,7 @@ class Library:
             except Exception:      # noqa: BLE001
                 rot = 0
             view = engine.View(slope=lf.autofocus()) if getattr(lf, "members", None)                 else engine.View()
-            img = lf.render(view, engine.Edits(rotate=rot))
-            im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
-            im.thumbnail((THUMB, THUMB), Image.LANCZOS)
-            im.save(os.path.join(item.path, "thumb.jpg"), quality=90)
+            write_thumb(item, lf.render(view, engine.Edits(rotate=rot)))
             item.meta["thumb_v"] = THUMB_VERSION
             item.save_meta()
         except Exception:          # noqa: BLE001 - a missing thumbnail isn't fatal
@@ -598,6 +595,47 @@ def camera_preview(item: Item):
     except Exception:              # noqa: BLE001
         return None
     return None
+
+
+BEST = 1                # bump when renders look better: previews are made again
+
+
+def write_thumb(item: Item, img):
+    """A display picture (float, as rendered) -> the item's library preview."""
+    im = Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8))
+    im.thumbnail((THUMB, THUMB), Image.LANCZOS)
+    p = os.path.join(item.path, "thumb.jpg")
+    im.save(p + ".tmp", "JPEG", quality=90)
+    os.replace(p + ".tmp", p)
+    return p
+
+
+def mark_best(item: Item):
+    """Its preview is our own full-detail picture now, not the camera's."""
+    item.meta.update(thumb_v=THUMB_VERSION, thumb_best=BEST)
+    item.save_meta()
+
+
+def wants_best(item: Item):
+    return item.kind == "raw" and item.meta.get("thumb_best", 0) < BEST and bool(item.raw and item.txt)
+
+
+def best_thumb(item: Item, progress=None):
+    """Library preview from the 3x render, looking as the photo opens in the editor (up to
+    a minute for a photo never opened). What it decodes on the way is only kept for photos
+    that have a cache already: a whole library of them would fill the disk. `progress`
+    may raise to stop it. Call mark_best() afterwards, where the item is in use."""
+    from . import engine, exports
+    lf = engine.load(item.raw, item.txt, cache_dir=item.cache_dir if os.path.isdir(item.cache_dir) else None)
+    if progress:
+        progress(0.2)
+    lf.ref = camera_preview(item)
+    view, edits = exports.saved_view_edits(item, lf)
+    if progress:
+        progress(0.3)
+    if lf.prepare_live(progress=(lambda p: progress(0.3 + 0.7 * p)) if progress else None):
+        return write_thumb(item, lf.render_live(view, edits)[0])
+    return write_thumb(item, lf.render(view, edits))
 
 
 def make_thumb(item: Item):

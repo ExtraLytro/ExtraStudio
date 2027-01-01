@@ -263,6 +263,10 @@ repair hot pixels. A progress bar shows how far along it is, and it's only done 
   (`.lfp`)**: raw light fields become fully editable; processed `-stk.lfp`
   files come in as focal stacks.
 - Favourites, rename, search, batch export.
+- **Previews show each photo as it opens in the editor**, in full detail. They're made in the
+  background, up to a minute per photo and only once, while the Library tab is open and not busy.
+  Until then you see the camera's own small preview. To stop it, switch off **Settings → Make sharper
+  library previews in the background**; photos you open still get theirs.
 
 ## Edit
 
@@ -272,6 +276,11 @@ All edits are non-destructive and saved per photo.
   viewpoint shift (perspective), all-in-focus. Colour adjustments and picture exports
   keep the all-in-focus look; clicking the photo or moving a focus slider leaves it.
   Behind a close-up, all-in-focus can reach further back than the focus slider does.
+- **Live 3x**: refocus, aperture, viewpoint and all-in-focus at about 990×990 pixels, without AI. When you
+  open a photo for the first time you see the normal view for about 20 seconds while its detail is worked out;
+  you can already edit. It's kept with the photo (8 MB), so the next time it's there at once. While you drag a
+  colour slider the picture is approximate, and the exact one follows when you stop. Focus
+  merges stay at their normal size. Turn it off with the checkbox on the Focus tab.
 - AI light-field upscaling (x2/x4), with refocus still working afterwards. In the
   download, [add the AI parts](#adding-ai-to-the-download) first.
 - Colours and contrast like Lytro Desktop's. **Automatic white balance** works out the
@@ -293,7 +302,7 @@ All edits are non-destructive and saved per photo.
 spends them on two things: where light lands and which direction it came from. Each spot
 in the photo uses about 10×10 sensor pixels, which leaves a picture of about 330×330.
 That is what makes refocusing possible, and it looks soft when it fills a window.
-The [high-quality preview and exports](#upscaling) bring out more.
+[Live 3x and exports](#upscaling) bring out more.
 
 **Why does refocusing sometimes change little?** It shows best when something is close to
 the camera and something else is far behind it. When everything is several metres away, it
@@ -301,7 +310,9 @@ all comes into focus at about the same setting, so there is little to choose bet
 
 ## Export
 
-Each export keeps as much of the light field as the format allows.
+Each export keeps as much of the light field as the format allows. Living pictures, focus sweeps, wiggles
+and stereo pairs use the live 3x detail. GIFs are limited to 660 pixels to keep them small; choose MP4 for
+the full size.
 
 | Export | Keeps |
 |---|---|
@@ -329,6 +340,11 @@ adds little at the smallest aperture, or for very close subjects (the slider's n
 clean-up of their own, but it can't undo blur from movement: use more light or a tripod where you can.
 Photos from an earlier version are decoded again the first time you open them, about 20 seconds each.
 **Preview in high quality (3x)** on the Focus tab shows it before you export.
+
+**Live 3x** makes one such picture with everything in focus and uses it for every setting: its detail is blended in
+where your focus is sharp, and moved by depth when you change the viewpoint. On simulated photos with a known answer,
+refocusing this way was as accurate as a full 3x render, and changing the viewpoint was more accurate than with the AI light
+field. What a nearby object hides can't be known, so the edges around one can look slightly smeared from the side.
 
 Other sizes need the AI parts (in the download, see [Adding AI](#adding-ai-to-the-download)):
 - "Light field 3x + Swin2SR 2x": doubles the 3x picture for big prints (about 1960×1960).

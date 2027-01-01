@@ -41,7 +41,7 @@ sensor to record the direction of light. [Why they look soft](docs/USER_GUIDE.md
 
 <img src="docs/images/edit-tab.jpg" alt="ExtraStudio's Edit tab: a cat looking up at the camera, with focus, aperture and viewpoint sliders beside it">
 
-**Get more out of every photo.** The high-quality preview and exports go back to the raw
+**Get more out of every photo.** The live view and exports go back to the raw
 sensor data for detail the normal view can't show, at about 990×990 pixels and with no AI
 to install. On 39 photos compared with Lytro Desktop 5, typical sharpness and colour strength
 are now level with its pictures; it is still sharper in some, mostly very close subjects and dim

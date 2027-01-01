@@ -142,12 +142,27 @@ def _finish(lf, lin, edits, up):
     return img
 
 
+def _renderer(lf, edits, up=None, progress=None):
+    """(view -> display picture, progress for the frames). At 3x where the sensor pixels are
+    there (studio.live), unless a size `up` is asked for; making that ready comes first."""
+    def small(view):
+        return _finish(lf, lf.render_linear(view), edits, up)
+    if up is not None or not isinstance(lf, engine.LightField):
+        return small, progress
+    fresh = lf.live is None
+    if not lf.prepare_live(progress=(lambda p: progress(0.5 * p)) if progress else None):
+        return small, progress
+    return (lambda view: lf.render_live(view, edits)[0]), \
+        (lambda p: progress(0.5 + 0.5 * p)) if progress and fresh else progress
+
+
 def focus_sweep_frames(lf, edits, n=24, aperture=99.0, up=None, progress=None):
     lo, hi = getattr(lf, "slope_range", engine.SLOPE_RANGE)
     slopes = np.concatenate([np.linspace(lo, hi, n // 2), np.linspace(hi, lo, n - n // 2)])
+    render, progress = _renderer(lf, edits, up, progress)
     out = []
     for i, s in enumerate(slopes):
-        out.append(_finish(lf, lf.render_linear(View(slope=float(s), aperture=aperture)), edits, up))
+        out.append(render(View(slope=float(s), aperture=aperture)))
         if progress:
             progress((i + 1) / n)
     return out
@@ -155,11 +170,12 @@ def focus_sweep_frames(lf, edits, n=24, aperture=99.0, up=None, progress=None):
 
 def wiggle_frames(lf, edits, slope, n=24, up=None, progress=None, radius=None):
     r = radius if radius is not None else lf.c * 0.75
+    render, progress = _renderer(lf, edits, up, progress)
     out = []
     for i in range(n):
         t = 2 * np.pi * i / n
         v = View(slope=slope, aperture=0.0, u=float(r * np.sin(t)), v=float(r * np.cos(t)))
-        out.append(_finish(lf, lf.render_linear(v), edits, up))
+        out.append(render(v))
         if progress:
             progress((i + 1) / n)
     # parallax only: lock colour and the low-frequency brightness so the
@@ -168,10 +184,15 @@ def wiggle_frames(lf, edits, slope, n=24, up=None, progress=None, radius=None):
     return lffx.lock_chroma(out)
 
 
+GIF_SIDE = 660              # px: a GIF stores every frame almost whole, and gets huge beyond this
+
+
 def save_animation(frames, path, fps=12):
     ext = os.path.splitext(path)[1].lower()
     if ext == ".gif":
         ims = [Image.fromarray(to8(f)) for f in frames]
+        for im in ims:
+            im.thumbnail((GIF_SIDE, GIF_SIDE), Image.LANCZOS)
         ims[0].save(path, save_all=True, append_images=ims[1:], duration=int(1000 / fps),
                     loop=0, optimize=True)
     else:
@@ -267,11 +288,10 @@ class _Developer:
     _finish_display = engine.LightField._finish_display
 
 
-def stereo_pair(lf, edits, slope, up=None, baseline=None):
+def stereo_pair(lf, edits, slope, up=None, baseline=None, progress=None):
     b = baseline if baseline is not None else lf.c * 0.8
-    left = _finish(lf, lf.render_linear(View(slope=slope, aperture=1.2, v=-b)), edits, up)
-    right = _finish(lf, lf.render_linear(View(slope=slope, aperture=1.2, v=+b)), edits, up)
-    return left, right
+    render, _ = _renderer(lf, edits, up, progress)
+    return tuple(render(View(slope=slope, aperture=1.2, v=v)) for v in (-b, b))
 
 
 def save_stereo(left, right, base):
@@ -303,10 +323,13 @@ const x=Math.floor((e.clientX-r.left)/r.width*MW),y=Math.floor((e.clientY-r.top)
 
 
 def living_picture(lf, edits, path, title="Living picture", n=12, up=None, progress=None):
-    slopes, frames = lf.focal_stack(n, progress=progress)
+    render, progress = _renderer(lf, edits, up, progress)
+    slopes, frames = lf.focal_stack(n, progress=(lambda p: progress(0.5 * p)) if progress else None)
     imgs, tags = [], []
-    for f in frames:
-        img = _finish(lf, f, edits, up)
+    for s in slopes:
+        img = render(View(slope=float(s)))
+        if progress:
+            progress(0.5 + 0.5 * (len(imgs) + 1) / n)
         b = io.BytesIO()
         Image.fromarray(to8(img)).save(b, "JPEG", quality=88)
         tags.append(f'<img src="data:image/jpeg;base64,{base64.b64encode(b.getvalue()).decode()}">')
@@ -314,6 +337,8 @@ def living_picture(lf, edits, path, title="Living picture", n=12, up=None, progr
     # which slice is sharpest around each point (coarse 48x48 map)
     sh = np.stack([engine._box(engine._box(engine._sharpness(f), 7), 7) for f in frames])
     best = np.argmax(sh, 0)
+    if lf.live is not None and up is None:      # where the views agree: surer than sharpness
+        best = np.abs(lf.live.slope[..., None] - slopes).argmin(-1)
     mh = mw = 48
     H, W = best.shape
     ys = (np.arange(mh) + 0.5) * H / mh

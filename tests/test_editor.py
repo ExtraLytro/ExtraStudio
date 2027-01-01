@@ -128,6 +128,158 @@ def test_photos_adjusted_before_the_new_colours_keep_their_look():
     assert Edits.from_saved({**old, "v": editor.SETTINGS_VERSION}).look == 100.0
 
 
+def _with_live(ed):
+    """The editor's photo, as if its 3x detail had just been made."""
+    from studio.live import Live
+
+    def prepare(progress=None, make=True):
+        if make and ed.lf.live is None:
+            aif = ed.lf.all_in_focus_linear()
+            big = exports.engine.direct.enlarge(aif, 3)
+            ed.lf.live = Live(aif, big, np.ones(big.shape[:2], np.float32), ed.lf.dff[0])
+        return ed.lf.live is not None
+    ed.lf.prepare_live = prepare
+    return ed
+
+
+def test_live_3x_takes_over_when_ready():
+    ed = _editor()
+    _with_live(ed)
+    shown = []
+    ed.canvas.set_image = shown.append
+    ed._render()
+    assert shown[-1].shape[0] == ed.lf.H
+    ed._prepare_live()
+    assert shown[-1].shape[0] == ed.lf.H * HQ
+    ed._set_edit("exposure", 0.5)                # quick first, then the exact one
+    ed._render()
+    assert ed._settle.isActive()
+    ed._render_exact()
+    want = ed.lf.render_live(ed.view, ed.edits)[0]
+    assert np.allclose(shown[-1], want)
+    ed.all_in_focus()
+    ed._render()
+    assert np.allclose(shown[-1], ed.lf.render_live(None, ed.edits)[0])
+    ed.chk_live.setChecked(False)
+    assert shown[-1].shape[0] == ed.lf.H and ed.settings["view/live3x"] is False
+
+
+def test_live_3x_stops_when_the_photo_is_left():
+    ed = _editor()
+    old = ed.lf
+
+    def prepare(progress=None, make=True):
+        ed.lf = None                            # the user opens another one meanwhile
+        progress(0.5)
+        raise AssertionError("went on")
+    old.prepare_live = prepare
+    ed._prepare_live()
+    assert not old.preparing and old.live is None
+
+
+def test_late_picture_of_another_photo_is_not_shown():
+    ed = _editor()
+    shown = []
+    ed.canvas.set_image = shown.append
+    ed._rendered((_synthetic_lf(), np.zeros((9, 9, 3), np.float32), True, True))
+    assert len(shown) == 1 and shown[0].shape[0] == ed.lf.H
+
+
+def _library_item(folder, name="p"):
+    from studio.library import Item
+    os.makedirs(os.path.join(folder, name), exist_ok=True)
+    it = Item(os.path.join(folder, name))
+    for ext in ("RAW", "TXT"):
+        open(os.path.join(it.path, f"IMG.{ext}"), "wb").write(b"{}")
+    it.meta = {"kind": "raw", "stem": "IMG", "thumb_v": 3}
+    it.save_meta()
+    return it
+
+
+def test_library_preview_follows_the_screen():
+    ed = _with_live(_editor())
+    told = []
+    ed.thumbChanged.connect(told.append)
+    with tempfile.TemporaryDirectory() as d:
+        ed.item = _library_item(d)
+        write, ed._save_thumb = ed._save_thumb, lambda img: None
+        ed._render()
+        assert ed._best is None                 # 1x: not better than what is there
+        ed._prepare_live()
+        ed._thumb_from_screen()
+        assert told == [ed.item] and ed.item.meta["thumb_best"] and ed._best is None
+        with Image.open(ed.item.thumb) as im:
+            assert im.size == (ed.lf.W * HQ, ed.lf.H * HQ)      # up to library.THUMB
+        ed._thumb_from_screen()
+        assert len(told) == 1
+
+
+def test_library_makes_better_previews_while_shown():
+    from PySide6.QtWidgets import QWidget
+    from studio import library, library_tab
+    made = []
+
+    def best(item, progress=None):
+        progress(0.5)
+        if item.path.endswith("b"):
+            raise ValueError("broken")
+        made.append(item.path)
+        return library.write_thumb(item, np.zeros((990, 990, 3), np.float32))
+
+    was = library.best_thumb
+    library_tab.run_task = lambda fn, on_done=None, on_error=None: _try(fn, on_done, on_error)
+    with tempfile.TemporaryDirectory() as d:
+        lib = library.Library(d)
+        for n in "abc":
+            _library_item(os.path.join(d, "x"), n)
+        tab = library_tab.LibraryTab(lib, _Settings())
+        try:
+            library.best_thumb = best
+            tab._better_preview()
+            assert not made                     # not on the screen
+            tab.show()
+            for _ in range(5):
+                tab._better_preview()
+            assert sorted(os.path.basename(p) for p in made) == ["a", "c"] and len(tab._failed) == 1
+            assert sum(library.wants_best(i) for i in lib.items()) == 1
+            tab.set_previews(False)
+            tab._failed.clear()
+            tab._better_preview()
+            assert not tab._failed
+            tab.set_previews(True)
+            library.best_thumb = lambda item, progress=None: (QWidget.hide(tab), progress(0.5), made.append("on"))
+            tab._better_preview()
+            assert "on" not in made and tab._making is None     # left the library: stopped
+        finally:
+            library.best_thumb = was
+            tab.close()
+
+
+def _try(fn, on_done, on_error):
+    try:
+        res = fn(progress=lambda p: None)
+    except Exception as e:                      # noqa: BLE001
+        return on_error(str(e))
+    on_done(res)
+
+
+def test_exports_with_refocus_use_the_3x_detail():
+    ed = _with_live(_editor())
+    lf = ed.lf
+    steps = []
+    left, right = exports.stereo_pair(lf, ed.edits, 0.5, progress=steps.append)
+    assert lf.live is not None and left.shape == right.shape == (lf.H * HQ, lf.W * HQ, 3)
+    assert exports.wiggle_frames(lf, ed.edits, 0.5, n=2)[0].shape == left.shape
+    frames = exports.focus_sweep_frames(lf, ed.edits, n=4)
+    assert frames[0].shape == left.shape
+    with tempfile.TemporaryDirectory() as d:
+        gif = exports.save_animation([np.zeros((990, 800, 3), np.float32)] * 2, os.path.join(d, "a.gif"))
+        with Image.open(gif) as im:
+            assert max(im.size) == exports.GIF_SIDE
+        page = open(exports.living_picture(lf, ed.edits, os.path.join(d, "a.html"), n=3)).read()
+        assert f"width:{lf.W * HQ}px" in page and page.count("<img src") == 3
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

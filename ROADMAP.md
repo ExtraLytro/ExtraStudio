@@ -161,6 +161,25 @@ from the RAM-loader test after that backup. No errors in the app log.
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
 
+### Live 3x and library previews (2027-01-01)
+
+- **Live 3x** (`studio/live.py`, no AI): one 3x render with everything in focus serves every focus, aperture and
+  viewpoint. Its detail is blended into the quick 1x view where the focus map is within 0.1 to 0.4 of the chosen
+  focus, and moved by the focus map for another viewpoint. Made in the background when a photo opens, kept as
+  `cache/live3x.npz` (8 MB). Bump `live.VERSION` whenever the 3x render changes.
+- **Measured** on 12 simulated scenes with known truth (6 clean, 6 dim), mean error x1000. Parts in focus, clean: 1x 90.2,
+  DistgSSR 2x 82.3, live 68.1, a full 3x render 67.6. Another viewpoint, clean: 91.7, 84.7, 73.2 (moving the detail;
+  moving the whole picture, as built, is about 1% behind on clean scenes and 7% ahead on dim ones). It beat DistgSSR 2x on all 12.
+  On three real photos it differs from the full render by 1 to 3 of 255 levels where sharp; the 1x view by 2 to 10.
+- **Speed:** about 0.3 s per picture; the 1x view took 0.7 s before. Most of that was small blurs handed to threads
+  (`direct._gauss`), now two matrix products with the same result. Auto-focus is measured on 4 threads (7.9 -> 4.8 s).
+- **Exports:** living pictures, sweeps, wiggles and stereo pairs use it. Time-lapse videos still use the 1x view: a
+  3x render per frame would take some 20 s each.
+- **Library previews** come from the same picture as the photo opens in the editor, 512 px instead of the camera's own
+  320 px or less. Made one at a time while the Library tab is showing, about 40 s each for a photo never opened, without keeping
+  its decoded data. Bump `library.BEST` when renders look better.
+- **Not done:** focus merges have no single sensor frame, so they keep the 1x view.
+
 ### All-in-focus, brightness and `.lfp` export (2026-12-31, in 0.4.0-alpha.1)
 
 Found on a user's outdoor photo that Lytro Desktop rendered far better.
