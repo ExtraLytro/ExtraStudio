@@ -187,9 +187,13 @@ from the RAM-loader test after that backup. No errors in the app log.
   are deleted when a photo is opened. The code is in the git history and the research repo.
 - **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
-- **AI depth stays on** where installed. As a guide for the 3x all-in-focus picture it was worse than the light field's own on 9 of 13 photos
-  (up to some 6%), so nothing is rendered with it. As a depth map it is far cleaner: on 6 photos its strongest steps sit
-  on real outlines (2.1 to 4.1 times the picture's mean contrast there, the light field's 0.7 to 1.1).
+- **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
+  makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
+  The measured map is now cleaned up by `extralytro/depthvote.py`: trusted measurements vote for nearby pixels that look alike
+  in the photo. On 6 simulated scenes with known depth the error fell 21% (clean) and 8% (dim). Overexposed spots
+  get no vote; where too little was measured, or it disagrees, the map is grey and `_depth_sure.png` says so. Using the
+  AI's outlines as well as the photo's changed nothing. Still wrong: the glow around lamps reads as near, and at several metres the map is
+  blotchy. Pictures still use the focus map itself.
 - **Own networks:** retrained on today's decode (71 photos), the sharpening one's error on hidden lenslets fell 10.2% instead of
   8.0% without its safety limits, but 3.3% against 2.9% with them, with no visible difference; 9 times bigger was no better. Kept as is. The dim one wasn't retrained.
 - **Not done:** focus merges have no single sensor frame, so they keep the 1x view.
@@ -1004,15 +1008,6 @@ Features the user wants eventually, not now:
   move between those, resting on each. Real refocusing only, no painted blur.
 - **Flag flat photos:** a "not much depth" label in the Library for photos where refocusing
   and 3D will do little, from how far the focus map spreads (ignoring blank areas).
-- **More accurate depth exports:** with the AI installed, `depth_map` scales the AI's guess to
-  the light field with one straight-line fit, which can put things at the wrong distance. At
-  the exported depths the views disagreed 2 to 11 times as much as at the focus map's on 3
-  close-ups, and about 10% more on 3 other photos (2027-01-01). Keep the focus map's
-  distances instead, and use the photo and the AI only for outlines: each pixel averages the
-  focus map over nearby pixels of similar colour and similar AI depth, weighted by
-  confidence. A trial of that stayed within 1.5 times on all 6, with clean outlines. For
-  depth maps and depth JPEGs only: all-in-focus gained nothing from it and lost a few fine
-  fibres, so it keeps the focus map.
 
 ## From the research roadmap
 

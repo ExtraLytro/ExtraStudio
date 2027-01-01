@@ -125,7 +125,7 @@ time a feature needs it, and works offline after that:
 
 | Feature | Model | Size | Stored in |
 |---|---|---|---|
-| AI-sharpened depth | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
+| AI-guessed depth (optional) | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
 | Big prints | Swin2SR 4x | downloads on first use | `.cache/huggingface` in your user folder |
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
@@ -292,9 +292,11 @@ All edits are non-destructive and saved per photo.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
   rotate/flip, presets.
-- Depth map from the light field. With AI installed, Depth Anything v2 gives much cleaner outlines. It guesses
-  the shapes by looking at the flat picture; the light field's measured depth then sets the scale. Untick
-  **Clean outlines with AI** for measured depth only.
+- Depth map, measured by the light field: how far things shift between its views. The photo is used to
+  tell surfaces apart, so stray measurements are outvoted by their neighbours, but no depth is made up. Grey
+  means unsure: blank, dark or overexposed areas. It works best close up; several metres away everything looks
+  about equally far. With AI installed you can tick **Let AI guess it from the picture instead**: smooth,
+  complete shapes, but Depth Anything v2 makes them up by looking at the flat picture.
 
 **Why do photos look soft?** The sensor records about 3280×3280 pixels, but the camera
 spends them on two things: where light lands and which direction it came from. Each spot
@@ -317,7 +319,7 @@ the full size.
 | Picture (JPG / PNG / 16-bit TIFF) | chosen focus, or all-in-focus |
 | Living picture (.html) | click-to-refocus, opens in any browser |
 | JPEG with depth map | depth (Google depth-photo XMP) |
-| Depth maps (16-bit PNG, float TIFF) | depth |
+| Depth maps (16-bit PNG, float TIFF, plus a picture of how sure each spot is) | depth |
 | Focus sweep / 3D wiggle (GIF, MP4) | focus / parallax as motion |
 | Stereo pair + anaglyph | parallax |
 | Raw `.lfp` | everything (Lytro Desktop 5, PlenoptiCam, MATLAB LF Toolbox) |

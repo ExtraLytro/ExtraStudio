@@ -306,6 +306,23 @@ def test_photos_left_in_the_old_ai_view():
         assert os.listdir(d) == ["other.npy"]
 
 
+def test_measured_depth_unless_the_guess_is_ticked():
+    ed = _editor()
+    assert not ed.chk_ai_depth.isChecked() and not ed.lf.ai_depth
+    ed.compute_depth()
+    assert ed.lf.depth is not None and ed.canvas.overlay is not None
+    with tempfile.TemporaryDirectory() as d:
+        files = exports.save_depth(*ed.lf.depth, os.path.join(d, "a"))
+        assert all(os.path.exists(f) for f in files)
+        with Image.open(files[2]) as im:
+            assert np.asarray(im).shape == ed.lf.depth[0].shape
+    grey = exports.depth_picture(np.linspace(0, 1, 100).reshape(10, 10), np.zeros((10, 10)))
+    assert np.allclose(grey, 0.35)
+    ed.chk_ai_depth.setEnabled(True)
+    ed.chk_ai_depth.setChecked(True)            # exports follow, the old map is void
+    assert ed.lf.ai_depth and ed.lf.depth is None and ed.canvas.overlay is None
+
+
 def test_exports_with_refocus_use_the_3x_detail():
     ed = _with_live(_editor())
     lf = ed.lf

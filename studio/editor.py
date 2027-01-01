@@ -275,7 +275,11 @@ class Editor(QWidget):
     def _depth_panel(self):
         w = QWidget()
         f = QFormLayout(w)
-        self.chk_ai_depth = QCheckBox("Clean outlines with AI (Depth Anything v2)")
+        self.chk_ai_depth = QCheckBox("Let AI guess it from the picture instead")
+        self.chk_ai_depth.setToolTip("Depth Anything v2 makes up smooth, complete shapes by looking at the flat "
+                                     "picture; the measured depth only sets their scale. Neat, but not "
+                                     "what the camera recorded.")
+        self.chk_ai_depth.toggled.connect(self._ai_depth)
         self.refresh_ai()
         self.b_depth = QPushButton("Compute depth map")
         self.b_depth.clicked.connect(self.compute_depth)
@@ -287,10 +291,10 @@ class Editor(QWidget):
         f.addRow(self.b_depth)
         f.addRow(self.chk_show_depth)
         f.addRow("Overlay strength", self.s_depth_alpha)
-        note = QLabel("Depth comes from the light field itself (focus and parallax across the "
-                      "microlens views). It works best on close, textured subjects. The AI "
-                      "option gives much cleaner shapes, fitted to the light field's depth; "
-                      "what it fills in is a guess.")
+        note = QLabel("Depth is measured by the light field: how far things shift between its views. "
+                      "The photo helps to tell surfaces apart, but no depth is made up. Grey means "
+                      "unsure: too little was measured there, as on blank walls and in the dark. Works best on "
+                      "close, textured subjects; things several metres away all look about equally far.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
         f.addRow(note)
@@ -300,8 +304,9 @@ class Editor(QWidget):
         """Match the controls to whether the AI packages are there (also after the
         packaged app has just added them)."""
         ok = upscale.available()
-        self.chk_ai_depth.setChecked(ok)
         self.chk_ai_depth.setEnabled(ok)
+        if not ok:
+            self.chk_ai_depth.setChecked(False)
         engine.forget_mono()
 
     def _export_panel(self):
@@ -395,6 +400,7 @@ class Editor(QWidget):
 
     def _loaded(self, lf):
         self.lf = lf
+        lf.ai_depth = self.chk_ai_depth.isChecked()
         saved = self.item.edits()
         if _view_is_users(saved):
             self.view = saved_view(saved, lf)
@@ -719,8 +725,7 @@ class Editor(QWidget):
         self.status.emit("Computing depth" + (" (first AI run downloads ~100 MB)…" if use_ai else "…"))
 
         def work(progress=None):
-            return self.lf.depth_map(mono="auto" if use_ai else None, progress=progress,
-                                     force=True)
+            return self.lf.depth_map(progress=progress, force=True)
 
         def done(res):
             self.progress.setVisible(False)
@@ -732,9 +737,16 @@ class Editor(QWidget):
 
         run_task(work, on_done=done, on_error=self.status.emit, on_progress=self._prog)
 
+    def _ai_depth(self, on):
+        """For this photo's exports as well; what was worked out the other way is void."""
+        if self._is_lf() and self.lf.ai_depth != on:
+            self.lf.ai_depth, self.lf.depth = on, None
+            self._toggle_depth(False)
+            self.chk_show_depth.setChecked(False)
+
     def _toggle_depth(self, on):
         if on and self.lf is not None and getattr(self.lf, "depth", None) is not None:
-            d = exports.colorize_depth(exports.normalize_depth(self.lf.depth[0]))
+            d = exports.depth_picture(*self.lf.depth)
             d = engine.apply_edits_display(d, Edits(rotate=self.edits.rotate, flip=self.edits.flip,
                                                     sharpen=0))
             self.canvas.set_overlay(d, self.s_depth_alpha.value() / 100)
@@ -809,7 +821,7 @@ class Editor(QWidget):
         base = p.rsplit("_depth", 1)[0] if "_depth" in p else os.path.splitext(p)[0]
         lf = self.lf
         self._run_export(lambda progress=None: ", ".join(
-            exports.save_depth(lf.depth_map(progress=progress)[0], base)), "Exporting depth")
+            exports.save_depth(*lf.depth_map(progress=progress), base)), "Exporting depth")
 
     def export_depth_jpeg(self):
         p = self._ask("Export JPEG with depth", "JPEG (*.jpg)", "_depth.jpg")

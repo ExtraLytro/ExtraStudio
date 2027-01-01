@@ -69,6 +69,15 @@ def colorize_depth(n):
     return stops[i] * (1 - f) + stops[i + 1] * f
 
 
+def depth_picture(depth, sure):
+    """Depth in colours, grey where it is unsure."""
+    known = sure >= 0.5
+    lo, hi = np.percentile(depth[known] if known.mean() > 0.02 else depth, [1, 99])
+    col = colorize_depth(np.clip((depth - lo) / max(hi - lo, 1e-9), 0, 1))
+    k = np.clip((sure - 0.3) / 0.2, 0, 1)[..., None]
+    return (col * k + 0.35 * (1 - k)).astype(np.float32)
+
+
 def resize_to(a, shape):
     if a.shape[:2] == tuple(shape[:2]):
         return a
@@ -78,13 +87,14 @@ def resize_to(a, shape):
     return out if a.ndim == 2 else out / 255
 
 
-def save_depth(depth, base):
+def save_depth(depth, sure, base):
     import tifffile
     n = normalize_depth(depth)
     Image.fromarray((n * 65535).astype(np.uint16)).save(base + "_depth16.png")
     tifffile.imwrite(base + "_depth.tif", depth.astype(np.float32))
-    Image.fromarray(to8(colorize_depth(n))).save(base + "_depth_preview.png")
-    return [base + "_depth16.png", base + "_depth.tif", base + "_depth_preview.png"]
+    Image.fromarray(to8(sure)).save(base + "_depth_sure.png")
+    Image.fromarray(to8(depth_picture(depth, sure))).save(base + "_depth_preview.png")
+    return [base + "_depth16.png", base + "_depth.tif", base + "_depth_sure.png", base + "_depth_preview.png"]
 
 
 def save_depth_jpeg(img, depth, path, aif=None):

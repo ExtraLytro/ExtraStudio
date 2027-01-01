@@ -27,7 +27,7 @@ import numpy as np
 
 from extralytro import pipeline, decode, depth as lfdepth
 from extralytro import color as _color
-from extralytro import direct, lfp_meta, look
+from extralytro import depthvote, direct, lfp_meta, look
 
 HQ = direct.UP              # size of the high-quality render, output pixels per lenslet
 
@@ -467,6 +467,7 @@ class LightField:
 
     source = None                  # (raw, txt) paths, for the high-quality render
     cache_dir = None               # where load() keeps what it works out
+    ai_depth = False               # depth_map(): an AI's guess from the picture instead of the measured depth
     live = None                    # studio.live.Live, once prepare_live() has run
     _gain = None                   # sensor_gain, once read
 
@@ -851,18 +852,19 @@ class LightField:
             slope, conf = focus_map(self.R, np.linspace(FAR, hi, n), progress=progress)
         return slope, conf
 
-    def depth_map(self, mono="auto", progress=None, force=False):
-        """Relative depth (larger = nearer), plus confidence, from the light field.
+    def depth_map(self, guess=None, progress=None, force=False):
+        """Relative depth (larger = nearer), plus how sure it is (0..1).
 
-        One photo: where its views agree (focus_map). A focus merge: depth from
-        focus over its focal stack, and sub-pixel angular disparity where that is
-        confident. If `mono` is a DepthAnything-like predictor it is fused onto
-        the light field's scale for a dense, sharp map.
+        Only what the views measured (for a focus merge: depth from focus over its focal
+        stack, and disparity where that is confident), cleaned up by extralytro.depthvote:
+        the photo only says which neighbours belong together. `guess`: a picture-to-depth
+        model (DepthAnything) to use instead; it makes smooth, complete shapes by looking at
+        the picture, and the measured depth only sets its scale. None = as `ai_depth` says.
         """
         if self.depth is not None and not force:
             return self.depth
-        if mono == "auto":
-            mono = _auto_mono()
+        if guess is None and self.ai_depth:
+            guess = _auto_mono()
         aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
         dff, dconf = self.dff
         c = np.clip(dconf - 1, 0, 1)
@@ -871,29 +873,28 @@ class LightField:
             disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17))
             d_lf = np.where(conf > 0.35, -disp, d_lf)
             c = np.clip(np.maximum(conf, c), 0, 1)
+        else:
+            c = c * depthvote.inside(d_lf, self.c)
+            s = self.samples()
+            if s is not None and s.clip is not None:
+                c = c * depthvote.unclipped(s)
         if progress:
-            progress(0.85)
-        # confidence-weighted fill: weak pixels take depth from reliable neighbours
-        w = np.where(c > 0.3, c, 0.0) ** 2
-        num, den = d_lf * w, w.copy()
-        smooth = d_lf.copy()
-        for k in (5, 9, 17, 33):
-            num, den = _box(_box(num, k), k), _box(_box(den, k), k)
-            ok = den > 1e-4
-            smooth = np.where(ok, num / np.maximum(den, 1e-9), smooth)
-        d_lf = c * d_lf + (1 - c) * smooth
-        if mono is not None:
-            m = mono.predict(_color.to8(self.develop(aif)))
+            progress(0.7)
+        photo = self.develop(aif)
+        d_lf, c = depthvote.clean(d_lf, c, photo)
+        self.depth_source = "measured by the light field"
+        if guess is not None:
+            m = guess.predict(_color.to8(photo))
             fused, (a, _b) = lfdepth.fuse_metric(m, d_lf, c, conf_thresh=0.4)
             r = np.corrcoef(m.ravel(), d_lf.ravel())[0, 1]
             # Only trust the light-field scale when it agrees with the AI ordering;
             # on far/flat scenes the F01 baseline gives noise and the fit can flip.
             if a > 0 and np.isfinite(r) and r > 0.2:
-                d_lf = fused
+                d_lf, self.depth_source = fused, "AI guess, on the light field's scale"
             else:
                 d_lf = (m - m.min()) / max(float(np.ptp(m)), 1e-9)
-                c = np.full_like(c, 0.5)
-            self.depth_source = "light field + AI" if a > 0 and r > 0.2 else "AI (light-field depth too weak here)"
+                self.depth_source = "AI guess only: too little measured here"
+            c = np.full_like(c, 0.5)                # a guess, however neat
         self.depth = (d_lf.astype(np.float32), c.astype(np.float32))
         if progress:
             progress(1.0)

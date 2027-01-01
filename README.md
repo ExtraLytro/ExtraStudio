@@ -59,7 +59,8 @@ shots. The pictures below are from version 0.3.0-alpha.1; "before" is 0.2.0-alph
 that same 3x detail. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
 
-**Or let AI help** with what it's good at: depth maps with clean outlines, and extra-large prints.
+**AI is optional.** Pictures and depth maps come from what the camera measured. If you like, AI can enlarge for
+extra-large prints, or guess a smoother depth map from the picture.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
 that anyone can click to refocus, a 3D wiggle GIF, a stereo pair, a photo with a
@@ -81,7 +82,7 @@ the download and switch later.
 | | Download | From source |
 |---|---|---|
 | Import, refocus, depth, editing, exports, shooting | yes | yes |
-| AI depth maps and extra-large prints | optional; the app adds it for you | yes |
+| AI-guessed depth maps and extra-large prints | optional; the app adds it for you | yes |
 | You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
 
 ### The download
