@@ -26,6 +26,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import refine as _refine
+
 UP = 3
 RADIUS = 4.0            # use pixels this close to their lens centre (lens radius is ~5)
 GATE = (0.2, 0.7)          # agreement between halves: below = noise or out of focus, above = detail
@@ -35,12 +37,34 @@ SIZE_RGB = (0.0004, 0.0, 0.0007)   # the lens draws red and blue this much large
                            # (median of 11 checkerboards and 5 photos, 4 F01 cameras or more)
 LEVEL_PX = 6.0             # brightness broader than this follows the 1x picture
 CLIPPED = 0.97             # of full scale: a sample this bright is blown out, its value unknown
-SURE = (5.0, 12.0)         # detail power over noise power: below = noise, above = detail
-                           # (1.5-4 left dark specks all over a noisy photo of grey fur)
+SURE = ((3.0, 8.0), (5.0, 12.0))   # detail power over noise power: below = noise, above =
+                           # detail; in a clean photo and in a grainy one (3-8 leaves dark
+                           # specks on noisy grey fur, 5-12 makes clean grass patchy)
+GRAIN = (0.015, 0.023)     # noise over brightness (median): a clean photo, a grainy one
 EVEN = (0.055, 0.075)      # sample coverage unevenness: below = fine, above = no extra detail to
                            # be had (measured: 0.04-0.05 at most focus settings, 0.08-0.10 within
                            # about 0.05 of focus 0)
+EVEN_NEAR = (0.15, 0.25)   # the same in an all-in-focus picture of a clean photo, for what is ...
+NEAR = (0.4, 0.6)          # ... nearer than this: a wet cutting board lost its texture to EVEN
+FINE, BROAD = 0.5, 0.5     # finish(): how much sharper
+BLOTCHES = (1.0, 2.0, 4.0)  # colour noise is flattened up to these sizes (1x pixels)
+WIDE = (8.0, 16.0)         # and these, where the colour is a guess:
+GUESS = (0.05, 0.15)       # colour noise over brightness there: below = known, above = a guess
+HARDER = 3.0               # how much harder it is flattened there
+BOTH = (0.3, 0.6)          # samples of one lens half over the other's: below = nothing to compare
+CONFIRMED = (0.12, 0.35)   # the learned step: mean trust of a photo to start / work fully at
+DIM = 0.3                  # how much of the learned step and of finish()'s finest sharpening a
+                           # grainy photo gets: both fray its edges
+CALM = 2.0                 # the learned step: how far above the grain a change must be
 FOLD = (0.3, 0.9)          # all-in-focus: depth change (lenslets of shift per lenslet) to start / stop at
+BEYOND = (0.1, 0.02)       # this close to the ends of an all-in-focus map: what sits there is further out still, so blurred.
+                           # Nothing fine is real there, but the lens rows leave streaks: no detail added there
+PLAIN = (0.02, 0.05)       # variation in brightness below which a surface is plain, and above which it isn't
+SHIFT = 0.12               # the most the dim clean-up is taken to shift a plain surface by
+LEAVES = 0.15              # finish(): how much more contrast leaves get, in detail 1..8 px wide
+LEARNED_TO = (1.5, 1.7)    # focus up to which the learned step has seen photos
+OFF_ZERO = 0.07            # focus this close to 0 is moved this far from it. Costs a blur of a
+                           # quarter lenslet, wins the detail EVEN has to refuse at 0
 _PAD = 12
 
 
@@ -309,12 +333,33 @@ def _smooth(x, lo_hi):
     return x * x * (3 - 2 * x)
 
 
+def off_zero(slope):
+    """Focus (a number or a map) kept OFF_ZERO away from 0, on the side most of the picture
+    is on already. What is just across 0 comes over too, further away it eases back."""
+    m = np.asarray(slope, np.float32)
+    side = -1 if np.median(m) < 0 else 1
+    o, d = side * m, OFF_ZERO
+    t = np.clip((o + 3 * d) / (2 * d), 0, 1)
+    o = side * np.where(o < -d, o * (1 - t) + d * t, np.maximum(o, d)).astype(np.float32)
+    return o if np.ndim(slope) else float(o)
+
+
 def _steady(slope, up):
     """0..1 on the output grid: 0 where the focus map changes so fast that samples from
     the lens's rim would fold the picture over itself."""
     gy, gx = np.gradient(np.asarray(slope, np.float32))
     t = 1 - _smooth(_gauss(np.hypot(gy, gx), 0.8) * RADIUS, FOLD)
     return np.clip(enlarge(t, up), 0, 1)
+
+
+def _thinning(cover):
+    """How the coverage falls off towards the picture's border (1 = none), without the
+    mesh in it."""
+    out = 1.0
+    for ax in (0, 1):
+        p = np.median(_gauss(cover, 1.7), axis=1 - ax)
+        out = out * np.expand_dims(np.minimum(p / max(float(np.median(p)), 1e-3), 1), 1 - ax)
+    return out
 
 
 def _noise(var, level, bins=24):
@@ -328,6 +373,17 @@ def _noise(var, level, bins=24):
     q = np.array([np.quantile(v[k == i], 0.25) if (k == i).any() else np.nan for i in range(len(at) - 1)])
     ok = np.isfinite(q)
     return np.interp(level, ((at[1:] + at[:-1]) / 2)[ok], q[ok]).astype(np.float32)
+
+
+def _grainy(noise, level):
+    """0 for a clean photo, 1 for a grainy one."""
+    return float(_smooth(np.median(np.sqrt(noise) / np.maximum(level, 1e-4)), GRAIN))
+
+
+def _sure(noise, level):
+    """SURE for a photo this grainy."""
+    t = _grainy(noise, level)
+    return tuple((1 - t) * a + t * b for a, b in zip(*SURE))
 
 
 def _calmer(img, noise, s=4.0, k=2.0):
@@ -388,8 +444,80 @@ def _colour(big, bl, Y, noise):
     return edge * A + (1 - edge) * B
 
 
+def _even_colour(img, up):
+    """Flatten colour blotches no stronger than the colour noise, size by size; brightness
+    stays. The colours come from the 1x picture, so that size is enough to work at."""
+    H, W = img.shape[0] // up, img.shape[1] // up
+    small = img.reshape(H, up, W, up, 3).mean((1, 3))
+    y = np.maximum(small.mean(-1), 1e-5)
+    level, rest, before = _gauss(y, 1.5), small / y[..., None], 0.0
+    fix = np.zeros_like(rest)
+
+    def blur(a, s):
+        return np.stack([_gauss(a[..., c], s) for c in range(3)], -1)
+    power = ((rest - blur(rest, 2.0)) ** 2).sum(-1)
+    guess = _smooth(_gauss(np.sqrt(_noise(_gauss(power, 4.0), level)), 2.0), GUESS)
+    for s in BLOTCHES + (WIDE if guess.max() > 0 else ()):
+        wider = blur(rest, np.sqrt(s * s - before * before))
+        part, rest, before = rest - wider, wider, s
+        power = (part ** 2).sum(-1)
+        keep = 1 - (1 + HARDER * guess) * _noise(_gauss(power, 2 * s), level) / np.maximum(_gauss(power, s), 1e-12)
+        flat = 1 - _gauss(np.clip(keep, 0, 1), 0.5 * s)
+        fix -= part * (flat * guess if s in WIDE else flat)[..., None]
+    return img + enlarge(fix, up).reshape(img.shape) * np.maximum(img.mean(-1), 1e-5)[..., None]
+
+
+def _learned(Y, where, bl, trust, even, noise, cover, crop, *merges):
+    """`Y` made better by refine.py. Everything goes in relative to the local
+    brightness, as the network was trained."""
+    m = np.maximum(_gauss(bl, 8.0), 1e-4)
+    base, calm, quarters = merges
+    x = [k / m - 1 for k in (Y, bl, base[crop], calm[crop], *(q[crop] for q in quarters))]
+    x = [np.clip(k, -2, 4) for k in x]
+    x += [trust[crop], even[crop], np.clip(cover[crop], 0, 3) - 1,
+          np.clip(5 * np.sqrt(np.maximum(noise[crop], 0)) / m, 0, 3)]
+    y = _refine.refine(np.stack(x).astype(np.float32))
+    d = np.clip((y - x[0]) * m, -0.8 * Y, 3 * Y)
+    # keep what stands out from the photo's calm parts, where a change is mostly grain
+    # (costs a quarter of the gain on hidden lenslets: 10.7% -> 8.0%, 13 photos)
+    power = _gauss(d * d, 4.0)
+    keep = np.clip(1 - CALM * _noise(power, bl) / np.maximum(power, 1e-12), 0, 1).astype(np.float32)
+    H, W = Y.shape                                 # the outermost samples were never checked
+    rows, cols = (_smooth(np.minimum(np.arange(n), np.arange(n)[::-1]), (2.0, 6.0)) for n in (H, W))
+    return Y + where * _gauss(keep, 1.5) * np.minimum(rows[:, None], cols[None]) * d
+
+
+def _low_light(out, bl, trust, even, noise, cover, *merges):
+    """A dim photo's picture with its noise cleaned and its edges firmed up by
+    refine.clean(). Everything goes in relative to the local brightness, as in training."""
+    m = np.maximum(_gauss(bl, 8.0), 1e-4)
+    base, calm, quarters = merges
+    x = [np.clip(k / m - 1, -2, 4) for k in (out.mean(-1), bl, base, calm, *quarters)]
+    x += [trust, even, np.clip(cover, 0, 3) - 1, np.clip(5 * np.sqrt(np.maximum(noise, 0)) / m, 0, 3)]
+    x += [np.clip(out[..., c] / m - 1, -2, 4) for c in range(3)]
+    y = _refine.clean(np.stack(x).astype(np.float32))
+    return out + _only_detail(out / m[..., None], y.transpose(1, 2, 0) + 1 - out / m[..., None]) * m[..., None]
+
+
+def _only_detail(pic, change):
+    """The dim clean-up's `change` to `pic` (over its local brightness), without what it
+    does to plain surfaces: pale walls got pink and grey clouds."""
+    def blur(a, s):
+        return np.stack([_gauss(a[..., c], s) for c in range(3)], -1)
+    # a broad change keeps the colour that was there
+    broad, tint = blur(change, 6.0), blur(pic, 6.0)
+    change = change - broad + broad.mean(-1, keepdims=True) * tint / np.maximum(tint.mean(-1, keepdims=True), 0.05)
+    # what it shifts plain surfaces by comes off around them too, or things get a halo
+    y = pic.mean(-1)
+    rough = np.sqrt(np.maximum(_gauss((_gauss(y, 1.5) - _gauss(y, 8.0)) ** 2, 8.0), 0))
+    busy = _smooth(rough, PLAIN).astype(np.float32)
+    shift = (blur(np.clip(change, -SHIFT, SHIFT) * (1 - busy)[..., None], 12.0)
+             / (_gauss(1 - busy, 12.0) + 0.02)[..., None])
+    return (change - np.clip(shift, -SHIFT, SHIFT)) * _gauss(busy, 3.0)[..., None]
+
+
 def render(s: Samples, slope, plain, up=UP, blur=1.0, strength=STRENGTH, gate=GATE,
-           window_px=TRUST_PX, parts=False):
+           window_px=TRUST_PX, parts=False, learned=True, ends=(-1.5, 1.5)):
     """`up`x linear RGB picture. `slope`: focus, a number or an (H, W) map for
     all-in-focus. `plain`: the (H, W, 3) 1x linear render of the same thing, for
     colour. blur: microlens diameter in lenslets. strength: assumed signal to
@@ -400,6 +528,8 @@ def render(s: Samples, slope, plain, up=UP, blur=1.0, strength=STRENGTH, gate=GA
     they don't it's noise, or something out of focus whose samples would leave a
     mesh, and the picture falls back to the smooth average. gate: agreement below
     which detail is dropped, and above which it's kept whole.
+    learned: finish with the small network of refine.py.
+    ends: the range a focus map was searched in.
     parts=True returns (picture, trust 0..1, un-deblurred merge, unevenness)."""
     ly, lx, dy, dx = s.ly, s.lx, s.dy, s.dx
     if np.ndim(slope):
@@ -434,66 +564,125 @@ def render(s: Samples, slope, plain, up=UP, blur=1.0, strength=STRENGTH, gate=GA
     with ThreadPoolExecutor(4) as pool:
         q = list(pool.map(gather, range(4)))
 
+    crop = (slice(_PAD, -_PAD),) * 2
+
+    def mirror(m):
+        """Go on past the picture's border, where samples run out, with its mirror
+        image: that emptiness isn't an edge to deblur, nor uneven coverage."""
+        return np.pad(m[crop], _PAD, mode="reflect")
+
     def merge(ks):
-        return sum(q[k][0] for k in ks) / np.maximum(sum(q[k][1] for k in ks), 1e-3)
+        return mirror(sum(q[k][0] for k in ks) / np.maximum(sum(q[k][1] for k in ks), 1e-3))
 
     def fine(ks):
         z = merge(ks)
         z = _unblur(z, blur * up, strength)
         return z - _gauss(z, 2.0)
     base = merge(range(4))
-    trust = 1.0
+    trust, sees, grainy = 1.0, 0.0, 1.0
     for one, two in (((0, 1), (2, 3)), ((0, 2), (1, 3))):       # top/bottom, left/right
         a, b = fine(one), fine(two)
         r = _gauss(a * b, window_px) / (_gauss((a * a + b * b) / 2, window_px) + 1e-14)
-        trust = np.minimum(trust, _smooth(r, gate))
+        t = _smooth(r, gate)
         # halves differ by noise: chance agreement is no stronger than that
         n = _noise(_gauss((a - b) ** 2 / 4, 3.0), base)
-        trust = trust * _smooth(_gauss(((a + b) / 2) ** 2, window_px) / np.maximum(n, 1e-14), SURE)
+        grainy = min(grainy, _grainy(n, base))
+        t = t * _smooth(_gauss(((a + b) / 2) ** 2, window_px) / np.maximum(n, 1e-14), _sure(n, base))
+        # at the picture's border one half of the lens sees nothing to compare with:
+        # there the other pair decides
+        c, d = (_gauss(mirror(sum(q[k][1] for k in ks)), 2.0) for ks in (one, two))
+        both = _smooth(np.minimum(c, d) / np.maximum(np.maximum(c, d), 1e-3), BOTH)
+        trust, sees = trust * (1 - both * (1 - t)), np.maximum(sees, both)
+    trust = trust * sees
     # near focus 0 the samples pile up on the lens centres: both halves then agree on
     # the same aliasing, so the evenness of the coverage has the last word
-    cover = sum(k[1] for k in q)
+    cover = mirror(sum(k[1] for k in q))
     mean = np.maximum(_gauss(cover, 4.0), 1e-3)
-    uneven = np.sqrt(_gauss((cover / mean - 1) ** 2, 4.0))
+    level_c = cover / np.maximum(_thinning(cover), 0.1)     # fewer towards the border isn't uneven
+    uneven = np.sqrt(_gauss((level_c / np.maximum(_gauss(level_c, 4.0), 1e-3) - 1) ** 2, 4.0))
     # blown-out samples only say "at least this bright": leave those areas as they are
-    lost = _gauss(sum(k[2] for k in q), 1.5) / np.maximum(_gauss(cover, 1.5), 1e-3)
-    even = _gauss(1 - _smooth(uneven, EVEN), 2.0) * (1 - _smooth(lost, (0.02, 0.25)))
+    lost = _gauss(mirror(sum(k[2] for k in q)), 1.5) / np.maximum(_gauss(cover, 1.5), 1e-3)
+    limit = EVEN
+    if np.ndim(slope) and grainy < 1:
+        near = (1 - grainy) * np.pad(np.clip(enlarge(_smooth(slope, NEAR).astype(np.float32), up), 0, 1),
+                                     _PAD, mode="edge")
+        limit = [a + near * (b - a) for a, b in zip(EVEN, EVEN_NEAR)]
+    even = _gauss(1 - _smooth(uneven, limit), 2.0) * (1 - _smooth(lost, (0.02, 0.25)))
+    within = 1.0
     if np.ndim(slope):
+        beyond = np.clip(enlarge(_smooth(np.maximum(ends[0] - slope, slope - ends[1]), (-BEYOND[0], -BEYOND[1])).astype(np.float32), up), 0, 1)
         even = even * np.pad(_steady(slope, up), _PAD, mode="edge")
-    trust = _gauss(trust, 1.0) * even
+        within = np.pad(1 - beyond, _PAD, mode="edge")     # not part of `even`: clean() never saw that
+    trust = _gauss(trust, 1.0) * even * within
+    ease = 1 - (1 - DIM) * grainy
     # wide enough to flatten the 3 px mesh
     soft = [[_gauss(m, 1.7) for m in k[:2]] for k in q]
 
     def smooth(ks):
-        return sum(soft[k][0] for k in ks) / np.maximum(sum(soft[k][1] for k in ks), 1e-3)
+        return mirror(sum(soft[k][0] for k in ks) / np.maximum(sum(soft[k][1] for k in ks), 1e-3))
     calm = smooth(range(4))
     noise = np.minimum(*(_noise(_gauss((smooth(one) - smooth(two)) ** 2 / 4, 3.0), calm)
                          for one, two in (((0, 1), (2, 3)), ((0, 2), (1, 3)))))
-    crop = (slice(_PAD, -_PAD),) * 2
     big = np.maximum(enlarge(plain, up), 0)
     bl = np.maximum(big.mean(-1), 1e-5)
     # only fine detail is new: broad brightness stays that of the 1x picture
     ref = np.pad(bl, _PAD, mode="edge")
     level = np.clip(_gauss(ref, LEVEL_PX) / np.maximum(_gauss(calm, LEVEL_PX), 1e-5), 0.5, 2)
     calm, base = calm * level, base * level
-    calm = _calmer(ref * (1 - even) + calm * even, noise)              # uneven or blown out: 1x
+    usable = even * within
+    calm = _calmer(ref * (1 - usable) + calm * usable, noise)              # uneven or blown out: 1x
     Y = calm + trust * (_unblur(base, blur * up, strength) - calm)
     seen = sum(k[1] for k in q)[crop] > 1e-2
 
     def bright(Yv):
         return np.where(seen, np.clip(Yv[crop], 0.2 * bl, 4 * bl), bl)
     Y = bright(Y)
-    out = (_colour(big, bl, Y, noise[crop]) * Y[..., None]).astype(np.float32)
+    if learned and up == UP and _refine.available():
+        # it never saw blown-out samples, and focus 0 has no extra detail: leave those
+        where = (1 - _smooth(lost, (0.02, 0.25))[crop]) * (1 - _smooth(np.median(uneven), EVEN))
+        if not np.ndim(slope):                     # one focus: what is blurred stays smooth
+            where = where * _smooth(_gauss(trust[crop], 5.0), (0.1, 0.5))
+        else:       # hardly any detail confirmed (grainy photos, close-ups): it frays edges there
+            where = where * _smooth(float(trust[crop].mean()), CONFIRMED) * (1 - beyond)
+            # it learned within the usual range only
+            where = where * (1 - np.clip(enlarge(_smooth(np.abs(slope), LEARNED_TO).astype(np.float32), up), 0, 1))
+        where = where * ease
+        if where.max() > 0.01:
+            Y = _learned(Y, where, bl, trust, even, noise, cover / mean, crop, base, calm,
+                         [level * merge([k]) for k in range(4)])
+    out = _even_colour(_colour(big, bl, Y, noise[crop]) * Y[..., None], up)
+    out = np.maximum(out, 0).astype(np.float32)
+    if learned and up == UP and grainy > 0 and _refine.available("dimlight"):
+        new = _low_light(out, bl, trust[crop], even[crop], noise[crop], (cover / mean)[crop], base[crop],
+                         calm[crop], [level[crop] * merge([k])[crop] for k in range(4)])
+        out = np.maximum(out + grainy * (new - out), 0).astype(np.float32)
     if parts:
-        return (out, trust[crop], (big * (bright(base) / bl)[..., None]).astype(np.float32),
+        return (out, ease * trust[crop], (big * (bright(base) / bl)[..., None]).astype(np.float32),
                 float(np.median(uneven)))
     return out
 
 
-def finish(img, trust, amount=0.8, radius=1.5):
-    """Crisp up a developed picture, only where the detail is trusted."""
+def finish(img, trust, amount=1.0, broad=1.0):
+    """Crisp up a developed picture. The finest detail only where it is trusted; detail
+    some 5 px wide everywhere, as it is real there too, only faint: next to Lytro
+    Desktop's pictures of 39 photos it was there, at about 3/4 of the strength.
+    broad: 0..1, less of that for a picture that is mostly noise."""
     y = img.mean(-1)
-    return np.clip(img + (amount * trust * (y - _gauss(y, radius)))[..., None], 0, 1)
+    more = FINE * trust * (y - _gauss(y, 1.5)) + BROAD * broad * (y - _gauss(y, 5.0))
+    return np.clip(img + (amount * (more + broad * _leaves(img, y, trust)))[..., None], 0, 1)
+
+
+def _leaves(img, y, trust):
+    """More contrast for leaves and grass, flat next to Lytro Desktop's: where it's green
+    and uneven, not along strong edges. Everywhere, it made faces harsh."""
+    green = _gauss(img[..., 1] - np.maximum(img[..., 0], img[..., 2]), 6.0) / np.maximum(_gauss(y, 6.0), 0.02)
+    green = _smooth(green, (0.0, 0.08))
+    if green.max() <= 0:
+        return 0.0
+    d = _gauss(y, 1.0) - _gauss(y, 8.0)
+    uneven = np.sqrt(np.maximum(_gauss(d * d, 10.0), 0))
+    where = green * _smooth(uneven, (0.012, 0.03)) * (1 - _smooth(uneven, (0.09, 0.15))) * _gauss(trust, 6.0)
+    return LEAVES * where * np.clip(np.minimum(y, 1 - y) / 0.15, 0, 1) * d / np.sqrt(1 + (d / 0.12) ** 2)
 
 
 def enlarge(img, up):

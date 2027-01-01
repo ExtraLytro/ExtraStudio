@@ -65,6 +65,8 @@ a = Analysis(
            (os.path.join(ROOT, "extralytro", "third_party", "LICENSE-BasicLFSR.txt"),
             "extralytro/third_party"),
            (os.path.join(ROOT, "extralytro", "ai_packages.json"), "extralytro"),
+           (os.path.join(ROOT, "extralytro", "refine.npz"), "extralytro"),
+           (os.path.join(ROOT, "extralytro", "dimlight.npz"), "extralytro"),
            (os.path.join(ROOT, "extralytro", "lua"), "extralytro/lua"),
            *copy_metadata("numpy"), *copy_metadata("pillow")],
     hiddenimports=["usb.backend.libusb1", "libusb_package", *stdlib_modules(),

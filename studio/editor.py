@@ -19,10 +19,10 @@ from .workers import run_task
 #   "ai"    AI light-field super-resolution (DistgSSR) — real views, keeps refocus
 #   "sensor" from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
-    ("AI light field 2x  (recommended)", "ai", 2, None),
-    ("AI light field 2x + Swin2SR 2x  (big prints)", "ai", 2, "Swin2SR 2x (faithful)"),
-    ("AI light field 4x  (more detail, more grain)", "ai", 4, None),
-    ("Light field 3x  (no AI)", "sensor", engine.HQ, None),
+    ("Light field 3x  (recommended)", "sensor", engine.HQ, None),
+    ("Light field 3x + Swin2SR 2x  (big prints)", "sensor", engine.HQ, "Swin2SR 2x (faithful)"),
+    ("AI light field 2x  (from the small views)", "ai", 2, None),
+    ("AI light field 4x  (from the small views)", "ai", 4, None),
     ("Native", "sensor", 1, None),
 ]
 
@@ -189,7 +189,7 @@ class Editor(QWidget):
         for b in (b_reset, self.b_cam_focus, self.b_aif, self.b_hq):
             f.addRow(b)
         self.cmb_enhance = QComboBox()
-        self.cmb_enhance.addItems(["Off (native resolution)", "AI 2x  (recommended)",
+        self.cmb_enhance.addItems(["Off (native resolution)", "AI 2x",
                                    "AI 4x  (more grain)"])
         self.cmb_enhance.activated.connect(self.set_enhance)
         self.cmb_enhance.setToolTip("Super-resolves every view of the light field with a "
@@ -294,9 +294,6 @@ class Editor(QWidget):
         self.cmb_size = QComboBox()
         for label, *_ in UPSCALE_CHOICES:
             self.cmb_size.addItem(label)
-        from extralytro import superres
-        if not superres.available():
-            self.cmb_size.setCurrentIndex(3)
         self.cmb_fmt = QComboBox()
         self.cmb_fmt.addItems(list(exports.IMAGE_FORMATS))
         b = QPushButton("Export picture…")

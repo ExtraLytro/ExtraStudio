@@ -34,6 +34,15 @@ def test_color_linearize_black_white():
     assert abs(lin[1, 0] - 0.5) < 0.01
 
 
+def test_dark_parts_are_not_brightened_by_noise():
+    """Noise below black counts as much as noise above it: averages stay true."""
+    rng = np.random.default_rng(0)
+    true = 5.0                                                   # levels above black, noise 18
+    bayer = np.round(168 + true + rng.normal(0, 18, (400, 400)))
+    rgb = decode.demosaic(color.linearize(bayer, _CC), "bggr", normalize=False) * (4095 - 168)
+    assert np.abs(rgb.mean((0, 1)) - true).max() < 0.4, rgb.mean((0, 1))
+
+
 def test_color_denoise_chroma_preserves_luma():
     rng = np.random.default_rng(5)
     img = np.clip(0.5 + rng.normal(0, 0.05, (24, 24, 3)), 0, 1).astype(np.float32)

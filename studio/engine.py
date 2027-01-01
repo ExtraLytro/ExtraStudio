@@ -20,13 +20,14 @@ Everything here is numpy only; heavy steps run in worker threads in the UI.
 from __future__ import annotations
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
 
 from extralytro import pipeline, decode, depth as lfdepth
 from extralytro import color as _color
-from extralytro import direct, look
+from extralytro import direct, lfp_meta, look
 
 HQ = direct.UP              # size of the high-quality render, output pixels per lenslet
 
@@ -196,6 +197,78 @@ def fuse_focal_stack(frames, k_lo=2.0, k_hi=8.0, fill_k=15, smooth_k=5, pre=3):
            + np.take_along_axis(frames, ex(hi), 0)[0] * t)
     return out.astype(np.float32), idx, w
 
+
+def focus_map(R, slopes, reach=2.3, weak=0.6, strong=4.0, cap=12.0, progress=None):
+    """Which focus makes the views (S,S,H,W,3) agree, per pixel: (slope, confidence 0..1).
+
+    Sharpness in a focal stack is fooled by strong edges: out of focus, a bright sky
+    or lamp spreads a sharp-rimmed halo over its surroundings, which then get a wrong
+    focus and come out smeared. Views only agree at the right focus. Weak spots
+    follow their neighbours: a focus step of one costs `weak`, any jump `strong`
+    (semi-global matching, Hirschmuller 2008), in units of the noise."""
+    S, c, n = R.shape[0], (R.shape[0] - 1) / 2.0, len(slopes)
+    views = []
+    for a in range(S):
+        for b in range(S):
+            if np.hypot(a - c, b - c) <= reach:
+                g = np.sqrt(np.maximum(R[a, b].mean(-1), 0) + 1e-3)      # even noise
+                views.append((a - c, b - c, g))
+
+    def spread(s):
+        one = two = 0
+        for da, db, g in views:
+            v = _box(shift_even(g, s * da, s * db), 3)
+            v = v - _box(v, 15)                          # vignetting is no disagreement
+            one, two = one + v, two + v * v
+        k = len(views)
+        return _box(two / k - (one / k) ** 2, 5)
+    V = []
+    with ThreadPoolExecutor(4) as pool:
+        for v in pool.map(spread, slopes):
+            V.append(v)
+            if progress:
+                progress(0.9 * len(V) / n)
+    V = np.stack(V).astype(np.float32)
+    low = V.min(0)
+    noise = max(float(np.quantile(low, 0.25)), 1e-9)
+    conf = np.clip((np.median(V, 0) - low) / noise / 6, 0, 1)
+    cost = np.minimum((V - low) / noise, cap)
+    total = np.zeros_like(cost)
+    for axis in (1, 2):
+        for way in (1, -1):
+            at = np.moveaxis(cost, axis, 0)[::way]
+            out = np.empty_like(at)
+            out[0] = at[0]
+            for i in range(1, len(at)):
+                p = out[i - 1]
+                least = p.min(0, keepdims=True)
+                best = np.minimum(p, least + strong)
+                best[:-1] = np.minimum(best[:-1], p[1:] + weak)
+                best[1:] = np.minimum(best[1:], p[:-1] + weak)
+                out[i] = at[i] + best - least
+            total += np.moveaxis(out[::way], 0, axis)
+    k = total.argmin(0)
+    # beyond the range at one end, specks jump to the other end: put them back
+    near, far = k >= n - 1, k <= 0
+    for specks, rest, end in ((near, far, 0), (far, near, n - 1)):
+        k = np.where(specks & (_blur(rest.astype(np.float32), 21) > 0.5), end, k)
+    i = np.clip(k, 1, n - 2)
+    a, b, d = (np.take_along_axis(total, (i + o)[None], 0)[0] for o in (-1, 0, 1))
+    den = a - 2 * b + d
+    off = np.where((k == i) & (den > 1e-6), 0.5 * (a - d) / np.maximum(den, 1e-6), 0)
+    idx = (k + np.clip(off, -0.5, 0.5)).astype(np.float32)
+    # blank walls: take the focus of what is certain nearby
+    est, w = idx, (conf ** 2).astype(np.float32)
+    for size in (61, 31, 15):
+        bw = _blur(w, size)
+        est = np.where(bw > 0.02, _blur(idx * w, size) / np.maximum(bw, 1e-6), est)
+    t = _smoothstep(np.clip(conf / 0.4, 0, 1))
+    idx = _blur(t * idx + (1 - t) * est, 3, 1)
+    if progress:
+        progress(1.0)
+    return np.interp(idx, np.arange(n), slopes).astype(np.float32), conf.astype(np.float32)
+
+
 # ---------------------------------------------------------------------------
 # edits (non-destructive develop settings)
 
@@ -278,9 +351,9 @@ def apply_edits_linear(rgb_lin, e: Edits):
     return out
 
 
-def apply_edits_display(rgb, e: Edits, seed=0, trust=None):
+def apply_edits_display(rgb, e: Edits, seed=0, trust=None, broad=1.0):
     """Edits in display (gamma) space. rgb float [0,1] (H,W,3). `trust`: for a
-    high-quality render, where its detail is real (0..1); only that is sharpened."""
+    high-quality render, where its detail is real (0..1). `broad`: see direct.finish()."""
     x = np.clip(rgb, 0, 1).astype(np.float32)
     luma = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     if e.highlights or e.shadows:
@@ -308,13 +381,15 @@ def apply_edits_display(rgb, e: Edits, seed=0, trust=None):
         y = x @ np.array([0.299, 0.587, 0.114], np.float32)
         chroma = x - y[..., None]
         cb = _box(_box(chroma, 5), 5)
-        chroma = chroma * (1 - min(1.0, 1.4 * k)) + cb * min(1.0, 1.4 * k)
+        mix = min(1.0, (1.4 if trust is None else 0.6) * k)     # the 3x render is clean already
+        chroma = chroma * (1 - mix) + cb * mix
         # luma only lightly: at ~330 px every pixel of real detail matters
         yb = _box(y, 3)
-        y = y * (1 - 0.25 * k) + yb * (0.25 * k)
+        soft = 0.25 * k * (1 if trust is None else 1 - trust)
+        y = y * (1 - soft) + yb * soft
         x = np.clip(y[..., None] + chroma, 0, 1)
     if e.sharpen > 0 and trust is not None:
-        x = direct.finish(x, trust, 0.8 * e.sharpen / 50.0)
+        x = direct.finish(x, trust, e.sharpen / 50.0, broad)
     elif e.sharpen > 0:
         # unsharp mask on luma, radius ~5 px (the research repo's "enhanced still"
         # look); luma-only so it doesn't bring the colour speckle back
@@ -368,6 +443,8 @@ class View:
 
 
 SLOPE_RANGE = (-1.5, 1.5)
+FAR = -4.0                     # all-in-focus looks this far out when things lie beyond SLOPE_RANGE
+FAR_SHARE = 0.01               # of the picture, clearly stuck at its far end
 VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
 
@@ -375,8 +452,10 @@ class LightField:
     """A decoded capture ready for interactive rendering."""
 
     slope_range = SLOPE_RANGE      # refocus range (wider for a focus-bracket merge)
+    map_range = SLOPE_RANGE        # what the all-in-focus map was searched in
 
     source = None                  # (raw, txt) paths, for the high-quality render
+    _gain = None                   # sensor_gain, once read
 
     def __init__(self, cap, rect_up=1, views_cache=None, despeckled=False):
         """`views_cache`: a .npz to keep the rectified views in (they depend only
@@ -414,6 +493,7 @@ class LightField:
         self.enhanced_scale = 1
         self._samples = None       # sensor samples for the high-quality render
         self._wb = None            # white balance worked out from the photo
+        self._pale = None          # and how far to pull its shadows down
 
     # -- setup ---------------------------------------------------------
     @property
@@ -470,11 +550,11 @@ class LightField:
                 R[a, b] = _normalize(acc, ws)
         # per-view devignetting: match each view's brightness to the centre
         ca, cb = int(round(self.c)), int(round(self.c))
-        ref = np.median(R[ca, cb]) + 1e-6
+        ref = max(float(np.median(R[ca, cb])), 1e-6)
         self.gain = np.ones((S, S), np.float32)
         for a in range(S):
             for b in range(S):
-                m = np.median(R[a, b]) + 1e-6
+                m = max(float(np.median(R[a, b])), 1e-6)
                 self.gain[a, b] = np.clip(ref / m, 0.5, 4.0)
                 R[a, b] *= self.gain[a, b]
         self.R = R
@@ -520,7 +600,7 @@ class LightField:
     def samples(self):
         """This photo's sensor pixels, ready for extralytro.direct (kept: ~5 s to make)."""
         if self._samples is None and self.source:
-            frame = pipeline.sensor_frame(*self.source)
+            frame = pipeline.sensor_frame(*self.source, grid=self.cap.grid)
             self._samples = direct.collect(frame, self.cap.grid, self.cap.calib.bayer, hdr=self.cap.hdr)
         return self._samples
 
@@ -533,7 +613,8 @@ class LightField:
         s = s and direct.stop_down(s, view.aperture, view.u, view.v)
         if s is None:
             return None
-        out, trust, *_ = direct.render(s, slope, direct.align(plain), parts=True)
+        out, trust, *_ = direct.render(s, direct.off_zero(slope), direct.align(plain), parts=True,
+                                      ends=self.map_range)
         if progress:
             progress(1.0)
         return out, trust
@@ -553,8 +634,28 @@ class LightField:
     def wb(self):
         """White balance worked out from the photo (extralytro.look)."""
         if self._wb is None:
-            self._wb = look.white_balance(self.render_linear(View()), self.cap.color)
+            self._wb = look.white_balance(self.render_linear(View()), self.cap.color, self.sensor_gain or look.GAIN_MAX)
         return self._wb
+
+    @property
+    def sensor_gain(self):
+        """The sensor's analog gain for this photo; 0 if unknown or merged."""
+        if self._gain is None:
+            try:
+                info = lfp_meta.capture_info(self.source[1]) if self._is_one_photo() and self.white is None else {}
+                self._gain = float(info.get("analog_gain") or 0)
+            except Exception:          # noqa: BLE001
+                self._gain = 0.0
+        return self._gain
+
+    @property
+    def pale(self):
+        """How far to pull the shadows down, 0 for most photos (extralytro.look)."""
+        if self._pale is None:
+            merged = self.white is not None or self.cap.color is None
+            self._pale = 0.0 if merged else look.paleness(
+                self.render_linear(View()), self.cap.color, self.exposure, self.wb)
+        return self._pale
 
     def develop(self, lin, edits: Edits | None = None, seed=0, trust=None):
         """Linear render -> display-ready float sRGB [0,1] with edits applied."""
@@ -562,7 +663,8 @@ class LightField:
         lin = apply_edits_linear(lin, e)
         if self.cap.color is not None:
             out = look.develop(lin, self.cap.color, self.exposure, e.look / 100.0,
-                               self.wb if e.auto_wb else None, self.white)
+                               self.wb if e.auto_wb else None, self.white, full=2.0 ** e.exposure,
+                               pale=self.pale, gain=self.sensor_gain)
         else:
             out = np.clip(lin * self.exposure, 0, 1) ** (1 / 2.2)
         return self._finish_display(out, e, seed, trust)
@@ -570,7 +672,10 @@ class LightField:
     def _finish_display(self, out, e, seed=0, trust=None):
         if e.match_jpg and self.ref is not None:
             out = _color.match_reference(out, _resize_ref(self.ref, out.shape))
-        return apply_edits_display(out, e, seed=seed, trust=trust)
+        # brightened by more than 2 stops, what broad sharpening finds is mostly noise
+        push = np.log2(max(look.exposed(self.exposure, e.look / 100.0), 1e-6))
+        return apply_edits_display(out, e, seed=seed, trust=trust,
+                                   broad=1 - _smoothstep(float(np.clip((push - 2) / 1.2, 0, 1))))
 
     def render(self, view: View, edits: Edits | None = None, hq=False, up=HQ,
                progress=None):
@@ -662,8 +767,8 @@ class LightField:
             return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
         return float(slopes[k])
 
-    def focal_stack(self, n=12, aperture=99.0, progress=None):
-        slopes = np.linspace(*self.slope_range, n)
+    def focal_stack(self, n=12, aperture=99.0, progress=None, span=None):
+        slopes = np.linspace(*(span or self.slope_range), n)
         frames = []
         for i, s in enumerate(slopes):
             frames.append(self.render_linear(View(slope=float(s), aperture=aperture)))
@@ -673,19 +778,40 @@ class LightField:
         return self.stack
 
     def all_in_focus_linear(self, n=17, progress=None):
-        lo, hi = self.slope_range        # same density over a wider range
+        single = getattr(self, "members", None) is None
+        part = (lambda a, b: (lambda p: progress(a + (b - a) * p)) if progress else None)
+        if single:
+            slope, conf = self._focus_map(part(0, 0.6))
+            self.dff = (slope, 1.0 + conf)
+        lo, hi = self.map_range if single else self.slope_range       # same density over a wider range
         n = max(n, int(round(n * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))))
-        slopes, frames = self.focal_stack(n, progress=progress)
+        slopes, frames = self.focal_stack(n, progress=part(0.6 if single else 0, 1), span=(lo, hi))
+        if single:
+            at = np.interp(slope, slopes, np.arange(n))
+            k = np.clip(at.astype(int), 0, n - 2)[None, ..., None]
+            t = (at[..., None] - k[0]).astype(np.float32)
+            return (np.take_along_axis(frames, k, 0)[0] * (1 - t)
+                    + np.take_along_axis(frames, k + 1, 0)[0] * t)
         out, idx, w = fuse_focal_stack(frames)
         # dff confidence keeps the old "ratio" form: depth_map uses clip(c - 1, 0, 1)
         self.dff = (np.interp(idx, np.arange(len(slopes)), slopes).astype(np.float32), 1.0 + w)
         return out
 
+    def _focus_map(self, progress=None):
+        lo, hi = self.map_range = self.slope_range
+        slope, conf = focus_map(self.R, np.linspace(lo, hi, 25), progress=progress)
+        # behind a close-up, things can lie far beyond the range. Rare, so only then look there
+        if lo > FAR and np.mean((slope < lo + 0.05) & (conf > 0.3)) > FAR_SHARE:
+            self.map_range = (FAR, hi)
+            n = int(round(24 * (hi - FAR) / (hi - lo))) + 1
+            slope, conf = focus_map(self.R, np.linspace(FAR, hi, n), progress=progress)
+        return slope, conf
+
     def depth_map(self, mono="auto", progress=None, force=False):
         """Relative depth (larger = nearer), plus confidence, from the light field.
 
-        Uses depth-from-focus over a focal stack (robust on the F01's small
-        baseline) blended with sub-pixel angular disparity where it is
+        One photo: where its views agree (focus_map). A focus merge: depth from
+        focus over its focal stack, and sub-pixel angular disparity where that is
         confident. If `mono` is a DepthAnything-like predictor it is fused onto
         the light field's scale for a dense, sharp map.
         """
@@ -695,13 +821,14 @@ class LightField:
             mono = _auto_mono()
         aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
         dff, dconf = self.dff
-        disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17) * self.px)
-        disp = disp / self.px
+        c = np.clip(dconf - 1, 0, 1)
+        d_lf = dff           # a nearer point comes into focus at a higher slope (== -disparity)
+        if getattr(self, "members", None) is not None:       # focus merge: sharpness only so far
+            disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17) * self.px)
+            d_lf = np.where(conf > 0.35, -disp / self.px, d_lf)
+            c = np.clip(np.maximum(conf, c), 0, 1)
         if progress:
             progress(0.85)
-        # slope that focuses a point == -disparity; express both as "nearness"
-        d_lf = np.where(conf > 0.35, disp, -dff)
-        c = np.clip(np.maximum(conf, np.clip(dconf - 1, 0, 1)), 0, 1)
         # confidence-weighted fill: weak pixels take depth from reliable neighbours
         w = np.where(c > 0.3, c, 0.0) ** 2
         num, den = d_lf * w, w.copy()
@@ -763,6 +890,17 @@ class EnhancedLightField(LightField):
         self.enhanced_scale = scale
         self.base = base
 
+    def _focus_map(self, progress=None):
+        """The photo's own: upscaling adds pixels, not knowledge of depth."""
+        if getattr(self.base, "dff", None) is None:
+            slope, conf = self.base._focus_map(progress)
+        else:
+            slope, conf = self.base.dff[0], self.base.dff[1] - 1
+        self.map_range = self.base.map_range
+        from PIL import Image
+        return tuple(np.asarray(Image.fromarray(m).resize((self.W, self.H), Image.BILINEAR))
+                     for m in (slope, conf.astype(np.float32)))
+
     def render_hq(self, view, up=HQ, progress=None):
         from .upscale import lanczos
         img = self.render_linear(view)
@@ -777,7 +915,8 @@ class EnhancedLightField(LightField):
             back = np.linalg.inv(np.asarray(cc.ccm, np.float64).reshape(3, 3)).T / np.asarray(cc.wb)
             sensor = (x ** (1 / cc.gamma)) @ back.astype(np.float32) / self.base.exposure
             return self._finish_display(look.develop(apply_edits_linear(sensor, e), cc, self.base.exposure,
-                                                     e.look / 100.0, self.base.wb if e.auto_wb else None), e, seed)
+                                                     e.look / 100.0, self.base.wb if e.auto_wb else None,
+                                                     pale=self.base.pale, gain=self.base.sensor_gain), e, seed)
         if e.exposure:
             x = np.clip(x * (2.0 ** (e.exposure / 2.2)), 0, 1)     # gamma-space gain
         t, g = e.temperature / 100.0, e.tint / 100.0

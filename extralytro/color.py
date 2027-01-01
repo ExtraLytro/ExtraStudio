@@ -15,9 +15,11 @@ import numpy as np
 
 
 def linearize(bayer: np.ndarray, cc) -> np.ndarray:
-    """Black-subtract and normalise a raw Bayer frame to ~[0,1] (pre-demosaic)."""
-    return np.clip((bayer.astype(np.float32) - cc.black) / (cc.white - cc.black),
-                   0, None)
+    """Black-subtract and normalise a raw Bayer frame to ~[0,1] (pre-demosaic).
+
+    Noise puts dark pixels below 0 as often as above. They stay there: cut off, the
+    averages made from them later come out too bright, a grey haze over dim photos."""
+    return (bayer.astype(np.float32) - cc.black) / (cc.white - cc.black)
 
 
 def neutralize_clipped(rgb: np.ndarray, wb, lo: float = 0.9, hi: float = 1.0) -> np.ndarray:

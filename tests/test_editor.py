@@ -59,6 +59,14 @@ def _close(a, b):
     return a.shape == b.shape and np.abs(a - b).max() <= 1
 
 
+def test_the_best_picture_is_the_default_size():
+    """The 3x render from the sensor beat the AI ones on 8 of 8 photos."""
+    ed = _editor()
+    assert editor.UPSCALE_CHOICES[ed.cmb_size.currentIndex()][1:] == ("sensor", HQ, None)
+    big = next(c for c in editor.UPSCALE_CHOICES if "big prints" in c[0])
+    assert big[1:3] == ("sensor", HQ) and big[3]
+
+
 def test_export_keeps_all_in_focus():
     ed = _editor()
     plain = _export(ed, 1)

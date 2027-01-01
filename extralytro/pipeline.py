@@ -14,7 +14,7 @@ import os
 
 import numpy as np
 
-from . import rawfmt, decode, lfp_meta, calib_refine, hotpixel, darkframe
+from . import rawfmt, decode, lfp_meta, calib_refine, hotpixel, darkframe, linenoise
 from . import color as _color
 
 # Bump when decoding changes what a capture decodes to, so cached light fields
@@ -22,7 +22,10 @@ from . import color as _color
 # 3: clipped highlights neutralised before slicing (no magenta lamps/windows).
 # 4: factory hot pixels repaired (extralytro.hotpixel) when the camera's map is known.
 # 5: lenslet pitch magnified by the exit-pupil projection (lfp_meta pupil_mag).
-DECODE_VERSION = 5
+# 6: a dim photo keeps its scale when its hot pixels are repaired (was up to 5x too bright).
+# 7: values below black are kept until after averaging (no grey haze over dim photos);
+#    row and column noise taken out of dim photos (linenoise).
+DECODE_VERSION = 7
 
 
 def find_txt(raw_path: str):
@@ -113,7 +116,8 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
         if master == "auto":
             master = auto_master(txt_path)
         bayer, dark_info = darkframe.prepare(bayer, cc.black if cc is not None else 168.0,
-                                             hot_pixels, dark, order, master)
+                                             hot_pixels, dark, order, master,
+                                             typical=_full_gain(txt_path))
 
     grid = calib.to_gridspec(samples=samples)
     fixed = hdr_grid(raw_path) if hdr else None
@@ -128,8 +132,9 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
     if hdr:
         rgb = decode.demosaic(lin, calib.bayer, normalize=False)
     elif cc is not None:
-        # every real frame reaches raw 4095 somewhere, so 1.0 here is saturation
-        rgb = decode.demosaic(_color.linearize(bayer, cc), calib.bayer)
+        # 1.0 is saturation already. Don't scale by the brightest pixel: in a dim photo
+        # that was a hot one, now repaired
+        rgb = decode.demosaic(_quiet(_color.linearize(bayer, cc), grid, txt_path), calib.bayer, normalize=False)
         rgb = _color.neutralize_clipped(rgb, cc.wb)
     else:
         rgb = decode.demosaic(bayer, calib.bayer)
@@ -141,9 +146,23 @@ def load_light_field(raw_path, txt_path=None, samples=9, refine=True,
                    hot=0 if hdr or hot_pixels is None else len(hot_pixels), dark=dark_info)
 
 
-def sensor_frame(raw_path, txt_path=None, order="msb"):
+def _full_gain(txt_path):
+    """Whether the sensor ran at (nearly) its highest gain, as it does in dim light."""
+    try:
+        return (lfp_meta.capture_info(txt_path).get("analog_gain") or 0) >= linenoise.MIN_GAIN
+    except Exception:          # noqa: BLE001
+        return False
+
+
+def _quiet(frame, grid, txt_path):
+    """Without the sensor's row and column noise, for photos at full gain."""
+    return linenoise.remove(frame, grid) if _full_gain(txt_path) else frame
+
+
+def sensor_frame(raw_path, txt_path=None, order="msb", grid=None):
     """The linear Bayer frame load_light_field() decodes (black removed, hot pixels and
-    dark frame dealt with, 1.0 = saturation), before demosaicing."""
+    dark frame dealt with, 1.0 = saturation), before demosaicing. `grid`: the decoded
+    capture's, needed to take out row and column noise."""
     if is_hdr(raw_path):
         return np.load(raw_path).astype(np.float32)
     txt_path = txt_path or find_txt(raw_path)
@@ -153,8 +172,10 @@ def sensor_frame(raw_path, txt_path=None, order="msb"):
         bayer = rawfmt.unpack12(f.read(n * 3 // 2), order=order)[:n]
     bayer = bayer.reshape(rawfmt.HEIGHT, rawfmt.WIDTH).astype(np.float32)
     bayer, _ = darkframe.prepare(bayer, cc.black, auto_hot_pixels(txt_path),
-                                 darkframe.path_for(raw_path), order, auto_master(txt_path))
-    return _color.linearize(bayer, cc)
+                                 darkframe.path_for(raw_path), order, auto_master(txt_path),
+                                 typical=_full_gain(txt_path))
+    frame = _color.linearize(bayer, cc)
+    return frame if grid is None else _quiet(frame, grid, txt_path)
 
 
 def auto_master(txt_path):

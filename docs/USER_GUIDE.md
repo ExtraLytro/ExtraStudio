@@ -15,7 +15,7 @@ at any time.
 
 - **The download** needs nothing else installed. It comes without AI, and can
   [add it for you](#adding-ai-to-the-download). Everything else works without it,
-  including the "Light field 3x (no AI)" upscale and depth maps.
+  including the "Light field 3x" upscale and depth maps.
 - **From source** installs AI during setup. It needs Python 3.12.
 
 ### The download
@@ -271,13 +271,17 @@ All edits are non-destructive and saved per photo.
 - **Click anything to focus on it**, focus slider, aperture (depth of field),
   viewpoint shift (perspective), all-in-focus. Colour adjustments and picture exports
   keep the all-in-focus look; clicking the photo or moving a focus slider leaves it.
+  Behind a close-up, all-in-focus can reach further back than the focus slider does.
 - AI light-field upscaling (x2/x4), with refocus still working afterwards. In the
   download, [add the AI parts](#adding-ai-to-the-download) first.
 - Colours and contrast like Lytro Desktop's. **Automatic white balance** works out the
   colour of the light from the photo, because the camera's own setting often comes out
   yellow or green. **Lytro contrast** sets how strong the look is: turn it down if a dim room gets
-  too dark. The preset **Camera colours** switches both off. Photos you adjusted in an
-  earlier version keep the look you gave them.
+  too dark. The preset **Camera colours** switches both off. Photos you adjusted in a
+  version before 0.3 keep the look you gave them; those adjusted in 0.3.0-alpha.1 change a little in
+  brightness, colour, highlights and sharpness.
+- Where a colour was too bright for the sensor (a red shirt in the sun, the glow of a candle), it is
+  worked out from what is around it. That is an estimate; the preset **Camera colours** leaves it out.
 - Match the camera's own JPG colours with one checkbox.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
@@ -307,34 +311,32 @@ Each export keeps as much of the light field as the format allows.
 | Depth maps (16-bit PNG, float TIFF) | depth |
 | Focus sweep / 3D wiggle (GIF, MP4) | focus / parallax as motion |
 | Stereo pair + anaglyph | parallax |
-| Raw `.lfp` | everything (PlenoptiCam, MATLAB LF Toolbox) |
+| Raw `.lfp` | everything (Lytro Desktop 5, PlenoptiCam, MATLAB LF Toolbox) |
 | Light-field package (.zip) | everything: originals, all sub-aperture views, focal stack, depth, settings |
 
 ## Upscaling
 
-In the download, AI upscaling needs the [AI parts](#adding-ai-to-the-download). Without
-them, use "Light field 3x (no AI)".
+A first-generation Lytro photo has about 330×330 pixels per view. For exports, use the default,
+**Light field 3x**. It puts every sensor pixel where it really saw the scene and undoes the blur of
+the camera's tiny lenses. It keeps only detail that opposite sides of the main lens agree on, so noise
+isn't turned into detail. A small built-in network then sharpens what is in focus. It learned only from
+this camera's own sensor data, not from other pictures, and needs no AI install.
 
-The F01 resolves about 330×330 per view. The recommended method is
-**AI light-field super-resolution x2** (DistgSSR, from BasicLFSR). It upscales
-*every view of the light field* together, so refocus, viewpoint and depth keep
-working at 654×654. Turn it on per photo with **Edit → Focus → Upscale the light
-field**, or pick it in **Export → Size**. It takes about 20 seconds per photo on a
-Radeon RX 9070 XT and several minutes on the CPU, and the result is
-cached. x4 adds resolution but also grain.
+Pictures come out at about 990×990, though the real detail in them is lower: on test charts, about 430
+lines across the picture against about 250 in the normal view. The first picture of a photo takes
+roughly 20 seconds, later ones about 12. It also works with all-in-focus, where it helps the most. It
+adds little at the smallest aperture, or for very close subjects (the slider's near end). Dim photos get a
+clean-up of their own, but it can't undo blur from movement: use more light or a tripod where you can.
+Photos from an earlier version are decoded again the first time you open them, about 20 seconds each.
+**Preview in high quality (3x)** on the Focus tab shows it before you export.
 
-Other options:
-- "x2 + Swin2SR 2x": an extra image upscale, for big prints (~1300 px).
-- "Light field 3x (no AI)": puts every sensor pixel where it really saw the scene and undoes
-  the blur of the camera's tiny lenses. It keeps only detail that opposite sides of the
-  main lens agree on, so noise isn't turned into detail. It needs no AI install. Pictures come
-  out at about 990×990, though the real detail in them is lower: on test charts, about 430
-  lines across the picture against about 250 in the normal view. The first picture of a
-  photo takes roughly 15 seconds, later ones about 7. It also works with all-in-focus, where it helps
-  the most. It adds little in dim photos, at the smallest aperture, or for subjects at focus 0
-  (the slider's middle), where all views saw the same spots, or for very close subjects
-  (the slider's near end).
-  **Preview in high quality (3x)** on the Focus tab shows it before you export.
+Other sizes need the AI parts (in the download, see [Adding AI](#adding-ai-to-the-download)):
+- "Light field 3x + Swin2SR 2x": doubles the 3x picture for big prints (about 1960×1960).
+- "AI light field 2x / 4x" (DistgSSR, from BasicLFSR): upscales *every view of the light field*
+  together. Its strength is the live view: with **Edit → Focus → Upscale the light field**, refocus,
+  viewpoint and depth all work at 654×654. As a single picture it is softer than the 3x render, and
+  dark photos come out grainier. It takes about 20 seconds per photo on a Radeon RX 9070 XT, several
+  minutes on the CPU, and is cached.
 
 The models download on first use; see [From source](#from-source).
 
