@@ -24,6 +24,14 @@ First real-camera session. Everything below is verified on the device over Wi-Fi
   `.JPG` (~3.3 MB processed), `.TXT` (~13 KB JSON metadata), `.128`/`.133`/`.048`
   thumbnails, `.INF`, `.STK`.
 
+### Folder lists and battery (fw 1.0a208, 2027-01-01)
+- **LOAD 0x03** with a folder path returns its full list, exact names and sizes (over USB:
+  `C2 00 03`). Reply: u32 1, u32 n, then n records of u32 FAT attributes, u32 size, u32 offset of
+  the name, then the names. Empty when the folder can't be opened. The test camera has 190 files
+  on `C:`, among them 62 factory white images in `C:\T1CALIB`.
+- **`rfibat` prints two charges:** `Battery at V volts (N%)` is what the camera's screen shows;
+  `State of Charge: N%` is the gauge chip's, which still reads about 24% at the screen's 0%.
+
 ### Download protocol bug FIXED (also affects upstream lytroctrl)
 The `Read` command (0xC4/0x00) takes a **4-byte little-endian file offset at byte
 15 of the frame**. lytroctrl (and our first cut) sent none, so every read returned

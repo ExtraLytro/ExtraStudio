@@ -29,7 +29,7 @@ Part of the ExtraLytro project, alongside the [ExtraLytro](https://github.com/Ex
 **Get your photos back.** Plug the camera in with its USB cable (no driver, no
 admin rights) or connect over its Wi-Fi. ExtraStudio finds the photos, copies them
 to your PC and checks that every file arrived complete. One click backs up the whole
-camera, including the calibration files that are unique to your unit.
+camera, including all the calibration files that are unique to your unit.
 
 **Open your old Lytro library.** Photos you saved with Lytro Desktop years ago
 (`.lfp` files) open too, fully editable.

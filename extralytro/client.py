@@ -265,6 +265,25 @@ class LytroClient:
                     log.warning("download of %s dropped (%s); reconnecting to retry", cam_path, e)
                     self._reconnect()
 
+    def dir_list(self, cam_path: str) -> list:
+        """[(name, size, is_folder)] of a camera folder, from the camera's own list
+        (exact names, unlike the console's `dir`). Raises if it can't be read."""
+        with self._lock:
+            for attempt in range(2):                # like download_file
+                try:
+                    self._send(P.dir_list(cam_path))
+                    self._recv()
+                    data = self._read_stream()
+                    break
+                except (socket.timeout, ConnectionError, OSError) as e:
+                    if attempt:
+                        raise
+                    log.warning("listing %s dropped (%s); reconnecting to retry", cam_path, e)
+                    self._reconnect()
+        if not data:
+            raise IOError(f"the camera could not open {cam_path}")
+        return P.parse_dir_list(data)
+
     def _reconnect(self):
         """A new connection in place of a broken one (unlocked again if it was).
         Holds the lock, so the keep-alive waits instead of using the old socket."""

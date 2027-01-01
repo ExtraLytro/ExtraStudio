@@ -219,8 +219,10 @@ repair hot pixels. A progress bar shows how far along it is, and it's only done 
   the Wi-Fi link drops mid-download, it reconnects and retries.
 - **Back up everything**: all photos, every log and crash file, and the camera's
   internal system files. Those include this camera's own calibration (white
-  image, microlens calibration, hot pixels, device configs), kept under
-  `system\A`, `system\B` and `system\C` in the backup folder.
+  images, microlens calibration, hot pixels, device configs), about 1 GB, kept under
+  `system\A`, `system\B` and `system\C` in the backup folder. It tells you if
+  anything couldn't be read. Backups made with 0.3.0-alpha.1 or older miss most of
+  the calibration: back up again into the same folder to add it.
 - **Delete from camera**: only photos whose files are all in your library at the
   camera's sizes, with an identical `.TXT` (the photo's details).
 - **Read-only settings browser** for the camera's settings database, with secrets
@@ -341,6 +343,7 @@ The models download on first use; see [From source](#from-source).
 | Area | Verified? |
 |---|---|
 | Wi-Fi and USB: connect, unlock, list, download, backup | yes (fw 1.0a208) |
+| Backup of every file on the camera's system drives | partly: the full file list over USB; not yet over Wi-Fi |
 | Decode, colour, refocus, exports, AI x2 upscaling | yes, on real captures |
 | Delete on camera, battery, free space, clock sync, keep-awake | yes |
 | Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |

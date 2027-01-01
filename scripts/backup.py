@@ -1,5 +1,5 @@
 """Back up everything off the camera over Wi-Fi: all DCIM captures, every file in
-the I: root (logs, crash dumps), and the A:/B:/C: system files, which include
+the I: root (logs, crash dumps), and every file on the A:/B:/C: drives, including
 this camera's per-unit calibration. Resumable: files already saved are skipped.
 Same code as Studio's "Back up everything" (extralytro.camops.backup_all).
 
@@ -27,7 +27,10 @@ def main():
     def on_capture(i, n, cap, res):
         print(f"[{i}/{n}] {cap.key}: " + ", ".join(f"{e}:{s}" for e, (s, _) in res.items()))
 
+    system = []
+
     def on_system(i, n, path, status):
+        system.append(status)
         print(f"[sys {i}/{n}] {path:36} {status}")
 
     with LytroClient(host=args.address, keepalive=True) as cam:
@@ -41,6 +44,8 @@ def main():
         finally:
             camops.set_idle_timeout(cam, True)
     print(f"\n{len(caps)} captures, {total / 1e6:.1f} MB new, saved to {args.out}")
+    if system:
+        print(camops.system_summary(system))
 
 
 if __name__ == "__main__":

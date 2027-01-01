@@ -48,6 +48,14 @@ Verified over USB: all 41 calibration and config files match the research repo's
 as it's used (FSCK.LOG, LENSODOMETER, STATE, USER). The old LOAD_CALIBRATION
 `calibration.bin` request is disabled: it crashes and reboots the camera.
 
+**Backup was missing most of the calibration; fixed (2027-01-01).** The firmware's own
+list of names covers only 21 of the 190 files on the test camera's `C:`. Backups
+missed 61 of the 62 white images and the lens grid maps, about 1 GB. "Back up everything"
+now asks the camera for its folder lists (LOAD 0x03) and copies every file on A:, B: and C:.
+It says so when something couldn't be read. Checked over USB: 242 files listed in 0.8 s,
+and the 155 names and sizes in `C:\T1CALIB` were all right. Not tried over Wi-Fi on a
+real camera yet. Older backups need running again.
+
 **Safety list** synced with the research repo (2026-12-06): about 50 more
 commands are blocked or flagged, e.g. `rfical`, `lsccal`, `rfimcusetserno`,
 `gpioset`, `shmoo`, the erase commands, and `cmdex` / `!script`, which would run
@@ -428,10 +436,11 @@ ambiguous.
   metadata, so no lookup is needed. (Its y step is ~0.2 % larger than hex ×
   scale and doesn't match the photos; its convention is unclear.)
 - **Flat-fielding with the white image does NOT work** for these photos: its lenslet
-  discs fall off much faster than the photos' (only one white image is on the
-  camera, presumably for one zoom/focus), so dividing by it made the outer views
+  discs fall off much faster than the photos' (it is the one for zoom 100, focus
+  1224; the camera has 62), so dividing by it made the outer views
   ~2.2× brighter than the centre view instead of ~0.7×, doubled the colour spread
-  between views and washed out refocused images. Not used.
+  between views and washed out refocused images. Not used. White images for the right
+  zoom and focus were tested later and lost too (see "Flat field" below).
 - `T2CALIB\HOTPIXEL.RAW` is a dark frame (mean 216, ~15,000 pixels above 1000). Not
   used yet: at the ISOs in the library, sensor noise dominates.
 
@@ -458,6 +467,11 @@ Tested offline (fake camera + offscreen Camera tab); not yet seen on the camera.
 over 2 minutes showed +0.13 → +0.11 A (charging, tapering), 4.20 V, 29 → 31 °C.
 So this port does charge the awake camera; the guard matters for weaker ports
 and hubs.
+**Battery number fixed (2027-01-01).** `rfibat` prints two charges and Studio used the
+gauge chip's. The camera's screen shows a scaled one that reaches 0% with about 24% left by the
+gauge, so the 15% guard only acted once the camera was past its own 0%. The label, the
+guard and the time-lapse stop now use the screen's number. This may be part of why the camera
+was found flat; not proven.
 
 Planned features, in order:
 1. ~~Manual exposure / ISO / EV controls next to "Take a picture" in the Camera tab.~~ Done (above).
@@ -810,7 +824,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" above). |
 | 7. Map the settings DB | **Read-only browser done** (see Nice to have); meanings are filled in for all 42 keys on the F01 |
-| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: blocked on a matching white image** (see "Flat field" below). |
+| 8. Dark-frame / flat-field pipeline into decode and SR | **Dark frames done** for single pictures and exposure brackets / HDR (item 6 above): smoothed black level + live hot pixels in decode. **Flat-field: tested with matching white images and not used**, because our own estimate is better (see "Flat field" below). |
 | 9. RE the `rfi.*` C bindings | Research only |
 | 10–12. Custom firmware | Not for Studio |
 
@@ -819,7 +833,7 @@ everything" now does the same, including the system files (see Status).
 
 ### Flat field (2026-12-07)
 
-The only white image on the camera is `C:\T1CALIB\MOD_0002.RAW` (in the backup
+The only white image we knew of then was `C:\T1CALIB\MOD_0002.RAW` (in the backup
 under `system/C/T1CALIB/`); dividing by it already failed (see "Factory
 calibration files" above). Decoded like a photo, its views fall off far more
 steeply than real photos': two views left of centre it is 0.61 of the centre
@@ -829,11 +843,29 @@ varies 0.61–1.10 across the frame. Most likely `0002` is entry 2 of
 `MLACALIBRATION.TXT`'s zoom/focus table, i.e. **zoom 100 (tele, about 8×), focus 1224**,
 where the exit pupil is much closer (43.9 mm against effectively infinite at
 the first focus). So dividing wide shots by it would over-brighten their outer
-views; it hasn't been wired into decode. Next: shoot one plain, evenly lit
-scene at zoom 100, focus ~1224 and check its view falloff against the white
-image. If they match, apply it to photos near that zoom only; for other zooms
-a per-zoom falloff model (from this camera's own photos, or new white shots
-against a diffuser) would be needed.
+views; it hasn't been wired into decode.
+
+**Result (2027-01-01): tested with matching white images, not used.** Lytro Desktop
+keeps the camera's full factory set on the PC: 62 white images, covering 31
+zoom/focus positions at 1/100 s and 1/200 s each. We compared them with the falloff
+that `extralytro/direct.py` measures from each photo. In 14 photos (10 of them dim),
+8% of the sensor pixels were hidden and then predicted from the rest:
+
+| Falloff from | Error compared with our estimate |
+|---|---|
+| White images nearest in zoom and focus (1/100 s) | Worse on 13 of 14 photos, by 0.05% to 91% |
+| 1/100 s and 1/200 s blended to fit each photo | Worse on the same 13, by 0.05% to 29% |
+
+The 14th photo (zoom 100) showed no real difference.
+
+- **Why they lose:** the falloff changes with shutter speed. The lens centre is about
+  1.20 times the lens average at 1/60 to 1/100 s, and 1.31 times at 1/239 s. At the same
+  zoom and shutter speed, the white images are also brighter at the lens rim than real
+  photos.
+- **In finished pictures** the typical difference is only 0.1 to 0.5% (3 photos checked),
+  but one lost real carpet texture with the white images.
+- **Not tested:** the effect on depth maps and side views. The test scripts are not in
+  the repo.
 
 ### Raw eMMC image (2026-12-07)
 
@@ -978,7 +1010,8 @@ against their own short list.
   - `.STK` holds 3 JPEG strips of 320×1280, i.e. 12 camera-rendered refocus slices.
   - `.128`/`.048` are YUYV thumbnails.
   - `.INF` is JSON.
-- **Battery:** `rfibat` prints `State of Charge: N%`, `Voltage: V`, and `Vbus: d;`
+- **Battery:** `rfibat` prints `Battery at V volts (N%)` (the screen's number),
+  `State of Charge: N%` (the gauge chip's, higher), `Voltage: V`, and `Vbus: d;`
   for USB power.
 - **Clock:** `rfigettimestamp` gives `timestamp = <Unix s, UTC>`, and
   `rfisettimestamp <s>` sets it. The clock resets to 2011-01-01 when power is lost.

@@ -267,10 +267,14 @@ def job_backup(cam, dst, progress=None):
     def cb(i, n, cap, res):
         progress(i / n)
         progress(f"[{i}/{n}] {cap.key}: " + ", ".join(f"{e}:{s}" for e, (s, _) in res.items()))
+    system = []
+
     def sys_cb(i, n, path, status):
+        system.append(status)
         progress(f"[system {i}/{n}] {path}: {status}")
     caps, total = camops.backup_all(cam, dst, progress=cb, system_progress=sys_cb)
-    return dst, len(caps), total
+    progress(camops.system_summary(system))
+    return dst, len(caps), total, camops.system_summary(system)
 
 
 def job_delete(cam, caps, library, serial, progress=None):
@@ -1253,7 +1257,8 @@ class CameraTab(QWidget):
         self.lbl["battery"].setText(camops.describe_battery(b))
         if b.get("temp_c") is not None:
             self.lbl["battery"].setToolTip(f"Temperature {b['temp_c']:.0f} °C, "
-                                           f"current {b.get('amps', 0):+.2f} A")
+                                           f"current {b.get('amps', 0):+.2f} A\n"
+                                           "The percentage is the one on the camera's screen")
         low = not camops.awake_ok(b)
         if low and not self._low_warned:
             self.say("Battery is low — charge the camera before a long import or backup.")
@@ -1411,9 +1416,10 @@ class CameraTab(QWidget):
 
         def done(res):
             self.progress.setVisible(False)
-            dst, n, total = res
-            self.say(f"Backup complete: {n} captures, {total / 1e6:.1f} MB new → {dst}")
-            QMessageBox.information(self, "Backup", f"Backup complete.\n{n} captures in\n{dst}")
+            dst, n, total, system = res
+            head = "Backup NOT complete" if "NOT COMPLETE" in system else "Backup complete"
+            self.say(f"{head}: {n} captures, {total / 1e6:.1f} MB new → {dst}")
+            QMessageBox.information(self, "Backup", f"{head}.\n{n} captures in\n{dst}\n\n{system}")
 
         self.session.submit(job_backup, d, on_done=done, on_error=self._err,
                             on_progress=self._prog)
