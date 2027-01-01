@@ -117,14 +117,6 @@ class MainWindow(QMainWindow):
         self.ai_device_label = QLabel()
         self.statusBar().addPermanentWidget(self.ai_device_label)
         self._build_device_menu()
-        self.act_auto = QAction("AI-upscale photos automatically when opened", self,
-                                checkable=True)
-        self.act_auto.setToolTip("On by default when a GPU is available. Results are "
-                                 "cached, so each photo is only processed once.")
-        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
-        self.act_auto.toggled.connect(lambda on: self.settings.setValue("ai/auto_enhance", on))
-        sm.addAction(self.act_auto)
-
         a = QAction("Make sharper library previews in the background", self, checkable=True)
         a.setToolTip("Shows each photo as it opens in the editor, in full detail. Takes up to "
                      "a minute per photo, once, and only while the library is open.")
@@ -174,9 +166,6 @@ class MainWindow(QMainWindow):
         """The packaged app has just added the AI parts: use them without a restart."""
         self._build_device_menu()
         self.editor.refresh_ai()
-        self.act_auto.blockSignals(True)     # show the new default without storing it
-        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
-        self.act_auto.blockSignals(False)
 
     def _set_device(self, key, announce=True):
         self.settings.setValue("ai/device", key)

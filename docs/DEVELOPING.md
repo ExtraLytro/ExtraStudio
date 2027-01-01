@@ -9,8 +9,7 @@
   `oncamera.py` (on-camera scripts), `applog.py` (log file), `app.py`
 - `extralytro/`: camera protocol + light-field decoding library (synced from the
   [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo, which is
-  where new experiments start). Includes `superres.py` (DistgSSR, network
-  vendored in `third_party/`, MIT), `lffx.py` (all-in-focus, flicker-free
+  where new experiments start). Includes `lffx.py` (all-in-focus, flicker-free
   wiggle), `device.py` (CUDA/ROCm/XPU/MPS/CPU + CPU fallback), `darkframe.py`,
   `hdr.py`. Studio-only: `usb.py`, `formats.py` (.lfp/.STK/thumbnails), `camops.py`.
   The picture itself: `direct.py` (3x render from the sensor pixels), `refine.py` (two small
@@ -78,7 +77,7 @@ all of both, plus the whole standard library.
 - **AMD:** the packages come from AMD's index, not PyTorch's. `win-rocm` and `linux-rocm`
   hold every chip's files; a target like `win-rocm-gfx1201` picks one chip's. AMD gives no
   checksums, so locking either downloads several GB into uv's cache.
-- **MIOpen is off** (`device.py`): AMD's convolution library made DistgSSR 17 times slower on an
+- **MIOpen is off** (`device.py`): AMD's convolution library made the earlier DistgSSR network 17 times slower on an
   RX 9070 XT. Measure again when moving to a newer ROCm.
 - **Intel on Linux** only works from source: Intel's libraries need a real Python environment.
 - **Build with Python 3.12.** The wheels are made for it.

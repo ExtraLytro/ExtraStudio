@@ -68,7 +68,7 @@ def test_depth_map_is_larger_for_nearer():
     lf = LightField.__new__(LightField)
     rng = np.random.default_rng(2)
     far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
-    lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+    lf.S, lf.c, lf.H, lf.W = 7, 3.0, 90, 90
     lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
     for a in range(7):
         for b in range(7):
@@ -85,7 +85,7 @@ def test_all_in_focus_looks_further_out_only_when_needed():
     far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
     for at, wider in ((-3.0, True), (-0.5, False)):
         lf = LightField.__new__(LightField)
-        lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+        lf.S, lf.c, lf.H, lf.W = 7, 3.0, 90, 90
         lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
         for a in range(7):
             for b in range(7):

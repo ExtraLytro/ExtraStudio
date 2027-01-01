@@ -133,8 +133,7 @@ def _app1(payload):
 # ---- renders for animations / stereo ------------------------------------
 
 def _finish(lf, lin, edits, up):
-    if up is None:            # AI-enhanced fields are already high-res
-        up = 1 if getattr(lf, "enhanced_scale", 1) > 1 else 2
+    up = 2 if up is None else up
     img = lf.develop(lin, edits)
     if up > 1:
         from .upscale import lanczos
@@ -208,9 +207,9 @@ def save_animation(frames, path, fps=12):
 def saved_view_edits(item, lf):
     """The focus/viewpoint and edits a photo opens with in the editor: the user's
     saved ones, else auto-focus and the capture's auto-rotation."""
-    from .editor import _view_is_users
+    from .editor import _view_is_users, saved_view
     ed = item.edits()
-    view = View.from_dict(ed.get("view")) if _view_is_users(ed) \
+    view = saved_view(ed, lf) if _view_is_users(ed) \
         else View(slope=lf.autofocus(), aperture=lf.c + 1)
     edits = engine.Edits.from_saved(ed)
     if not ed.get("edits"):
@@ -282,7 +281,6 @@ class _Developer:
         self.wb = lf.wb if lf.cap.color is not None else (1.0, 1.0, 1.0)
         self.pale, self.sensor_gain = lf.pale, lf.sensor_gain
         self.ref = None
-        self.enhanced_scale = getattr(lf, "enhanced_scale", 1)
 
     develop = engine.LightField.develop
     _finish_display = engine.LightField._finish_display

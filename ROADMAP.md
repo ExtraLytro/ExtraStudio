@@ -182,6 +182,16 @@ from the RAM-loader test after that backup. No errors in the app log.
 - **Library previews** come from the same picture as the photo opens in the editor, 512 px instead of the camera's own
   320 px or less. Made one at a time while the Library tab is showing, about 40 s each for a photo never opened, without keeping
   its decoded data. Bump `library.BEST` when renders look better.
+- **AI light field removed** (DistgSSR 2x/4x, and upscaling photos when opened). On 13 photos with 8% of the sensor pixels
+  hidden from both, the 3x render predicted them better than DistgSSR 2x on all 13. Its cached files (`enhanced_x*.npy`, some 60 MB and up)
+  are deleted when a photo is opened. The code is in the git history and the research repo.
+- **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
+  little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
+- **AI depth stays on** where installed. As a guide for the 3x all-in-focus picture it was worse than the light field's own on 9 of 13 photos
+  (up to some 6%), so nothing is rendered with it. As a depth map it is far cleaner: on 6 photos its strongest steps sit
+  on real outlines (2.1 to 4.1 times the picture's mean contrast there, the light field's 0.7 to 1.1).
+- **Own networks:** retrained on today's decode (71 photos), the sharpening one's error on hidden lenslets fell 10.2% instead of
+  8.0% without its safety limits, but 3.3% against 2.9% with them, with no visible difference; 9 times bigger was no better. Kept as is. The dim one wasn't retrained.
 - **Not done:** focus merges have no single sensor frame, so they keep the 1x view.
 
 ### All-in-focus, brightness and `.lfp` export (2026-12-31, in 0.4.0-alpha.1)

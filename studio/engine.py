@@ -501,9 +501,7 @@ class LightField:
         self.depth = None          # (depth, confidence) cache
         self.depth_source = "light field"
         self.stack = None          # (slopes, frames) cache
-        self.px = 1.0              # pixels per lenslet (2 for an AI-enhanced x2 field)
         self.ref = None            # camera JPG (uint8 RGB) for colour matching
-        self.enhanced_scale = 1
         self._samples = None       # sensor samples for the high-quality render
         self._wb = None            # white balance worked out from the photo
         self._pale = None          # and how far to pull its shadows down
@@ -605,8 +603,8 @@ class LightField:
             for b in range(self.S):
                 if w[a, b] <= 0:
                     continue
-                acc += w[a, b] * shift(self.R[a, b], view.slope * self.px * (a - self.c),
-                                                view.slope * self.px * (b - self.c))
+                acc += w[a, b] * shift(self.R[a, b], view.slope * (a - self.c),
+                                                view.slope * (b - self.c))
                 tot += w[a, b]
         return acc / max(tot, 1e-9)
 
@@ -729,8 +727,8 @@ class LightField:
                             progress=None):
         """Developed all-in-focus picture. `lin`: an all_in_focus_linear() result
         of this field, to skip the focal stack. 3x recovers detail like the HQ
-        render, with the focus following the depth found in the stack; AI-enhanced
-        fields and focus-bracket merges are enlarged by interpolation."""
+        render, with the focus following the depth found in the stack;
+        focus-bracket merges are enlarged by interpolation."""
         if up == HQ and self.live:                          # the very same picture
             return self.develop(self.live.big, edits, trust=self.live.trust)
         if lin is None:
@@ -749,7 +747,7 @@ class LightField:
 
     def _is_one_photo(self):
         """True for one decoded photo: its sensor pixels are there to work from."""
-        return self.enhanced_scale == 1 and getattr(self, "members", None) is None
+        return getattr(self, "members", None) is None
 
     # -- focus tools ---------------------------------------------------
     def focus_at(self, y, x, win=None, steps=33):
@@ -759,7 +757,7 @@ class LightField:
     def focus_search(self, y, x, win=None, steps=33):
         """focus_at's (slope, sharpness there) over SLOPE_RANGE."""
         win = win or max(12, self.H // 14)
-        pad = int(np.ceil(abs(SLOPE_RANGE[1]) * self.c * self.px)) + 2
+        pad = int(np.ceil(abs(SLOPE_RANGE[1]) * self.c)) + 2
         y0, y1 = int(max(0, y - win - pad)), int(min(self.H, y + win + pad))
         x0, x1 = int(max(0, x - win - pad)), int(min(self.W, x + win + pad))
         crop = self.R[:, :, y0:y1, x0:x1].mean(-1)
@@ -771,8 +769,8 @@ class LightField:
             for a in range(self.S):
                 for b in range(self.S):
                     if np.hypot(a - self.c, b - self.c) <= self.c + 0.5:
-                        acc += shift_even(crop[a, b], s * self.px * (a - self.c),
-                                              s * self.px * (b - self.c))
+                        acc += shift_even(crop[a, b], s * (a - self.c),
+                                              s * (b - self.c))
             # Smooth before measuring: a fractional shift blurs the views a little and
             # a zero shift doesn't, so raw detail makes slope 0 look sharpest
             # everywhere (seen on macro shots: 0.00 at every point).
@@ -870,8 +868,8 @@ class LightField:
         c = np.clip(dconf - 1, 0, 1)
         d_lf = dff           # a nearer point comes into focus at a higher slope (== -disparity)
         if getattr(self, "members", None) is not None:       # focus merge: sharpness only so far
-            disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17) * self.px)
-            d_lf = np.where(conf > 0.35, -disp / self.px, d_lf)
+            disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17))
+            d_lf = np.where(conf > 0.35, -disp, d_lf)
             c = np.clip(np.maximum(conf, c), 0, 1)
         if progress:
             progress(0.85)
@@ -909,96 +907,6 @@ def _resize_ref(ref, shape):
     return np.asarray(Image.fromarray(ref).resize((shape[1], shape[0]), Image.LANCZOS))
 
 
-class EnhancedLightField(LightField):
-    """A LightField whose views were AI super-resolved (DistgSSR, x2 or x4).
-
-    Views are already developed (sRGB, the network's domain), so develop() only
-    applies the user's edits. Focus/viewpoint keep the base field's units, so
-    saved settings carry over; shifts are scaled by `px` internally.
-    """
-
-    def __init__(self, base: LightField, Rsr, scale):
-        self.cap = base.cap
-        self.R = Rsr.astype(np.float32)
-        self._L = self._L_raw = None
-        self.S = self.R.shape[0]
-        self.c = (self.S - 1) / 2.0
-        self.H, self.W = self.R.shape[2], self.R.shape[3]
-        self.pitch = base.pitch / scale
-        self.gain = np.ones((self.S, self.S), np.float32)
-        self.exposure = 1.0
-        self.white = None
-        self.depth = None
-        self.depth_source = "light field"
-        self.stack = None
-        self.px = float(scale)
-        self.ref = base.ref
-        self.enhanced_scale = scale
-        self.base = base
-
-    def _focus_map(self, progress=None):
-        """The photo's own: upscaling adds pixels, not knowledge of depth."""
-        if getattr(self.base, "dff", None) is None:
-            slope, conf = self.base._focus_map(progress)
-        else:
-            slope, conf = self.base.dff[0], self.base.dff[1] - 1
-        self.map_range = self.base.map_range
-        from PIL import Image
-        return tuple(np.asarray(Image.fromarray(m).resize((self.W, self.H), Image.BILINEAR))
-                     for m in (slope, conf.astype(np.float32)))
-
-    def render_hq(self, view, up=HQ, progress=None):
-        from .upscale import lanczos
-        img = self.render_linear(view)
-        return (lanczos(img, up) if up > 1 else img), None
-
-    def develop(self, lin, edits=None, seed=0, trust=None):
-        e = edits or Edits()
-        x = np.clip(lin, 0, 1)
-        cc = self.cap.color
-        if cc is not None and self.base.white is None and (e.look or e.auto_wb):
-            # undo the colours the network worked in, then develop like any other render
-            back = np.linalg.inv(np.asarray(cc.ccm, np.float64).reshape(3, 3)).T / np.asarray(cc.wb)
-            sensor = (x ** (1 / cc.gamma)) @ back.astype(np.float32) / self.base.exposure
-            return self._finish_display(look.develop(apply_edits_linear(sensor, e), cc, self.base.exposure,
-                                                     e.look / 100.0, self.base.wb if e.auto_wb else None,
-                                                     pale=self.base.pale, gain=self.base.sensor_gain), e, seed)
-        if e.exposure:
-            x = np.clip(x * (2.0 ** (e.exposure / 2.2)), 0, 1)     # gamma-space gain
-        t, g = e.temperature / 100.0, e.tint / 100.0
-        if t or g:
-            x = np.clip(x * np.array([1 + 0.15 * t + 0.05 * g, 1 - 0.1 * g,
-                                      1 - 0.15 * t + 0.05 * g], np.float32), 0, 1)
-        return self._finish_display(x, e, seed)
-
-
-def enhance(lf: LightField, scale=2, prefer="auto", cache_dir=None, progress=None):
-    """AI light-field super-resolution (DistgSSR) -> EnhancedLightField.
-
-    Runs on CUDA / ROCm / XPU / Apple MPS / CPU, falling back to the
-    CPU if the GPU back-end can't run it. Cached per photo (it is slow on CPU).
-    """
-    from extralytro import superres
-    from extralytro.device import get_device, run_with_fallback, describe
-    cache = os.path.join(cache_dir, f"enhanced_x{scale}.npy") if cache_dir else None
-    if cache and os.path.exists(cache):
-        return EnhancedLightField(lf, np.load(cache).astype(np.float32), scale)
-    # develop every view with the shared exposure -> sRGB light field (net domain)
-    dev = np.stack([[np.clip(_color.develop(lf.R[a, b], lf.cap.color, exposure=lf.exposure,
-                                            white=lf.white)
-                             if lf.cap.color is not None else lf.R[a, b], 0, 1)
-                     for b in range(lf.S)] for a in range(lf.S)])
-    device = get_device(prefer)
-    if progress:
-        progress(f"AI light-field upscaling x{scale} on {describe(device)}…")
-    Rsr = run_with_fallback(lambda d: superres.super_resolve_lf(
-        dev, scale=scale, device=d, denoise=True, progress=progress), device)
-    if cache:
-        os.makedirs(cache_dir, exist_ok=True)
-        np.save(cache, Rsr.astype(np.float16))
-    return EnhancedLightField(lf, Rsr, scale)
-
-
 _MONO = []
 
 
@@ -1034,6 +942,8 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
         if side:
             return focusmerge.load(side, cache_dir)
     cache = os.path.join(cache_dir, cache_name) if cache_dir else None
+    if cache_dir and os.path.isdir(cache_dir):      # AI upscales of versions before 0.5, 60-250 MB each
+        _remove(cache_dir, lambda name: name.startswith("enhanced_x") and name.endswith(".npy"))
     views = os.path.join(cache_dir, cache_name.replace("lightfield", "views")) if cache_dir else None
     from extralytro import darkframe
     dark = None if pipeline.is_hdr(raw_path) else darkframe.path_for(raw_path)
@@ -1053,7 +963,7 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
     cap.L = despeckle_views(cap.L)     # once, here; the cache keeps the result
     if cache:
         os.makedirs(cache_dir, exist_ok=True)
-        _drop_derived(cache_dir)   # upscales of the old decode no longer match
+        _drop_derived(cache_dir)   # no longer matches
         g = cap.grid
         np.savez(cache, L=cap.L.astype(np.float16),
                  grid=np.array([g.pitch, g.oy, g.ox, g.ny, g.nx, g.samples,
@@ -1068,10 +978,14 @@ def load(raw_path, txt_path=None, cache_dir=None, cache_name="lightfield.npz",
 
 
 def _drop_derived(cache_dir):
-    """Remove caches computed from a previous decode (the live 3x, AI upscales)."""
+    """Remove what was computed from a previous decode."""
     from .live import FILE
+    _remove(cache_dir, lambda name: name == FILE)
+
+
+def _remove(cache_dir, which):
     for name in os.listdir(cache_dir):
-        if name == FILE or name.startswith("enhanced_x") and name.endswith(".npy"):
+        if which(name):
             try:
                 os.remove(os.path.join(cache_dir, name))
             except OSError:

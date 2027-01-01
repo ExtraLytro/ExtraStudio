@@ -176,8 +176,6 @@ def collect(modules, binaries, out, root):
     if missing:
         raise SystemExit("notices: no licence text for " + ", ".join(missing))
 
-    w.add("DistgSSR (from BasicLFSR)", "MIT License. https://github.com/ZhengyuLiang24/BasicLFSR",
-          [os.path.join(root, "extralytro", "third_party", "LICENSE-BasicLFSR.txt")], "BasicLFSR")
     if any(MICROSOFT.match(n) for n, _ in names):
         w.add("Microsoft Visual C++ and Universal C runtime",
               "Copyright (C) Microsoft Corporation. Redistributable files, under Microsoft's terms.")

@@ -55,9 +55,11 @@ shots. The pictures below are from version 0.3.0-alpha.1; "before" is 0.2.0-alph
 
 [How it works](docs/USER_GUIDE.md#upscaling).
 
-**Or let AI help.** AI upscaling doubles the resolution while keeping
-refocus working. Colour, exposure, contrast and the usual adjustments are all
+**Refocus at full detail.** Click anything, or drag focus, aperture and viewpoint: the picture stays at
+that same 3x detail. Colour, exposure, contrast and the usual adjustments are all
 there, and nothing you change touches the original.
+
+**Or let AI help** with what it's good at: depth maps with clean outlines, and extra-large prints.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
 that anyone can click to refocus, a 3D wiggle GIF, a stereo pair, a photo with a
@@ -79,7 +81,7 @@ the download and switch later.
 | | Download | From source |
 |---|---|---|
 | Import, refocus, depth, editing, exports, shooting | yes | yes |
-| AI upscaling and AI-sharpened depth | optional; the app adds it for you | yes |
+| AI depth maps and extra-large prints | optional; the app adds it for you | yes |
 | You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
 
 ### The download
@@ -175,11 +177,9 @@ later version** (GPL-3.0-or-later). It comes with no warranty.
 ExtraStudio is an independent project. It isn't affiliated with or endorsed by Lytro, Inc. or its
 successors. "Lytro" is used only to say which cameras it works with.
 
-The DistgSSR network in `extralytro/third_party/` keeps its MIT license
-([LICENSE-BasicLFSR.txt](extralytro/third_party/LICENSE-BasicLFSR.txt)). Every
-dependency is GPL-compatible: PySide6 is LGPL, FFmpeg GPL, torch BSD, transformers and
+Every dependency is GPL-compatible: PySide6 is LGPL, FFmpeg GPL, torch BSD, transformers and
 Swin2SR Apache-2.0. The download lists everything it contains under **Help → Licences**.
 
 Builds on [lytro_unlock](https://github.com/ea/lytro_unlock) and
-[lytroctrl](https://github.com/ea/lytroctrl), DistgSSR ([BasicLFSR](https://github.com/ZhengyuLiang24/BasicLFSR), MIT) and
+[lytroctrl](https://github.com/ea/lytroctrl) and
 [Depth Anything v2](https://github.com/DepthAnything/Depth-Anything-V2).

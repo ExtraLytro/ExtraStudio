@@ -205,7 +205,7 @@ class StackPreview(QDialog):
         self.s.setRange(0, len(slices) - 1)
         self.s.valueChanged.connect(self.show_slice)
         hint = QLabel("Slide to refocus (the camera's own refocus stack). "
-                      "Import the photo for full quality, AI upscaling and depth.")
+                      "Import the photo for full quality and depth.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#888")
         v = QVBoxLayout(self)

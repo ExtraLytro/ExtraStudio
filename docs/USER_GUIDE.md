@@ -42,7 +42,7 @@ and where to get its source code.
 
 ### Adding AI to the download
 
-1. Choose **Settings → AI features…** (picking an AI upscale on the Edit tab opens it
+1. Choose **Settings → AI features…** (exporting a big print opens it
    too).
 2. Check the graphics card, download size and folder it shows. To keep the files on
    another drive, click **Change…** first.
@@ -85,8 +85,8 @@ deleted at the end. An Intel Mac can't use the AI features.
   they're deleted the next time it starts.
 
 **What has been tested:** on a Windows 11 PC with a Radeon RX 9070 XT, every AI feature runs on the graphics
-card and gives the same results as the processor. AI upscaling also works on a laptop with a
-Radeon RX 7700S, and a user reports that AI 2x works on a laptop with an NVIDIA RTX 3050 Ti (4 GB).
+card and gives the same results as the processor. The AI upscaling of earlier versions also worked on a laptop with a
+Radeon RX 7700S, and a user reported the same for a laptop with an NVIDIA RTX 3050 Ti (4 GB).
 The Windows Intel set installs and loads, but hasn't been tried on an Intel card. The Linux and Mac sets haven't been tried on real graphics hardware. Please [tell us](https://github.com/ExtraLytro/ExtraStudio/issues) how yours goes.
 
 ### From source
@@ -125,9 +125,8 @@ time a feature needs it, and works offline after that:
 
 | Feature | Model | Size | Stored in |
 |---|---|---|---|
-| Light-field upscale x2 or x4 | DistgSSR | 14 MB each | `.extralytro/models` in your user folder |
 | AI-sharpened depth | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
-| Extra image upscale | Swin2SR | downloads on first use | `.cache/huggingface` in your user folder |
+| Big prints | Swin2SR 4x | downloads on first use | `.cache/huggingface` in your user folder |
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
 installed" (or "AI features need torch" in a source install) means the AI packages
@@ -281,8 +280,6 @@ All edits are non-destructive and saved per photo.
   you can already edit. It's kept with the photo (8 MB), so the next time it's there at once. While you drag a
   colour slider the picture is approximate, and the exact one follows when you stop. Focus
   merges stay at their normal size. Turn it off with the checkbox on the Focus tab.
-- AI light-field upscaling (x2/x4), with refocus still working afterwards. In the
-  download, [add the AI parts](#adding-ai-to-the-download) first.
 - Colours and contrast like Lytro Desktop's. **Automatic white balance** works out the
   colour of the light from the photo, because the camera's own setting often comes out
   yellow or green. **Lytro contrast** sets how strong the look is: turn it down if a dim room gets
@@ -295,8 +292,9 @@ All edits are non-destructive and saved per photo.
 - Adjustments: exposure, temperature/tint, contrast, highlights/shadows,
   saturation/vibrance, sharpen, colour-noise reduction, vignette, grain, B&W,
   rotate/flip, presets.
-- Depth map from the light field, sharpened with Depth Anything v2 when AI is
-  installed.
+- Depth map from the light field. With AI installed, Depth Anything v2 gives much cleaner outlines. It guesses
+  the shapes by looking at the flat picture; the light field's measured depth then sets the scale. Untick
+  **Clean outlines with AI** for measured depth only.
 
 **Why do photos look soft?** The sensor records about 3280×3280 pixels, but the camera
 spends them on two things: where light lands and which direction it came from. Each spot
@@ -343,18 +341,18 @@ Photos from an earlier version are decoded again the first time you open them, a
 
 **Live 3x** makes one such picture with everything in focus and uses it for every setting: its detail is blended in
 where your focus is sharp, and moved by depth when you change the viewpoint. On simulated photos with a known answer,
-refocusing this way was as accurate as a full 3x render, and changing the viewpoint was more accurate than with the AI light
-field. What a nearby object hides can't be known, so the edges around one can look slightly smeared from the side.
+refocusing this way was as accurate as a full 3x render, and changing the viewpoint was more accurate than upscaling the
+views with AI. What a nearby object hides can't be known, so the edges around one can look slightly smeared from the side.
 
-Other sizes need the AI parts (in the download, see [Adding AI](#adding-ai-to-the-download)):
-- "Light field 3x + Swin2SR 2x": doubles the 3x picture for big prints (about 1960×1960).
-- "AI light field 2x / 4x" (DistgSSR, from BasicLFSR): upscales *every view of the light field*
-  together. Its strength is the live view: with **Edit → Focus → Upscale the light field**, refocus,
-  viewpoint and depth all work at 654×654. As a single picture it is softer than the 3x render, and
-  dark photos come out grainier. It takes about 20 seconds per photo on a Radeon RX 9070 XT, several
-  minutes on the CPU, and is cached.
+**Big print, about 4000×4000, with AI** (Swin2SR 4x) enlarges the 3x picture further. It needs the AI parts (in the
+download, see [Adding AI](#adding-ai-to-the-download)). Edges and lettering come out crisper, but it can invent
+fine texture: grain on stone may turn into squiggles, and skin and hair get smoother. Compare it with the 3x
+picture before you print.
 
-The models download on first use; see [From source](#from-source).
+Versions up to 0.4 also had an "AI light field 2x / 4x". It's gone: predicting sensor pixels hidden from both, the 3x
+render beat the 2x on all 13 test photos. Photos you left in that view open in Live 3x with the same focus and viewpoint.
+
+The model downloads on first use; see [From source](#from-source).
 
 ## What's verified on real hardware
 
@@ -362,7 +360,7 @@ The models download on first use; see [From source](#from-source).
 |---|---|
 | Wi-Fi and USB: connect, unlock, list, download, backup | yes (fw 1.0a208) |
 | Backup of every file on the camera's system drives | partly: the full file list over USB; not yet over Wi-Fi |
-| Decode, colour, refocus, exports, AI x2 upscaling | yes, on real captures |
+| Decode, colour, refocus, exports | yes, on real captures |
 | Delete on camera, battery, free space, clock sync, keep-awake | yes |
 | Remote capture, manual exposure, exposure and focus bracketing, zoom | yes |
 | HDR and focus-bracket merges, dark frames | yes, on real brackets |

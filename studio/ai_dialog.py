@@ -50,7 +50,7 @@ class AiDialog(QDialog):
         self.busy = False
         self._cancel = threading.Event()
 
-        intro = QLabel("AI upscaling and AI-sharpened depth need extra parts that depend on "
+        intro = QLabel("Clean AI depth maps and extra-large prints need extra parts that depend on "
                        "your graphics card. Everything else in ExtraStudio works without them.")
         intro.setWordWrap(True)
         self.lbl_state = QLabel()

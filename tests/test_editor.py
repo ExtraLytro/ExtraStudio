@@ -46,8 +46,8 @@ def _editor():
 
 
 def _export(ed, scale):
-    ed.cmb_size.setCurrentIndex(next(i for i, (_, m, up, x) in enumerate(editor.UPSCALE_CHOICES)
-                                     if (m, up, x) == ("sensor", scale, None)))
+    ed.cmb_size.setCurrentIndex(next(i for i, (_, up, x) in enumerate(editor.UPSCALE_CHOICES)
+                                     if (up, x) == (scale, None)))
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "out.png")
         ed._ask = lambda *a: p
@@ -62,9 +62,9 @@ def _close(a, b):
 def test_the_best_picture_is_the_default_size():
     """The 3x render from the sensor beat the AI ones on 8 of 8 photos."""
     ed = _editor()
-    assert editor.UPSCALE_CHOICES[ed.cmb_size.currentIndex()][1:] == ("sensor", HQ, None)
-    big = next(c for c in editor.UPSCALE_CHOICES if "big prints" in c[0])
-    assert big[1:3] == ("sensor", HQ) and big[3]
+    assert editor.UPSCALE_CHOICES[ed.cmb_size.currentIndex()][1:] == (HQ, None)
+    big = next(c for c in editor.UPSCALE_CHOICES if c[2])
+    assert big[1] == HQ and "AI" in big[0] and "invent" in big[0]
 
 
 def test_export_keeps_all_in_focus():
@@ -261,6 +261,49 @@ def _try(fn, on_done, on_error):
     except Exception as e:                      # noqa: BLE001
         return on_error(str(e))
     on_done(res)
+
+
+def test_big_print_needs_ai_and_says_so():
+    """It must not quietly save a plain enlargement instead."""
+    from studio import ai_dialog, upscale
+    ed, asked, used = _editor(), [], []
+    i = next(i for i, c in enumerate(editor.UPSCALE_CHOICES) if c[2])
+    assert editor.UPSCALE_CHOICES[i][2] in upscale.MODELS
+    ed.cmb_size.setCurrentIndex(i)
+    was = upscale.available, upscale.ai_upscale, ai_dialog.offered
+    ed.aiSetupWanted.connect(lambda: asked.append(1))
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "big.png")
+        ed._ask = lambda *a: p
+        try:
+            ai_dialog.offered = lambda: True
+            upscale.available = lambda: False
+            ed.export_picture()
+            assert asked and not os.path.exists(p)
+            upscale.available = lambda: True
+            upscale.ai_upscale = lambda img, model, **k: used.append((img.shape, model)) or img
+            ed.export_picture()
+            assert used == [((ed.lf.H * HQ, ed.lf.W * HQ, 3), editor.UPSCALE_CHOICES[i][2])]
+        finally:
+            upscale.available, upscale.ai_upscale, ai_dialog.offered = was
+
+
+def test_photos_left_in_the_old_ai_view():
+    """Its full aperture was 3, of fewer views; and its big files are no use any more."""
+    lf = SimpleNamespace(c=3.0)
+    view = {"slope": 0.2, "aperture": 3.0, "u": 1.0, "v": 0.0}
+    got = editor.saved_view({"view": view, "enhance": 2, "v": 3}, lf)
+    assert (got.slope, got.aperture, got.u) == (0.2, 4.0, 1.0)
+    assert editor.saved_view({"view": {**view, "aperture": 1.0}, "enhance": 2}, lf).aperture == 1.0
+    assert editor.saved_view({"view": view}, lf).aperture == 3.0
+    with tempfile.TemporaryDirectory() as d:
+        for n in ("enhanced_x2.npy", "enhanced_x4.npy", "other.npy"):
+            open(os.path.join(d, n), "wb").close()
+        try:
+            exports.engine.load(os.path.join(d, "none.RAW"), None, cache_dir=d)
+        except Exception:                       # noqa: BLE001 - there is no photo
+            pass
+        assert os.listdir(d) == ["other.npy"]
 
 
 def test_exports_with_refocus_use_the_3x_detail():

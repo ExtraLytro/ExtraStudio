@@ -15,15 +15,11 @@ from .engine import View, Edits, PRESETS
 from .imageview import ImageView
 from .workers import run_task
 
-# (label, method, scale, extra image upscaler)
-#   "ai"    AI light-field super-resolution (DistgSSR) — real views, keeps refocus
-#   "sensor" from the sensor pixels (no AI, extralytro.direct)
+# (label, scale, AI enlargement on top). 3x is from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
-    ("Light field 3x  (recommended)", "sensor", engine.HQ, None),
-    ("Light field 3x + Swin2SR 2x  (big prints)", "sensor", engine.HQ, "Swin2SR 2x (faithful)"),
-    ("AI light field 2x  (from the small views)", "ai", 2, None),
-    ("AI light field 4x  (from the small views)", "ai", 4, None),
-    ("Native", "sensor", 1, None),
+    ("Light field 3x  (recommended)", engine.HQ, None),
+    ("Big print, about 4000×4000, with AI  (can invent texture)", engine.HQ, "Swin2SR 4x (real-world)"),
+    ("Native", 1, None),
 ]
 
 
@@ -43,6 +39,15 @@ def _view_is_users(saved):
     if saved.get("v", 1) >= 2:
         return True
     return not (v.get("slope", 0) == 0 and v.get("u", 0) == 0 and v.get("v", 0) == 0)
+
+
+def saved_view(saved, lf):
+    """The focus and viewpoint a photo was left with. Versions before 0.5 could show an AI
+    light field ("enhance": 2 or 4) of fewer views, whose full aperture was 3."""
+    v = View.from_dict(saved.get("view"))
+    if saved.get("enhance", 1) > 1 and v.aperture >= 3:
+        v.aperture = lf.c + 1
+    return v
 
 
 class _Left(Exception):
@@ -210,15 +215,6 @@ class Editor(QWidget):
         self.chk_live.setChecked(self._live_wanted())
         self.chk_live.toggled.connect(self.set_live)
         f.addRow(self.chk_live)
-        self.cmb_enhance = QComboBox()
-        self.cmb_enhance.addItems(["Off (native resolution)", "AI 2x",
-                                   "AI 4x  (more grain)"])
-        self.cmb_enhance.activated.connect(self.set_enhance)
-        self.cmb_enhance.setToolTip("Super-resolves every view of the light field with a "
-                                    "neural network (DistgSSR), so refocus, viewpoint and depth "
-                                    "all work at the higher resolution. Runs on your GPU when "
-                                    "possible; the result is cached per photo.")
-        f.addRow("Upscale the light field", self.cmb_enhance)
         note = QLabel("A first-generation Lytro photo is about 330×330 pixels, so it looks soft "
                       "when it fills the window. Live 3x and exports bring out more.\n\n"
                       "Light fields keep every focus and viewpoint: nothing here changes "
@@ -279,7 +275,7 @@ class Editor(QWidget):
     def _depth_panel(self):
         w = QWidget()
         f = QFormLayout(w)
-        self.chk_ai_depth = QCheckBox("Sharpen with AI (Depth Anything v2)")
+        self.chk_ai_depth = QCheckBox("Clean outlines with AI (Depth Anything v2)")
         self.refresh_ai()
         self.b_depth = QPushButton("Compute depth map")
         self.b_depth.clicked.connect(self.compute_depth)
@@ -292,8 +288,9 @@ class Editor(QWidget):
         f.addRow(self.chk_show_depth)
         f.addRow("Overlay strength", self.s_depth_alpha)
         note = QLabel("Depth comes from the light field itself (focus and parallax across the "
-                      "microlens views). It is most accurate on close, textured subjects; the AI "
-                      "option fills in smooth areas and is rescaled to the light field's depth.")
+                      "microlens views). It works best on close, textured subjects. The AI "
+                      "option gives much cleaner shapes, fitted to the light field's depth; "
+                      "what it fills in is a guess.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
         f.addRow(note)
@@ -355,9 +352,6 @@ class Editor(QWidget):
     def device_pref(self):
         return self.settings.value("ai/device", "auto")
 
-    def _base(self):
-        return getattr(self.lf, "base", None) or self.lf
-
     def open_item(self, item):
         self._save()
         self._thumb_from_screen()
@@ -391,13 +385,8 @@ class Editor(QWidget):
             saved = item.edits()
             if not _view_is_users(saved):
                 lf.auto_slope = lf.autofocus()
-            if live and lf.prepare_live(make=False):
-                return lf                       # prepared before: 3x from the start
-            want = 1 if live else int(saved.get("enhance", 1))
-            if want > 1 and getattr(lf, "members", None) is None and os.path.exists(os.path.join(item.cache_dir, f"enhanced_x{want}.npy")):
-                en = engine.enhance(lf, want, cache_dir=item.cache_dir)
-                en.auto_slope = getattr(lf, "auto_slope", None)
-                lf = en
+            if live:
+                lf.prepare_live(make=False)     # prepared before: 3x from the start
             return lf
         if item.kind == "stack":
             return FlatSource([Image.open(p).convert("RGB") for p in item.stack_files()])
@@ -408,7 +397,7 @@ class Editor(QWidget):
         self.lf = lf
         saved = self.item.edits()
         if _view_is_users(saved):
-            self.view = View.from_dict(saved.get("view"))
+            self.view = saved_view(saved, lf)
         else:                                   # first open: auto-focus
             self.view = View(slope=getattr(lf, "auto_slope", None) or 0.0,
                              aperture=lf.c + 1)
@@ -425,12 +414,10 @@ class Editor(QWidget):
         self.s_focus.setRange(int(round(lo * 200)), int(round(hi * 200)))
         self.s_focus.blockSignals(False)
         merged = getattr(lf, "members", None) is not None
-        self.cmb_enhance.setEnabled(lf_only and not merged)
         self.chk_live.setEnabled(lf_only and not merged)
         self.chk_wb.setEnabled(lf_only)
         self.adj["look"].setEnabled(lf_only)
         self.chk_match.setEnabled(lf_only and getattr(lf, "ref", None) is not None)
-        self.cmb_enhance.setCurrentIndex({1: 0, 2: 1, 4: 2}.get(getattr(lf, "enhanced_scale", 1), 0))
         for wdg in (self.s_aperture, self.s_u, self.s_v, self.b_aif, self.b_hq,
                     self.b_depth, self.b_cam_focus):
             wdg.setEnabled(lf_only)
@@ -441,9 +428,6 @@ class Editor(QWidget):
                          + ("light field ready — click anything to focus on it" if lf_only
                             else "focal stack / flat image (limited editing)"))
         self._render()
-        if lf_only and not merged and getattr(lf, "enhanced_scale", 1) == 1                 and self._auto_enhance_wanted():
-            self.cmb_enhance.setCurrentIndex(1)
-            self.set_enhance(1)
         self._prepare_live()
 
     # -- live 3x -----------------------------------------------------------
@@ -456,9 +440,6 @@ class Editor(QWidget):
 
     def set_live(self, on):
         self.settings.setValue("view/live3x", bool(on))
-        if on and self._is_lf() and getattr(self.lf, "enhanced_scale", 1) > 1:
-            self.cmb_enhance.setCurrentIndex(0)
-            self.set_enhance(0)
         self._prepare_live()
         self._render()
 
@@ -500,20 +481,6 @@ class Editor(QWidget):
     def _render_exact(self):
         self._exact = True
         self._render()
-
-    def _auto_enhance_wanted(self):
-        """Auto AI-upscale on open: on by default when a GPU is available."""
-        if self.chk_live.isChecked():
-            return False
-        v = self.settings.value("ai/auto_enhance")
-        if v is not None:
-            return str(v).lower() in ("true", "1")
-        try:
-            from extralytro import superres
-            from extralytro.device import get_device, is_cpu
-            return superres.available() and not is_cpu(get_device(self.device_pref))
-        except Exception:                   # noqa: BLE001
-            return False
 
     def _show_info(self, info):
         from extralytro import lfp_meta
@@ -730,13 +697,12 @@ class Editor(QWidget):
     def preview_hq(self):
         self.status.emit("Rendering light-field super-resolution…")
         view, edits = View(**self.view.to_dict()), Edits.from_dict(self.edits.to_dict())
-        lf, base, aif_on, aif = self.lf, self._base(), self._aif_on, self._aif
+        lf, aif_on, aif = self.lf, self._aif_on, self._aif
 
         def work(progress=None):
             if aif_on:
-                return base.render_all_in_focus(edits, engine.HQ, lin=aif if base is lf else None,
-                                                progress=progress)
-            return base.render(view, edits, hq=True, progress=progress)
+                return lf.render_all_in_focus(edits, engine.HQ, lin=aif, progress=progress)
+            return lf.render(view, edits, hq=True, progress=progress)
 
         def done(img):
             self.progress.setVisible(False)
@@ -779,63 +745,7 @@ class Editor(QWidget):
     def _save(self):
         if self.item and self.lf is not None:
             self.item.save_edits({"view": self.view.to_dict(), "edits": self.edits.to_dict(),
-                                  "enhance": getattr(self.lf, "enhanced_scale", 1),
                                   "v": SETTINGS_VERSION})
-
-    # -- AI light-field upscaling -------------------------------------------
-    def set_enhance(self, idx):
-        scale = {0: 1, 1: 2, 2: 4}[idx]
-        base = self._base()
-        if scale == 1:
-            self.lf = base
-            self._after_swap("Showing the native light field")
-            return
-        from extralytro import superres
-        if not superres.available():
-            self.cmb_enhance.setCurrentIndex(0)
-            if ai_dialog.offered():
-                self.aiSetupWanted.emit()
-            else:
-                QMessageBox.information(self, "AI upscaling", "The AI packages aren't "
-                                        "installed. Run setup.bat (setup.sh on Linux/macOS) "
-                                        "to add them.")
-            return
-        self.cmb_enhance.setEnabled(False)
-        item, pref = self.item, self.device_pref
-
-        def work(progress=None):
-            return engine.enhance(base, scale, prefer=pref, cache_dir=item.cache_dir,
-                                  progress=progress)
-
-        def done(lf):
-            self.cmb_enhance.setEnabled(True)
-            self.progress.setVisible(False)
-            if self.item is item:
-                self.lf = lf
-                self._after_swap(f"AI light field x{scale} ready — refocus and viewpoint "
-                                 f"now work at {lf.W}×{lf.H}")
-
-        def err(m):
-            self.cmb_enhance.setEnabled(True)
-            self.cmb_enhance.setCurrentIndex(0)
-            self.progress.setVisible(False)
-            QMessageBox.warning(self, "AI upscaling", m)
-
-        run_task(work, on_done=done, on_error=err, on_progress=self._prog)
-
-    def _after_swap(self, msg):
-        self.view.aperture = min(self.view.aperture, self.lf.c + 1)
-        self.view.u = float(np.clip(self.view.u, -self.lf.c, self.lf.c))
-        self.view.v = float(np.clip(self.view.v, -self.lf.c, self.lf.c))
-        self._sync_controls()
-        self._toggle_depth(False)
-        self._save()
-        self.status.emit(msg)
-        if self._aif_on:                     # rebuild it at the new resolution
-            self.all_in_focus()
-        else:
-            self._render()
-        self._prepare_live()
 
     # -- exports -----------------------------------------------------------
     def _ask(self, title, filt, suffix):
@@ -857,32 +767,33 @@ class Editor(QWidget):
     def _snap(self):
         return View(**self.view.to_dict()), Edits.from_dict(self.edits.to_dict())
 
+    def _offer_ai(self):
+        if ai_dialog.offered():
+            self.aiSetupWanted.emit()
+        else:
+            QMessageBox.information(self, "Big print", "The AI packages aren't installed. Run "
+                                    "setup.bat (setup.sh on Linux/macOS) to add them.")
+
     def export_picture(self):
+        _, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
+        if model and not upscale.available():
+            self._offer_ai()
+            return
         ext = list(exports.IMAGE_FORMATS.values())[self.cmb_fmt.currentIndex()]
         p = self._ask("Export picture", f"{self.cmb_fmt.currentText()}", ext)
         if not p:
             return
-        _, method, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
         view, edits = self._snap()
-        lf, base, item, pref = self.lf, self._base(), self.item, self.device_pref
+        lf, pref = self.lf, self.device_pref
         is_lf = self._is_lf()
         aif_on, aif = self._aif_on, self._aif     # export what the screen shows
 
         def work(progress=None):
-            if not is_lf:
-                img = lf.render(view, edits, hq=up > 1, up=up)
-            elif method == "ai":
-                src = lf if getattr(lf, "enhanced_scale", 1) == up else \
-                    engine.enhance(base, up, prefer=pref, cache_dir=item.cache_dir,
-                                   progress=lambda f: progress(0.7 * f) if isinstance(f, float) else progress(f))
-                img = src.render_all_in_focus(edits, lin=aif if src is lf else None) \
-                    if aif_on else src.render(view, edits)
-            elif aif_on:
-                img = base.render_all_in_focus(edits, up, lin=aif if base is lf else None,
-                                               progress=lambda f: progress(0.4 * f))
+            if aif_on:
+                img = lf.render_all_in_focus(edits, up, lin=aif, progress=lambda f: progress(0.4 * f))
             else:
-                img = base.render(view, edits, hq=up > 1, up=up,
-                                  progress=lambda f: progress(0.4 * f))
+                img = lf.render(view, edits, hq=up > 1, up=up,
+                                progress=(lambda f: progress(0.4 * f)) if is_lf else None)
             if model:
                 progress("AI upscaling (first run downloads the model)…")
                 img = upscale.ai_upscale(img, model, prefer=pref,
@@ -905,12 +816,12 @@ class Editor(QWidget):
         if not p:
             return
         view, edits = self._snap()
-        lf, base, aif_on = self.lf, self._base(), self._aif_on
+        lf, aif_on = self.lf, self._aif_on
 
         def work(progress=None):
             d, _ = lf.depth_map(progress=lambda f: progress(0.6 * f))
-            aif = base.render_all_in_focus(edits, engine.HQ)
-            img = aif if aif_on else base.render(view, edits, hq=True)
+            aif = lf.render_all_in_focus(edits, engine.HQ)
+            img = aif if aif_on else lf.render(view, edits, hq=True)
             return exports.save_depth_jpeg(img, d, p, aif=aif)
 
         self._run_export(work, "Exporting depth JPEG")
