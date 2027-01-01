@@ -957,8 +957,25 @@ brings the photo in.
 
 ## Later
 
+**Direction (the user, 2027-01-01):** what Lytro Desktop 5 could do, Studio should do too, or better, and by
+itself where it can. Methods are our own.
+
+**Automatic first, full control for those who want it:** a photo should look good untouched, but every
+automatic choice can be seen, changed, switched off and put back to automatic, one by one. The
+everyday controls stay few; the rest sits in an "Advanced" part that is closed at first. Changes never touch the
+original, and a user's own settings can be saved as a preset.
+
+**Reality before look-alike:** Lytro Desktop 5's pictures are the benchmark, but where they and reality disagree, follow reality. So judge changes on known
+truths first (white squares, hidden sensor pixels, simulated dim photos), then on Lytro's pictures. Contrast,
+colour strength and sharpness were partly fitted to Lytro's pictures and still need such a check.
+Painted blur stays out: it makes up what the camera didn't record.
+
 Features the user wants eventually, not now:
 
+- **Rework AI upscaling around the 3x render** (the user, 2027-01-01; own session): Light field 3x is now the main
+  way to export. "AI light field 2x / 4x" (DistgSSR) still starts from the small 330x330 views, so a single picture from it
+  is softer than the 3x render; its strength is that refocus, viewpoint and depth work at 654x654 live. Decide what the AI
+  should still do, build it on the 3x render or the sensor samples, and drop or relabel what no longer helps.
 - **Persistent Wi-Fi:** have the camera auto-join a home network through its
   settings DB, so Studio and the phone app can reach it without switching
   networks. It writes settings, so it needs its own safety review first.
@@ -980,6 +997,62 @@ Features the user wants eventually, not now:
   confidence. A trial of that stayed within 1.5 times on all 6, with clean outlines. For
   depth maps and depth JPEGs only: all-in-focus gained nothing from it and lost a few fine
   fibres, so it keeps the focus map.
+- **Shadows, Highlights and Contrast that keep colours** (`apply_edits_display` in `studio/engine.py`;
+  do this one first): Shadows adds the same amount to red, green and blue, which washes colour out: at
+  +100 a dark red's saturation goes from 0.76 to 0.34. Contrast does the opposite: at +40 a red goes from
+  0.57 to 0.72 (2027-01-01, worked out on single colours). Change the brightness and scale the three
+  colours together instead. Highlights also runs after bright parts are cut off at white, so it darkens them
+  without bringing detail back; it should run before that. Photos with saved adjustments will look
+  different, so old ones need to keep their look, as with `from_saved`.
+- **Tilted focus:** let the sharp distance change across the picture, so a whole tabletop or a receding
+  wall is sharp. Real refocusing with a different focus per spot, no painted blur. Automatic: click a surface
+  and fit the tilt to its distances in the focus map.
+- **Focus spread:** keep a range of distances sharp, such as a whole face or flower, and leave the rest with
+  its real blur. Automatic: click a subject and take the range from its own depth.
+- **Crop and straighten:** the Edit tab only has rotate by 90 degrees and flip. Automatic: the camera records
+  which way was down. In 84 of 86 library photos that reading is usable, and 61 of those were more than 1 degree
+  off level (typical: 1.9). Not checked yet against real horizons; offer it as a button, as some tilts are meant.
+- **Blacks, Whites and a slider per colour:** Blacks and Whites set by themselves from the photo, without
+  cutting anything off; the colours (red, yellow, green, cyan, blue, magenta) start at 0.
+- **Black and white, and toning:** now only an on/off box. Black and white: how bright each colour becomes
+  (a red-filter look darkens a blue sky), plus its own contrast. Toning: sepia, cyanotype, warm, cool or any
+  colour, with a strength, and separate colours for shadows and highlights. Automatic: a starting mix that
+  keeps things apart that differ only in colour. Ready-made looks are just starting points for the sliders.
+- **Filters that use distance** (the user wants all of Lytro Desktop's filters matched, in our own way: own
+  names, own methods, own look). One click gives a good result for this photo, with the subject found from the
+  focus map; then a strength, where it starts, and each part of the effect can be changed. They are effects,
+  so they are never on by themselves and come off again without a trace. Working names:
+  - *Colour subject:* colour fades to grey away from the subject.
+  - *Stand out:* the subject gets a little more light, contrast and colour, the rest a little less.
+  - *Soft background:* the widest blur the lens really recorded, with the whole subject kept sharp (needs
+    "Focus spread"). No painted blur, so it can't go past the real lens.
+  - *Noir:* strong black and white with darker corners, on top of "Black and white, and toning".
+  - *Old film:* faded tones, a colour cast and grain.
+  - *Tiles:* small tiles on the subject, large ones far from it.
+  - *Rippled glass:* the background seen through uneven glass, the subject clear.
+  - *Funhouse mirror:* the picture stretches and squeezes with distance.
+  - *Line drawing:* outlines from the photo and from jumps in distance, so objects get cleaner lines than
+    the photo alone gives.
+
+  Start with the first five: they need only the adjustments above. Flat photos have little distance to work
+  with, so say so there (see "Flag flat photos").
+- **Manual control of what is automatic now:** white balance by clicking something grey or by colour
+  temperature; separate strength and size for sharpening, and for brightness and colour noise; a tone curve
+  with a histogram that shows cut-off shadows and highlights; lens fringe and corner brightness correction;
+  and how much the learned clean-up steps do, including none.
+- **Adjust by distance:** brightness, contrast, colour or black and white for only the background or only the
+  subject, with soft edges. Automatic: find the subject from the focus map. Only changes what was recorded.
+- **Copy adjustments to other photos, and undo:** neither is in the Edit tab. Automatic white balance and exposure
+  should still be worked out per photo.
+- **Edit in another program:** export a 16-bit TIFF, open it there, and show the saved result next to the
+  original in the Library.
+- **Load an edited depth map:** depth maps can be exported but not brought back, so a wrong spot can't be fixed.
+- **Animations that combine moves:** focus, zoom and viewpoint in one, made from what the photo holds, and a
+  simple one for flat photos. Builds on "Focus animations that follow the subjects".
+- **Pictures for lenticular prints:** a numbered row of evenly spaced sideways views. Small: `wiggle_frames`
+  already makes such views.
+- **Lens flare, test first:** see how many photos have it. Only if enough do, work out our own way to find and
+  remove it, and show it's gone without harming real lights.
 
 ## From the research roadmap
 
