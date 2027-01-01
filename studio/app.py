@@ -21,7 +21,7 @@ from . import ai_dialog
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
 AMBER = QColor(0xE9, 0xA2, 0x3B)        # brand accent (assets/brand/BRAND.md)
-VERSION = "0.3.0-alpha.1"
+VERSION = "0.4.0-alpha.1"
 
 
 def licences_file():

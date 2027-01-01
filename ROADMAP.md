@@ -161,7 +161,7 @@ from the RAM-loader test after that backup. No errors in the app log.
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
 
-### All-in-focus, brightness and `.lfp` export (2026-12-31)
+### All-in-focus, brightness and `.lfp` export (2026-12-31, in 0.4.0-alpha.1)
 
 Found on a user's outdoor photo that Lytro Desktop rendered far better.
 
@@ -171,7 +171,7 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
   prototype beat the old way on 8 of 8 photos, and the final version on the 3 it was run on.
   Focus brackets still merge the old way.
 - **Compared with Lytro Desktop 5** on 39 photos: 25 from 2015, mostly outdoors, run through it for this,
-  and 14 room photos. Average difference from its pictures, 0.3.0-alpha.1 -> now: 0.071 -> 0.047 and
+  and 14 room photos. Average difference from its pictures, 0.3.0-alpha.1 -> 0.4.0-alpha.1: 0.071 -> 0.047 and
   0.081 -> 0.050; closer on 29 of the 39. The settings below were fitted on largely the same photos.
 - **Brightness** (`exposed` in `extralytro/look.py`): the automatic exposure is kept, except that it now
   has a floor and a ceiling: dull daylight gets brighter, photos taken in the dark stay darker. Photos with
@@ -306,7 +306,7 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
 - **Swin2SR** on top of the 3x render: 2x (faithful) adds a little crispness, 4x invents detail, also in faces.
 - **Still behind Lytro Desktop:** the outermost 8 pixels or so are softer (0.6-0.75 of its detail); very bright pink is
   paler, and the glow around flames weaker. Its pictures have jagged edges around people, ours do not.
-- **State at the end of this work** (39 photos against Lytro Desktop 5, medians, 0.3.0-alpha.1 -> now): sharpness 0.64 -> 1.05
+- **State at the end of this work** (39 photos against Lytro Desktop 5, medians, 0.3.0-alpha.1 -> 0.4.0-alpha.1): sharpness 0.64 -> 1.05
   of its, colour strength 0.70 -> 1.02, grain 0.73 -> 0.91, colour difference 19.5 -> 14.6, brightness difference
   60 -> 28. Lytro's is sharper on 14 of the 39, about half of them dim shots where much of its detail is noise. Mostly
   the same photos the settings were chosen on.
