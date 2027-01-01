@@ -9,6 +9,7 @@ upscaling the views with a neural network did, on all 12.
 """
 from __future__ import annotations
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import numpy as np
@@ -35,7 +36,10 @@ class Live:
         """From the sensor pixels (some 20 s), or None where there are none."""
         def part(a, b):
             return (lambda p: progress(a + (b - a) * p)) if progress else None
-        plain = lf.all_in_focus_linear(progress=part(0, 0.3))
+        with ThreadPoolExecutor(1) as other:        # neither needs the other
+            samples = other.submit(lf.samples)
+            plain = lf.all_in_focus_linear(progress=part(0, 0.3))
+            samples.result()
         got = lf._direct(lf.full_view(), lf.dff[0], plain, part(0.3, 1.0))
         return got and cls(plain, got[0], got[1], lf.dff[0])
 

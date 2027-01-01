@@ -173,6 +173,10 @@ from the RAM-loader test after that backup. No errors in the app log.
   On three real photos it differs from the full render by 1 to 3 of 255 levels where sharp; the 1x view by 2 to 10.
 - **Speed:** about 0.3 s per picture; the 1x view took 0.7 s before. Most of that was small blurs handed to threads
   (`direct._gauss`), now two matrix products with the same result. Auto-focus is measured on 4 threads (7.9 -> 4.8 s).
+  Box blurs (`engine._box`) no longer add up every pixel of the box, and the sensor samples are read while the focus
+  map is made: the first 3x picture of an opened photo took about 23 s and now 17 to 23 s, the same to rounding.
+- **On the graphics card?** Not built. The time is spread over dozens of steps; only some seconds of the 3x render's 10 would
+  go, once per photo, for a second copy of the renderer that only works with the AI install.
 - **Exports:** living pictures, sweeps, wiggles and stereo pairs use it. Time-lapse videos still use the 1x view: a
   3x render per frame would take some 20 s each.
 - **Library previews** come from the same picture as the photo opens in the editor, 512 px instead of the camera's own

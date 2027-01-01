@@ -298,6 +298,16 @@ def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     return engine.LightField(cap)
 
 
+def test_box_is_the_plain_mean():
+    im = np.random.default_rng(0).random((30, 41, 3)).astype(np.float32)
+    exact = im.astype(np.float64)
+    for k in (1, 3, 9, 15, 61):
+        ap = np.pad(exact, [(k // 2, k // 2)] * 2 + [(0, 0)], mode="edge")
+        want = np.stack([[ap[y:y + k, x:x + k].mean((0, 1)) for x in range(41)] for y in range(30)])
+        assert np.abs(engine._box(im, k) - want).max() < 1e-6, k
+        assert engine._box(im, k).shape == im.shape and engine._box(im, k).dtype == np.float32
+
+
 def test_shift_repeats_the_edge():
     """Not the opposite side of the picture (it showed as a line of wrong colour)."""
     im = np.zeros((12, 12, 3), np.float32)

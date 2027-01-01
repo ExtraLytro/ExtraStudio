@@ -58,12 +58,23 @@ def _splat(y, x, vals, H, W, weights=None):
 
 
 def _box(a, k=3):
+    """Mean of the k x k pixels around each (the edges are repeated)."""
     p = k // 2
     ap = np.pad(a, [(p, p), (p, p)] + [(0, 0)] * (a.ndim - 2), mode="edge")
-    out = np.zeros_like(a)
-    for dy in range(k):
-        for dx in range(k):
-            out += ap[dy:dy + a.shape[0], dx:dx + a.shape[1]]
+    H, W = a.shape[:2]
+    if k <= 9:                              # down, then across
+        rows = ap[:H].copy()
+        for d in range(1, k):
+            rows += ap[d:d + H]
+        out = rows[:, :W].copy()
+        for d in range(1, k):
+            out += rows[:, d:d + W]
+    else:                                   # the same by running sums, whose cost doesn't grow with k
+        q = np.cumsum(ap, 0, dtype=np.float64)
+        q[k:] -= q[:-k].copy()
+        q = np.cumsum(q[k - 1:], 1)
+        q[:, k:] -= q[:, :-k].copy()
+        out = q[:, k - 1:].astype(a.dtype)
     return out / (k * k)
 
 
