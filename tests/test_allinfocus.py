@@ -101,6 +101,18 @@ def test_depth_map_is_larger_for_nearer():
         g, sure = lf.depth_map(force=True)
         assert asked and "guess" in lf.depth_source and sure.max() <= 0.5
         assert abs(np.median(g[:, 60:80]) - np.median(d[20:-20, 60:80])) < 0.15
+        # clicks: the guess helps only where nothing was measured, and only if chosen
+        focus, sure = lf.guide
+        assert lf._guided_focus(45, 70) is None                     # measured there
+        sure[30:60, 55:85] = 0
+        assert abs(lf._guided_focus(45, 70) - 0.7) < 0.2
+        lf.ai_depth = False
+        assert lf._guided_focus(45, 70) is None
+        lf.ai_depth = True
+        # a guess that disagrees with what was measured mustn't steer the focus
+        Guess.predict = lambda self, img: np.arange(90.0)[:, None].repeat(90, 1)
+        lf.depth_map(force=True)
+        assert lf.guide is None
     finally:
         engine._auto_mono = was
 

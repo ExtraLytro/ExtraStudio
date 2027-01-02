@@ -434,6 +434,7 @@ class LibraryTab(QWidget):
                 from .library import camera_preview
                 lf.ref = camera_preview(it)
                 view, edits = exports.saved_view_edits(it, lf)   # as the editor opens it
+                lf.ai_depth = bool(it.edits().get("ai_depth"))
                 if mode == 0:
                     out.append(exports.save_image(lf.render(view, edits, hq=True), base + ".jpg"))
                 elif mode == 1:

@@ -98,6 +98,18 @@ def test_disparity_subpixel_recovers_fractional_plane():
     assert abs(float(np.median(core)) - d_true) < 0.1, float(np.median(core))
 
 
+def test_anchor_follows_what_was_measured():
+    from extralytro.depth import anchor
+    fused = np.zeros((120, 120), np.float32)
+    fused[:, 60:] = 1.0
+    truth = fused + 0.3                                 # the guess is off by this much
+    sure = np.ones_like(fused)
+    sure[50:70, 20:40] = 0                              # a gap in the measurements
+    measured = np.where(sure > 0, truth, 9.0)
+    assert np.abs(anchor(fused, measured, sure) - truth).max() < 0.02
+    assert np.allclose(anchor(fused, measured, 0 * sure), fused)
+
+
 def test_disparity_to_depth_monotonic():
     disp = np.array([[0.5, 1.0], [2.0, 4.0]], dtype=np.float32)
     dep = depth.disparity_to_depth(disp, focal_px=100.0, baseline=1.0)

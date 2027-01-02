@@ -193,3 +193,20 @@ def fuse_metric(mono_depth: np.ndarray, lf_depth: np.ndarray,
     a, b = affine_fit(mono[mask], lf[mask], weights=conf[mask])
     fused = (a * mono + b).astype(np.float32)
     return fused, (a, b)
+
+
+def anchor(fused: np.ndarray, lf_depth: np.ndarray, sure: np.ndarray, sizes=(121, 61, 31)):
+    """A rescaled mono depth (fuse_metric), pulled to the measured distances around each
+    spot: the shapes stay the model's, the distances follow the light field where it was
+    sure. `sizes`: widths (px) of the neighbourhood, widest first."""
+    from .depthvote import _box
+
+    def near(a, size):                          # two passes: no hard rim
+        return _box(_box(a, size // 2), size // 2)
+    w = np.asarray(sure, np.float32) ** 2
+    off = (lf_depth - fused) * w
+    add = np.zeros_like(w)
+    for size in sizes:
+        have = near(w, size)
+        add = add + np.clip(have / 0.1, 0, 1) * (near(off, size) / np.maximum(have, 1e-6) - add)
+    return (fused + add).astype(np.float32)

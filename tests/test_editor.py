@@ -382,6 +382,50 @@ def test_suggests_the_guess_only_for_poor_depth_and_one_photo():
     assert not ed.chk_ai_depth.isChecked() and not lf.ai_depth
 
 
+def test_each_photo_keeps_its_depth_choice():
+    was, mono = editor.upscale.available, editor.engine._auto_mono
+    try:
+        editor.engine._auto_mono = lambda: None
+        editor.upscale.available = lambda: True
+        ed = _editor()
+        ed.refresh_ai()
+        saved = {}
+        ed.item.save_edits = lambda d: (saved.clear(), saved.update(d))
+        ed.item.edits = lambda: dict(saved)
+        ed._save()
+        assert "ai_depth" not in saved
+        ed.chk_ai_depth.setChecked(True)
+        assert ed._save_timer.isActive()        # kept without touching anything else
+        ed._save()
+        assert saved["ai_depth"] is True
+        lf = _synthetic_lf()
+        ed._loaded(lf)                          # opened again: the map is made for clicks
+        assert ed.chk_ai_depth.isChecked() and lf.ai_depth and lf.depth is not None
+        assert ed.canvas.overlay is None        # without showing it
+        assert ed.lbl_guide.isHidden()          # no AI here after all
+        lf.depth_source = "AI guess"
+        ed._show_guide()
+        assert not ed.lbl_guide.isHidden() and "don't use it" in ed.lbl_guide.text()
+        lf.guide = lf.depth
+        ed._show_guide()
+        assert "uses this map" in ed.lbl_guide.text()
+        editor.upscale.available = lambda: False
+        ed.refresh_ai()                         # the AI is gone: measured, but not forgotten
+        ed._save()
+        assert not ed.chk_ai_depth.isChecked() and saved["ai_depth"] is True
+        editor.upscale.available = lambda: True
+        ed.refresh_ai()
+        assert ed.chk_ai_depth.isChecked()
+        ed.chk_ai_depth.setChecked(False)
+        ed._save()
+        assert "ai_depth" not in saved
+        lf = _synthetic_lf()
+        ed._loaded(lf)
+        assert lf.depth is None                 # measured: only when asked for
+    finally:
+        editor.upscale.available, editor.engine._auto_mono = was, mono
+
+
 def test_exports_with_refocus_use_the_3x_detail():
     ed = _with_live(_editor())
     lf = ed.lf

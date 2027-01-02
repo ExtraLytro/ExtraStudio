@@ -476,6 +476,7 @@ FAR = -4.0                     # all-in-focus looks this far out when things lie
 FAR_SHARE = 0.01               # of the picture, clearly stuck at its far end
 NEAR_GAP = 0.75                # a near subject is at least this far (slope) in front of the rest,
 NEAR_SHARE = 0.2               # and fills this much of what the largest depth layer does
+GUIDE_AGREES = 0.5             # correlation with the measured depth from which the AI's map may help to focus
 SPOT_SURE = 0.4                # confidence around a clicked spot that overrules the sharpness there
 VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
@@ -491,6 +492,7 @@ class LightField:
     cache_dir = None               # where load() keeps what it works out
     ai_depth = False               # depth_map(): an AI's guess from the picture instead of the measured depth
     depth_poor = False             # depth_map(): much of the measured depth is in doubt
+    guide = None                   # depth_map(): (focus by the AI's map, how sure the measured one was), if they agree
     live = None                    # studio.live.Live, once prepare_live() has run
     _gain = None                   # sensor_gain, once read
 
@@ -783,10 +785,26 @@ class LightField:
         """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest.
 
         On smooth spots, such as a cheek, the sharpest thing nearby can be the plants
-        behind it. Where the views clearly agree on another focus right there, that wins."""
-        slope = self.focus_search(y, x, win, steps)[0]
+        behind it. Where the views clearly agree on another focus right there, that wins.
+        Where nothing was measured, such as a blank wall, the AI's depth map helps, if the
+        user chose it and it is ready."""
         there, sure = self._focus_there(y, x, win)
+        if not sure:
+            guided = self._guided_focus(y, x)
+            if guided is not None:
+                return guided
+        slope = self.focus_search(y, x, win, steps)[0]
         return there if sure and abs(there - slope) > 0.25 else slope
+
+    def _guided_focus(self, y, x, r=3):
+        """Focus at a spot by the chosen AI map, or None: not chosen, not ready, or measured there."""
+        guide = self.guide                      # may be made in another thread meanwhile
+        if not self.ai_depth or guide is None:
+            return None
+        y, x = int(np.clip(y, 0, self.H - 1)), int(np.clip(x, 0, self.W - 1))
+        at = slice(max(0, y - r), y + r + 1), slice(max(0, x - r), x + r + 1)
+        focus, sure = guide
+        return float(np.median(focus[at])) if sure[at].mean() < 0.5 else None
 
     def _focus_there(self, y, x, win=None):
         """(focus at the spot by quick_map, whether that is clear)."""
@@ -970,7 +988,7 @@ class LightField:
         photo = self.develop(aif)
         d_lf, c = depthvote.clean(d_lf, c, photo)
         self.depth_poor = False
-        if guess is None and clear is not None:           # measure again from each side, and compare
+        if clear is not None:           # measure again from each side, and compare
             lo, hi = self.map_range
             slopes = np.linspace(lo, hi, int(round(24 * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))) + 1)
 
@@ -990,12 +1008,15 @@ class LightField:
             self.depth_poor = share >= depthvote.POOR
         self.depth_source = "measured by the light field"
         if guess is not None:
+            self.guide = None
             m = guess.predict(_color.to8(photo))
             fused, (a, _b) = lfdepth.fuse_metric(m, d_lf, c, conf_thresh=0.4)
             r = np.corrcoef(m.ravel(), d_lf.ravel())[0, 1]
             # Only trust the light-field scale when it agrees with the AI ordering;
             # on far/flat scenes the F01 baseline gives noise and the fit can flip.
             if a > 0 and np.isfinite(r) and r > 0.2:
+                if r > GUIDE_AGREES and self._is_one_photo():
+                    self.guide = np.clip(lfdepth.anchor(fused, d_lf, c), *self.slope_range), c
                 d_lf, self.depth_source = fused, "AI guess, on the light field's scale"
             else:
                 d_lf = (m - m.min()) / max(float(np.ptp(m)), 1e-9)
