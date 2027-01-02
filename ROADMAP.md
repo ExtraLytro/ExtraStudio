@@ -385,7 +385,14 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
 - **Next, from [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21) and our own tests:**
   - A wider focus range for close-ups: the background of the bee sample is sharpest at about -3.25,
     but the Focus slider stops at -1.5. Lytro Desktop can bring it into focus. (All-in-focus now reaches it, see above.)
-  - Auto-focus sometimes misses the subject: too near in that report, too far on two close-ups of a figure.
+  - Auto-focus missed near subjects in front of something textured (a face before plants, a toy before a
+    kitchen), because it followed the most detail. It now prefers a clear near subject: one that fills a fair
+    share of the picture with empty depth behind it (`near_subject` in `studio/engine.py`). Of 86 photos it
+    changes two, both close-ups of a figure that were wrong; the rest stay as they were. On 80 composites (real
+    heads pasted before real scenes) it gets 61 right, before 7. Clicking a smooth spot such as a cheek now
+    follows the depth there: 8 of 640 such clicks miss, before 63.
+    Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
+    of too near, and the tester's own photos, which we have not seen.
 
 ## First alpha (2026-12-26)
 
