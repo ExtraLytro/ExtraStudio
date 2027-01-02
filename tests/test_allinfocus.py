@@ -68,16 +68,41 @@ def test_depth_map_is_larger_for_nearer():
     lf = LightField.__new__(LightField)
     rng = np.random.default_rng(2)
     far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
-    lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+    lf.S, lf.c, lf.H, lf.W = 7, 3.0, 90, 90
     lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
     for a in range(7):
         for b in range(7):
             v = shift_bilinear(far, 0.5 * (a - 3), 0.5 * (b - 3))            # focus -0.5
             v[:, 45:] = shift_bilinear(near, -0.7 * (a - 3), -0.7 * (b - 3))[:, 45:]
             lf.R[a, b] = v[..., None]
-    lf.depth = None
-    d, _ = lf.depth_map(mono=None)
+    lf.depth = lf.source = lf._samples = None
+    lf.develop = lambda img: np.clip(img, 0, 1)
+    d, _ = lf.depth_map()
     assert np.median(d[20:-20, 60:80]) > np.median(d[20:-20, 10:30]) + 0.8
+    assert lf.depth_source == "measured by the light field"
+    assert not lf.depth_poor
+    clean, lf.R = lf.R, lf.R + rng.normal(0, 1.5, lf.R.shape).astype(np.float32)
+    _, sure = lf.depth_map(force=True)          # drowned in noise: says so
+    assert lf.depth_poor and sure.mean() < 0.5
+    lf.R = clean
+    # an AI's guess is only used when asked for, and is never called sure
+    from studio import engine
+    asked, was = [], engine._auto_mono
+
+    class Guess:
+        def predict(self, img):
+            asked.append(img.shape)
+            return np.where(np.arange(90) >= 45, 1.0, 0.0)[None].repeat(90, 0)
+    engine._auto_mono = Guess
+    try:
+        lf.depth_map(force=True)
+        assert not asked
+        lf.ai_depth = True
+        g, sure = lf.depth_map(force=True)
+        assert asked and "guess" in lf.depth_source and sure.max() <= 0.5
+        assert abs(np.median(g[:, 60:80]) - np.median(d[20:-20, 60:80])) < 0.15
+    finally:
+        engine._auto_mono = was
 
 
 def test_all_in_focus_looks_further_out_only_when_needed():
@@ -85,7 +110,7 @@ def test_all_in_focus_looks_further_out_only_when_needed():
     far, near = (_box(rng.random((90, 90)), 3) for _ in range(2))
     for at, wider in ((-3.0, True), (-0.5, False)):
         lf = LightField.__new__(LightField)
-        lf.S, lf.c, lf.H, lf.W, lf.px = 7, 3.0, 90, 90, 1.0
+        lf.S, lf.c, lf.H, lf.W = 7, 3.0, 90, 90
         lf.R = np.zeros((7, 7, 90, 90, 3), np.float32)
         for a in range(7):
             for b in range(7):

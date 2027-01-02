@@ -62,8 +62,6 @@ a = Analysis(
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "LICENSE"), "."),
            (BRAND, "studio/assets/brand"),
-           (os.path.join(ROOT, "extralytro", "third_party", "LICENSE-BasicLFSR.txt"),
-            "extralytro/third_party"),
            (os.path.join(ROOT, "extralytro", "ai_packages.json"), "extralytro"),
            (os.path.join(ROOT, "extralytro", "refine.npz"), "extralytro"),
            (os.path.join(ROOT, "extralytro", "dimlight.npz"), "extralytro"),

@@ -39,13 +39,6 @@ HUB = {
                 "d41175c0d889477ca8fc67191e540faef14baf6275157b3fdecf78469e6bbf84",
             "model.safetensors":
                 "4e01e34ed5549b529b70b92d53226bc370f03041977b390d3dde45d47f516cf9"}),
-    "caidas/swin2SR-classical-sr-x2-64": (
-        "cee1c923c6a37361c6e5650b65dcf4be821e5d52", {
-            "config.json": "11179bdfd48394977f7fe6177b3a87d9c2c6fa2a67a4b3a7376229ca407f0376",
-            "preprocessor_config.json":
-                "cbc36266fcc93d5bc1e9ca69bcc648ae9d268918ad14cd3507216740f129cc4d",
-            "model.safetensors":
-                "a515955815ab6dba3a9331d8c75db13a5166a5ffbcebf1a95ab676a5656ac4fb"}),
     # only published in the older pickle format, so the check matters most here
     "caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr": (
         "bb13f02e45e88d00b6c202b3fbe6a181af144606", {
@@ -55,15 +48,6 @@ HUB = {
             "pytorch_model.bin":
                 "4a5f52a20932085557ed115f87c0ee8385e12f2719108c0dfd38c64aedea4710"}),
 }
-
-# DistgSSR weights from the BasicLFSR v1.0 release: file -> sha256
-DISTGSSR = {
-    "DistgSSR_2xSR_5x5.pth.tar":
-        "1d1b6edc8dee563abffacd6cd82563df5e2e6c28966f71a363b838127e9b935b",
-    "DistgSSR_4xSR_5x5.pth.tar":
-        "43344b5dd830183cae3cc5938c30aa62c742e568fd11dd831a6bbf048540c352",
-}
-
 
 class ModelFileError(RuntimeError):
     """A model file isn't the one ExtraStudio knows."""

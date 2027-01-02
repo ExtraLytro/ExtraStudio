@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from dataclasses import dataclass
 
 import numpy as np
@@ -285,8 +286,24 @@ def _at(m, y, x):
 _POOL = ThreadPoolExecutor(min(8, os.cpu_count() or 4))       # numpy lets go of the GIL
 
 
+@lru_cache(64)
+def _gauss_matrix(n, s):
+    """What a Gaussian blur does to a row of n pixels (the edges are repeated)."""
+    r = max(1, int(3 * s))
+    k = np.exp(-np.arange(-r, r + 1) ** 2 / (2 * s * s))
+    m = np.zeros((n, n))
+    at = np.arange(n)
+    for d in range(-r, r + 1):
+        np.add.at(m, (at, np.clip(at + d, 0, n - 1)), k[d + r] / k.sum())
+    return m.astype(np.float32)
+
+
 def _gauss(img, s):
-    """Gaussian blur, in strips that fit the processor's cache."""
+    """Gaussian blur, in strips that fit the processor's cache. A small picture takes two
+    matrix products: the same numbers, many times faster."""
+    if img.size < 120_000:
+        H, W = img.shape
+        return _gauss_matrix(H, float(s)) @ img @ _gauss_matrix(W, float(s)).T
     r = max(1, int(3 * s))
     k = np.exp(-np.arange(r + 1) ** 2 / (2 * s * s))
     k /= k[0] + 2 * k[1:].sum()
