@@ -372,7 +372,7 @@ The model downloads on first use; see [From source](#from-source).
 | Auto-rotate | yes, upside down and one sideways direction |
 | Live view, motion-triggered capture | yes (Wi-Fi) |
 | On-camera scripts | **not yet** |
-| Import from the camera's own shutter | **not yet** |
+| Import from the camera's own shutter (Wi-Fi only) | partly: one picture, which came in by itself |
 | USB on PCs other than the development machine | yes, on two more Windows PCs (one of them a user's, with their own camera: connect, back up 72 photos and import) |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.

@@ -1017,6 +1017,10 @@ at its next read (`client.stopping`), and the next connection finishes the photo
 new photos" is on (`Library.unfinished`). On the camera: closed in 1.3 s partway through a RAW,
 and the finished RAW was identical to an earlier import.
 
+**0.5.0-alpha.1, the Windows download (2027-01-01):** the maintainer tried it with the camera over USB
+before it was published and found no problems. The steps weren't written down, so closing during an
+import over USB is still to check. The Wi-Fi fixes above were tried from source, not in the download.
+
 **Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
 (`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.
 The Lua-console upload is the fallback, and the only way over USB. In the one try over Wi-Fi
