@@ -953,8 +953,14 @@ a growing pause (2–30 s); if the port never answers, it says so in the log. US
 no event port, so nothing changes there. Tests: `tests/test_events.py` (fake event
 server, line endings, reconnect, the tab's import decision). **On hardware
 (2027-01-01, outside Studio):** 5677 answers while 5678 is open, and each of 5 shutter
-presses gave `NewPictureAvailable` with the picture's id 2.4-3.1 s later. Still to do: see
-Studio itself bring the photo in.
+presses gave `NewPictureAvailable` with the picture's id 2.4-3.1 s later. **In Studio** one
+press brought the photo in by itself. It took 2 minutes, 37 s of them fetching the other 67
+thumbnails again; thumbnails are now kept and only new photos' are fetched.
+**Closing the event connection makes the camera drop the command connection** within 0.2 s
+(3 of 3). That broke Reconnect, and closing Studio left the camera's idle power-off off.
+Now the events close before a new connection and after the last command: 3 connections in a
+row worked on the camera. If the watcher itself loses its link, the command link may still go
+with it; a download then reconnects by itself, other commands need Reconnect.
 
 **Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
 (`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.

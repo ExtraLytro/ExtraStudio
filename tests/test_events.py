@@ -189,6 +189,99 @@ def test_camera_tab_imports_only_pictures_it_has_not_seen():
         tab.shutdown()
 
 
+def _tab(root):
+    from PySide6.QtCore import QSettings
+    from studio import camera_tab as CT
+    from studio.library import Library
+    return CT.CameraTab(Library(root), QSettings(os.path.join(root, "s.ini"), QSettings.IniFormat))
+
+
+def test_known_thumbnails_are_not_fetched_again():
+    import tempfile
+    import numpy as np
+    from extralytro import camops
+    from studio import camera_tab as CT
+
+    def cap(stem, size=1):
+        return camops.Capture("100PHOTO", stem, {"RAW": size, "128": 1})
+    fetched = []
+
+    class StubSession:
+        worker = SimpleNamespace(cam=object())
+
+        def submit(self, fn, *a, on_done=None, **k):
+            if fn is CT.job_thumb:
+                fetched.append(a[0].stem)
+                on_done((a[0], np.zeros((128, 128, 3), np.uint8)))
+
+    with tempfile.TemporaryDirectory() as root:
+        tab = _tab(root)
+        tab._need_hot_pixels = False
+        real, tab.session = tab.session, StubSession()
+        tab._show_list([cap("IMG_0001"), cap("IMG_0002")])
+        assert fetched == ["IMG_0001", "IMG_0002"]
+        tab._show_list([cap("IMG_0001"), cap("IMG_0002"), cap("IMG_0003")])
+        assert fetched[2:] == ["IMG_0003"]            # only the new one
+        tab._show_list([cap("IMG_0001", 2), cap("IMG_0003")])
+        assert fetched[3:] == ["IMG_0001"]            # a reused name is another photo
+        assert len(tab._thumbs) == 2                  # IMG_0002 is gone and forgotten
+        tab.session = real
+        tab.shutdown()
+
+
+def test_events_close_before_reconnecting_and_after_the_last_command():
+    """Closing the event connection makes the camera drop the command connection."""
+    import tempfile
+    from studio import camera_tab as CT
+
+    log = []
+
+    class Watcher:
+        def stop(self):
+            log.append("events closed")
+
+        def wait(self):
+            log.append("waited")
+
+        def blockSignals(self, on):
+            pass
+
+    class Cam:
+        def shell(self, cmd, **k):
+            log.append(cmd)
+            return ""
+
+        def read_uart(self):
+            return ""
+
+        def close(self):
+            log.append("closed")
+
+    def fail(*a, **k):
+        log.append("connect")
+        raise OSError("no camera")
+
+    import extralytro
+    with tempfile.TemporaryDirectory() as root:
+        tab = _tab(root)
+        tab._err = lambda msg: log.append("error")
+        tab.mode.setCurrentText("Wi-Fi")
+        tab._events = Watcher()
+        real, pause = extralytro.LytroClient, CT.EVENT_CLOSE_PAUSE
+        extralytro.LytroClient, CT.EVENT_CLOSE_PAUSE = fail, 0
+        try:
+            tab.connect_camera()
+            assert pump(lambda: "error" in log)
+        finally:
+            extralytro.LytroClient, CT.EVENT_CLOSE_PAUSE = real, pause
+        assert log == ["events closed", "waited", "connect", "error"] and tab._events is None
+        log.clear()
+        tab._events, tab.session.worker.cam = Watcher(), Cam()
+        tab.chk_awake.setChecked(True)
+        tab.shutdown()
+        assert log == ["rfiidle 1", "closed", "events closed"], log
+
+
 def test_first_connection_shows_dark_frame_progress_and_clears_it():
     """The status used to say "Fetching the dark frame" for good, as if stuck."""
     import tempfile

@@ -6,6 +6,10 @@ NewPictureAvailable to pick up pictures taken with the camera's own shutter
 button. Confirmed on a camera (fw 1.0a208, 2027-01-01): the event comes 2-3 s after the
 shutter press, next to an open command link. The watcher stays quiet if it can't
 connect, and the rest of Studio doesn't depend on it.
+
+Closing the event connection makes the camera drop the command connection too,
+within 0.2 s (3 of 3 tries, 2027-01-01). So stop a watcher before opening a command
+connection, or after the last command, never in between.
 """
 
 import socket
@@ -66,6 +70,11 @@ class EventWatcher(QObject):
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    def wait(self, timeout=6):
+        """After stop(): wait until the event connection is really closed."""
+        if self._thread is not None:
+            self._thread.join(timeout)
 
     def _run(self):
         fails = 0
