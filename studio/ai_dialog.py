@@ -77,7 +77,7 @@ class AiDialog(QDialog):
                       "pytorch.org and, for Radeon cards, amd.com, under their makers' own "
                       "licences; the NVIDIA, AMD and Intel parts include closed-source "
                       "libraries. Each "
-                      "file is checked before use. The AI models (14 to 95 MB each) download "
+                      "file is checked before use. The AI models (47 to 95 MB each) download "
                       "the first time you use a feature.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
