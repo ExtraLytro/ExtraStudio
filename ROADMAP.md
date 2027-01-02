@@ -433,8 +433,12 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
     follows the depth there: 8 of 640 such clicks miss, before 63.
     Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
     of too near, and the tester's own photos, which we have not seen.
-    **Still wrong in 0.5.0** on the tester's close-up of a person before plants. They said the face only gets sharp near the slider's
-    near end. `near_subject` leaves out what sits at the very end of the range (`reach`), so that may be why; not confirmed.
+    **Subjects at the near end of the slider (2027-01-02).** In 0.5.0 the tester's close-up of a person before plants still focused on
+    the plants; they said the face only gets sharp near the slider's near end. Anything within 0.06 of that end was left out as too near.
+    When more than 5% of the picture is stuck there, auto-focus now looks on to 3.0, and takes a subject up to 0.2 beyond the end: at 1.5 that
+    is still close to sharp. On 133 photos one changes, by 0.01; none of them shows the fault. With softened subjects pasted into 6 real
+    scenes at 1.5, 1.6 and 1.7, it gets 17 of 18 right, before 6; at 1.9 and 2.3 nothing changed. Looking further takes about a second, on 19 of
+    the 133 photos. The tester still has to confirm it on theirs.
   - **Depth of smooth subjects:** the cleaned-up map of their two ceramic heads is mostly grey. Check that the AI map is offered for such photos.
   - **After an export,** an "Open folder" button: the tester couldn't find the saved picture.
 

@@ -226,6 +226,12 @@ def test_autofocus_prefers_a_smooth_near_subject():
     assert abs(lf.autofocus() - 1.0) < 0.2
 
 
+def test_autofocus_takes_a_subject_at_the_near_end():
+    """At the end of the range or just beyond, it is still close to sharp there."""
+    for near in (1.5, 1.6):
+        assert abs(_near_smooth_before_texture(near=near).autofocus() - 1.5) < 0.12, near
+
+
 def test_autofocus_ignores_what_is_too_near_to_be_sharp():
     lf = _near_smooth_before_texture(near=2.2)
     assert abs(lf.autofocus() + 0.4) < 0.2

@@ -170,6 +170,11 @@ def _centred(H, W):
     return np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
 
 
+def _eighths(nearest):
+    """Focus steps of 1/8 from the far end of the range."""
+    return np.linspace(SLOPE_RANGE[0], nearest, int(round((nearest - SLOPE_RANGE[0]) * 8)) + 1)
+
+
 def _peak(slopes, scores):
     """The slope of the highest score, refined between steps."""
     k = int(np.argmax(scores))
@@ -477,6 +482,9 @@ FAR_SHARE = 0.01               # of the picture, clearly stuck at its far end
 NEAR_GAP = 0.75                # a near subject is at least this far (slope) in front of the rest,
 NEAR_SHARE = 0.2               # and fills this much of what the largest depth layer does
 GUIDE_AGREES = 0.5             # correlation with the measured depth from which the AI's map may help to focus
+NEARER = 3.0                   # auto-focus looks this near when NEAR_STUCK of the picture is at the
+NEAR_STUCK = 0.05              # near end of SLOPE_RANGE, to see what is only just beyond it:
+NEAR_BLUR = 0.2                # up to this far, a subject is still close to sharp at that end
 SPOT_SURE = 0.4                # confidence around a clicked spot that overrules the sharpness there
 VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
@@ -886,12 +894,15 @@ class LightField:
         """focus_map at half size (four times faster, and surer on smooth surfaces):
         (slope, confidence), kept for the next question."""
         if self._quick is None:
-            R = self.R.mean(-1)
-            R = R[:, :, :self.H // 2 * 2, :self.W // 2 * 2]
-            R = (R[:, :, ::2, ::2] + R[:, :, 1::2, ::2] + R[:, :, ::2, 1::2] + R[:, :, 1::2, 1::2]) / 4
-            slope, conf = focus_map(R[..., None], np.linspace(*SLOPE_RANGE, 25) / 2)
-            self._quick = slope * 2, conf
+            self._quick = self._half_size_map(SLOPE_RANGE[1])
         return self._quick
+
+    def _half_size_map(self, nearest):
+        R = self.R.mean(-1)
+        R = R[:, :, :self.H // 2 * 2, :self.W // 2 * 2]
+        R = (R[:, :, ::2, ::2] + R[:, :, 1::2, ::2] + R[:, :, ::2, 1::2] + R[:, :, 1::2, 1::2]) / 4
+        slope, conf = focus_map(R[..., None], _eighths(nearest) / 2)
+        return slope * 2, conf
 
     def near_subject(self, than):
         """Focus of a clear subject well in front of `than`, or None.
@@ -899,12 +910,19 @@ class LightField:
         Detail alone favours textured surroundings: plants behind a face, a kitchen
         behind a toy. So this counts how much of the picture lies at each depth, however
         faint its detail. A subject has a fair share of it and empty depth behind it;
-        a floor or table running towards the camera has no such gap. What sits at the
-        very end of the range is nearer still, can't be made sharp, and doesn't count."""
+        a floor or table running towards the camera has no such gap. What is nearer than
+        the range reaches can't be made sharp and doesn't count, unless only just."""
         slope, conf = self.quick_map()
         w = conf * _centred(*slope.shape)
-        at = np.linspace(*SLOPE_RANGE, 25)
-        reach = slope < SLOPE_RANGE[1] - 0.06
+        end = nearest = SLOPE_RANGE[1]
+        stuck = slope >= end - 0.06             # at the end of the range or anywhere beyond
+        reach = ~stuck
+        if (w * stuck).sum() > NEAR_STUCK * w.sum():
+            nearest = NEARER
+            slope, conf = self._half_size_map(nearest)
+            w = conf * _centred(*slope.shape)
+            reach = slope < end + NEAR_BLUR
+        at = _eighths(nearest)
         layer = [w * np.clip(1.5 - np.abs(slope - s) / 0.25, 0, 1) for s in at]
         share = np.array([v.sum() for v in layer])
         sharp = np.array([(v * reach).sum() for v in layer])
@@ -914,7 +932,7 @@ class LightField:
                     and sharp[k] > NEAR_SHARE * share.max()
                     and share[k0:k].min() < 0.5 * sharp[k]):
                 v = layer[k] * reach
-                return float((v * slope).sum() / v.sum())
+                return min(float((v * slope).sum() / v.sum()), end)
         return None
 
     def focal_stack(self, n=12, aperture=99.0, progress=None, span=None):
