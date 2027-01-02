@@ -45,19 +45,20 @@ sensor to record the direction of light. [Why they look soft](docs/USER_GUIDE.md
 sensor data for detail the normal view can't show, at about 990×990 pixels and with no AI
 to install. On 39 photos compared with Lytro Desktop 5, typical sharpness and colour strength
 are now level with its pictures; it is still sharper in some, mostly very close subjects and dim
-shots. The pictures below are from version 0.3.0-alpha.1; "before" is 0.2.0-alpha.1.
+shots. Below, the same photos from version 0.2.0-alpha.1 and version 0.5.0-alpha.1, each at its best
+without AI and with the same focus and default settings.
 
-<img src="docs/images/quality-turtle.jpg" alt="Close-up of a small turtle figure, before and after: less speckle, crisper eyes and mouth, and more contrast">
+<img src="docs/images/quality-turtle.jpg" alt="Close-up of a small turtle figure in versions 0.2 and 0.5: the speckle is gone, the shirt's flowers are crisper and there is more contrast">
 
-<img src="docs/images/quality-cat-face.jpg" alt="Close-up of a grey cat's face, before and after: the yellow-green cast is gone and the fur is grey">
+<img src="docs/images/quality-cat-face.jpg" alt="Close-up of a grey cat's face in versions 0.2 and 0.5: the yellow-green cast is gone, and the fur is grey with finer hairs showing">
 
-<img src="docs/images/quality-cat.jpg" alt="The whole cat with everything in focus, before and after: natural colours on the cat and the carpet">
+<img src="docs/images/quality-cat.jpg" alt="The whole cat with everything in focus in versions 0.2 and 0.5: natural colours on the cat and the carpet, and more detail">
 
 [How it works](docs/USER_GUIDE.md#upscaling).
 
-**Refocus at full detail.** Click anything, or drag focus, aperture and viewpoint: the picture stays at
-that same 3x detail. Colour, exposure, contrast and the usual adjustments are all
-there, and nothing you change touches the original.
+**Refocus at full detail.** Photos open focused on what looks like the subject. Click
+anything, or drag focus, aperture and viewpoint: the picture stays at that same 3x detail.
+Colour, exposure, contrast and the usual adjustments are all there, and nothing you change touches the original.
 
 **AI is optional.** Pictures and depth maps come from what the camera measured. If you like, AI can enlarge for
 extra-large prints, or guess a smoother depth map from the picture.

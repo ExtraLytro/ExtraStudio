@@ -32,6 +32,17 @@ First real-camera session. Everything below is verified on the device over Wi-Fi
 - **`rfibat` prints two charges:** `Battery at V volts (N%)` is what the camera's screen shows;
   `State of Charge: N%` is the gauge chip's, which still reads about 24% at the screen's 0%.
 
+### Uploads and the event port over Wi-Fi (fw 1.0a208, 2027-01-01)
+- **Native upload works:** LOAD 0x01 with its flag byte set to 1 opens a file for writing, 0xC5 writes
+  chunks at a u32 offset, 0xC3 closes it. 77 KB took 1.8 s and read back identical. Each
+  successful write answers with length 1, not the byte count, so only reading the file back shows a
+  short write. Keep to `I:`: from the firmware code, creating or writing on `C:` asserts and reboots the camera.
+- **A file stays open after a download or upload** until 0xC3, and the camera won't delete it before that.
+- **Event port (TCP 5677)** works next to an open command connection (5678). `NewPictureAvailable`
+  came 2.4-3.1 s after each of 5 shutter presses.
+- **Closing the event connection drops the command connection** too, within 0.2 s (3 of 3 tries). Close
+  it before opening a command connection, or after the last command.
+
 ### Download protocol bug FIXED (also affects upstream lytroctrl)
 The `Read` command (0xC4/0x00) takes a **4-byte little-endian file offset at byte
 15 of the frame**. lytroctrl (and our first cut) sent none, so every read returned

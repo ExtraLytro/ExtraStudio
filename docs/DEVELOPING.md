@@ -15,7 +15,8 @@
   The picture itself: `direct.py` (3x render from the sensor pixels), `refine.py` (two small
   networks in plain numpy, for detail and for dim photos; weights in `refine.npz` and
   `dimlight.npz`), `look.py` (white balance, tone and colour like Lytro Desktop's),
-  `linenoise.py` (row and column noise).
+  `linenoise.py` (row and column noise). Depth maps: `depthvote.py` (cleans up the measured depth and
+  marks what is unsure). `modelfiles.py` has the checksums of the optional AI models.
   `safety.py` holds the command blocklist and the Console's allowlist; `luatools.py`
   packs and checks the scripts in `lua/`
 - `tools/install_deps.py`: hardware-aware installer used by `setup.bat`

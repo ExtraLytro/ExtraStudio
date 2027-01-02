@@ -126,7 +126,7 @@ time a feature needs it, and works offline after that:
 | Feature | Model | Size | Stored in |
 |---|---|---|---|
 | AI-guessed depth (optional) | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
-| Big prints | Swin2SR 4x | downloads on first use | `.cache/huggingface` in your user folder |
+| Big prints | Swin2SR 4x | about 47 MB | `.cache/huggingface` in your user folder |
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
 installed" (or "AI features need torch" in a source install) means the AI packages
@@ -142,9 +142,11 @@ and read its last lines.
 - **Update the download:** unpack the new version into a new folder and delete the
   old one. The AI parts are kept separately, so you don't need to fetch them again.
 - **Update a source install:** download the new ZIP, or `git pull`, and run setup again.
-- **Remove:** delete the ExtraStudio folder. AI parts, models and logs are in
+- **Remove:** delete the ExtraStudio folder. AI parts and logs are in
   `.extralytro` in your user folder (AI parts are in the folder you chose, if you
-  changed it).
+  changed it). The AI models are in `.cache/huggingface`, which other AI programs may use too.
+- **Used AI light field in version 0.4 or older?** Its models are no longer used. You can delete the
+  `.extralytro/models` folder (up to 28 MB).
 - **Your photos** are separate, by default in `Pictures/ExtraLytro Library`. Updating
   or removing ExtraStudio doesn't touch them.
 
@@ -192,7 +194,7 @@ ExtraStudio sends the code again on every connection. Some features you use afte
 do change things on the camera, such as its clock; see [Camera tab](#camera-tab) and
 [Safety](#safety).
 
-This has been tested on one camera, with firmware 1.0a208. Other firmware versions
+This has been tested on two cameras, both with firmware 1.0a208. Other firmware versions
 haven't been tried. Because the code comes from the serial number, remove the serial
 from logs and screenshots before you share them.
 
@@ -212,10 +214,12 @@ repair hot pixels. A progress bar shows how far along it is, and it's only done 
 - **Sets the camera's clock** from the PC on connect. The F01's clock resets to
   2011 when it loses power, which dates new photos 2011.
 - **Keeps the camera awake** while connected (pauses its idle power-off, which
-  also drops Wi-Fi), and restores it when you disconnect.
+  also drops Wi-Fi), and restores it when you close ExtraStudio.
 - **Import selected / import all new**: each file is checked against its size on the
   camera, and an interrupted import carries on where it stopped. If
-  the Wi-Fi link drops mid-download, it reconnects and retries.
+  the Wi-Fi link drops mid-download, it reconnects and retries. You can close ExtraStudio during an
+  import: with "Import new photos" ticked, the photo that was cut short is finished the next time you
+  connect. Import any others that were still waiting yourself.
 - **Back up everything**: all photos, every log and crash file, and the camera's
   internal system files. Those include this camera's own calibration (white
   images, microlens calibration, hot pixels, device configs), about 1 GB, kept under
@@ -250,8 +254,8 @@ repair hot pixels. A progress bar shows how far along it is, and it's only done 
   network), with optional motion-triggered pictures.
 - **On-camera scripts** (experimental, not yet tried on a real camera): sends a
   small time-lapse, focus-bracket or dark-frame program to the camera's `I:\LUA`
-  folder and starts it. It keeps running after you disconnect; press MENU on the
-  camera to stop a time-lapse.
+  folder and starts it. Sending takes about a second over Wi-Fi and longer over USB. It keeps running
+  after you disconnect; press MENU on the camera to stop a time-lapse.
 - **Import from the camera's own shutter** (experimental, Wi-Fi only): with "Import
   new photos" ticked, pictures you take on the camera are imported too.
 
@@ -275,6 +279,9 @@ All edits are non-destructive and saved per photo.
   viewpoint shift (perspective), all-in-focus. Colour adjustments and picture exports
   keep the all-in-focus look; clicking the photo or moving a focus slider leaves it.
   Behind a close-up, all-in-focus can reach further back than the focus slider does.
+- **Auto-focus** chooses the focus when you first open a photo. It prefers a clear subject up close over a
+  detailed background. It can still miss small faces low in the picture, and anything closer than the
+  focus slider reaches. If it misses, click what you want sharp.
 - **Live 3x**: refocus, aperture, viewpoint and all-in-focus at about 990×990 pixels, without AI. When you
   open a photo for the first time you see the normal view for about 20 seconds while its detail is worked out;
   you can already edit. It's kept with the photo (8 MB), so the next time it's there at once. While you drag a
@@ -371,7 +378,8 @@ The model downloads on first use; see [From source](#from-source).
 | Manual exposure over Wi-Fi | partly: bracket frames, but not a single manual shot (verified over USB) |
 | Auto-rotate | yes, upside down and one sideways direction |
 | Live view, motion-triggered capture | yes (Wi-Fi) |
-| On-camera scripts | **not yet** |
+| Reconnecting, and closing during an import | yes over Wi-Fi; closing during an import not yet over USB |
+| On-camera scripts | **not yet**: sending one over Wi-Fi works, but none has been run from ExtraStudio |
 | Import from the camera's own shutter (Wi-Fi only) | partly: one picture, which came in by itself |
 | USB on PCs other than the development machine | yes, on two more Windows PCs (one of them a user's, with their own camera: connect, back up 72 photos and import) |
 
