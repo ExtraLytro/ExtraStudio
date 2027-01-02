@@ -294,9 +294,11 @@ All edits are non-destructive and saved per photo.
   rotate/flip, presets.
 - Depth map, measured by the light field: how far things shift between its views. The photo is used to
   tell surfaces apart, so stray measurements are outvoted by their neighbours, but no depth is made up. Grey
-  means unsure: blank, dark or overexposed areas. It works best close up; several metres away everything looks
+  means unsure: blank, dark or overexposed areas, and spots where the left, right, top and bottom views
+  disagree. It works best close up; several metres away everything looks
   about equally far. With AI installed you can tick **Let AI guess it from the picture instead**: smooth,
-  complete shapes, but Depth Anything v2 makes them up by looking at the flat picture.
+  complete shapes, but Depth Anything v2 makes them up by looking at the flat picture. When much of a photo's
+  depth is in doubt, the Depth tab suggests it, for that photo only; it never switches by itself.
 
 **Why do photos look soft?** The sensor records about 3280×3280 pixels, but the camera
 spends them on two things: where light lands and which direction it came from. Each spot

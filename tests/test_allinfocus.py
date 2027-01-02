@@ -80,6 +80,11 @@ def test_depth_map_is_larger_for_nearer():
     d, _ = lf.depth_map()
     assert np.median(d[20:-20, 60:80]) > np.median(d[20:-20, 10:30]) + 0.8
     assert lf.depth_source == "measured by the light field"
+    assert not lf.depth_poor
+    clean, lf.R = lf.R, lf.R + rng.normal(0, 1.5, lf.R.shape).astype(np.float32)
+    _, sure = lf.depth_map(force=True)          # drowned in noise: says so
+    assert lf.depth_poor and sure.mean() < 0.5
+    lf.R = clean
     # an AI's guess is only used when asked for, and is never called sure
     from studio import engine
     asked, was = [], engine._auto_mono

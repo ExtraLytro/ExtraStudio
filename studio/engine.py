@@ -209,19 +209,20 @@ def fuse_focal_stack(frames, k_lo=2.0, k_hi=8.0, fill_k=15, smooth_k=5, pre=3):
     return out.astype(np.float32), idx, w
 
 
-def focus_map(R, slopes, reach=2.3, weak=0.6, strong=4.0, cap=12.0, progress=None):
+def focus_map(R, slopes, reach=2.3, weak=0.6, strong=4.0, cap=12.0, progress=None, use=None):
     """Which focus makes the views (S,S,H,W,3) agree, per pixel: (slope, confidence 0..1).
 
     Sharpness in a focal stack is fooled by strong edges: out of focus, a bright sky
     or lamp spreads a sharp-rimmed halo over its surroundings, which then get a wrong
     focus and come out smeared. Views only agree at the right focus. Weak spots
     follow their neighbours: a focus step of one costs `weak`, any jump `strong`
-    (semi-global matching, Hirschmuller 2008), in units of the noise."""
+    (semi-global matching, Hirschmuller 2008), in units of the noise. `use`: (S,S) mask
+    of the views to go by."""
     S, c, n = R.shape[0], (R.shape[0] - 1) / 2.0, len(slopes)
     views = []
     for a in range(S):
         for b in range(S):
-            if np.hypot(a - c, b - c) <= reach:
+            if np.hypot(a - c, b - c) <= reach and (use is None or use[a, b]):
                 g = np.sqrt(np.maximum(R[a, b].mean(-1), 0) + 1e-3)      # even noise
                 views.append((a - c, b - c, g))
 
@@ -468,6 +469,7 @@ class LightField:
     source = None                  # (raw, txt) paths, for the high-quality render
     cache_dir = None               # where load() keeps what it works out
     ai_depth = False               # depth_map(): an AI's guess from the picture instead of the measured depth
+    depth_poor = False             # depth_map(): much of the measured depth is in doubt
     live = None                    # studio.live.Live, once prepare_live() has run
     _gain = None                   # sensor_gain, once read
 
@@ -868,20 +870,39 @@ class LightField:
         aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
         dff, dconf = self.dff
         c = np.clip(dconf - 1, 0, 1)
+        clear = None
         d_lf = dff           # a nearer point comes into focus at a higher slope (== -disparity)
         if getattr(self, "members", None) is not None:       # focus merge: sharpness only so far
             disp, conf = lfdepth.disparity_subpixel(self.R, slopes=np.linspace(*SLOPE_RANGE, 17))
             d_lf = np.where(conf > 0.35, -disp, d_lf)
             c = np.clip(np.maximum(conf, c), 0, 1)
         else:
-            c = c * depthvote.inside(d_lf, self.c)
             s = self.samples()
-            if s is not None and s.clip is not None:
-                c = c * depthvote.unclipped(s)
+            clear = 1 if s is None or s.clip is None else depthvote.unclipped(s)
+            c = c * depthvote.inside(d_lf, self.c) * clear
         if progress:
             progress(0.7)
         photo = self.develop(aif)
         d_lf, c = depthvote.clean(d_lf, c, photo)
+        self.depth_poor = False
+        if guess is None and clear is not None:           # measure again from each side, and compare
+            lo, hi = self.map_range
+            slopes = np.linspace(lo, hi, int(round(24 * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))) + 1)
+
+            alike = depthvote.guides(depthvote.halve(photo), shrink=2)
+
+            def tidy(m, mc):
+                mc = mc * depthvote.inside(m, self.c) * clear
+                return depthvote.clean(depthvote.halve(m), depthvote.halve(mc), alike)[0]
+            maps = []
+            with ThreadPoolExecutor(2) as pool:
+                for use in depthvote.sides(self.S):         # one by one: each uses several threads
+                    maps.append(pool.submit(tidy, *focus_map(self.R, slopes, use=use)))
+                    if progress:
+                        progress(0.7 + 0.07 * len(maps))
+                maps = [m.result() for m in maps]
+            c, share = depthvote.doubt(d_lf, c, maps)
+            self.depth_poor = share >= depthvote.POOR
         self.depth_source = "measured by the light field"
         if guess is not None:
             m = guess.predict(_color.to8(photo))

@@ -114,6 +114,7 @@ class Editor(QWidget):
         self._show_depth = False
         self._aif_on = False                 # showing all-in-focus, not view.slope
         self._aif = None                     # its linear render (None: being built)
+        self._guess_once = False             # AI depth ticked by the suggestion, for one photo
         self._exact = False                  # the next render must not be a quick one
 
         self.canvas = ImageView()
@@ -291,9 +292,21 @@ class Editor(QWidget):
         f.addRow(self.b_depth)
         f.addRow(self.chk_show_depth)
         f.addRow("Overlay strength", self.s_depth_alpha)
+        self.depth_hint = QWidget()
+        h = QVBoxLayout(self.depth_hint)
+        h.setContentsMargins(0, 6, 0, 6)
+        tip = QLabel("The camera couldn't measure much depth here. AI can guess a smoother map from the "
+                     "picture, but that isn't measured. Your pictures aren't affected either way.")
+        tip.setWordWrap(True)
+        self.b_guess = QPushButton("Guess it with AI, for this photo")
+        self.b_guess.clicked.connect(self.guess_depth)
+        h.addWidget(tip)
+        h.addWidget(self.b_guess)
+        self.depth_hint.hide()
+        f.addRow(self.depth_hint)
         note = QLabel("Depth is measured by the light field: how far things shift between its views. "
                       "The photo helps to tell surfaces apart, but no depth is made up. Grey means "
-                      "unsure: too little was measured there, as on blank walls and in the dark. Works best on "
+                      "unsure: too little was measured, or the left, right, top and bottom views disagree. Works best on "
                       "close, textured subjects; things several metres away all look about equally far.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
@@ -400,6 +413,10 @@ class Editor(QWidget):
 
     def _loaded(self, lf):
         self.lf = lf
+        self.depth_hint.hide()
+        if self._guess_once:                    # was only for the photo before
+            self._guess_once = False
+            self.chk_ai_depth.setChecked(False)
         lf.ai_depth = self.chk_ai_depth.isChecked()
         saved = self.item.edits()
         if _view_is_users(saved):
@@ -732,15 +749,27 @@ class Editor(QWidget):
             self.status.emit(f"Depth map ready ({self.lf.depth_source})")
             self.chk_show_depth.setChecked(True)
             self._toggle_depth(True)
+            self.depth_hint.setVisible(self.lf.depth_poor and not self.lf.ai_depth)
             if callable(then):
                 then()
 
         run_task(work, on_done=done, on_error=self.status.emit, on_progress=self._prog)
 
+    def guess_depth(self):
+        """The suggestion taken: the AI's guess for this photo, measured again for the next."""
+        if not upscale.available():
+            self._offer_ai("AI depth")
+            return
+        if not self.chk_ai_depth.isChecked():
+            self.chk_ai_depth.setChecked(True)
+            self._guess_once = True
+        self.compute_depth()
+
     def _ai_depth(self, on):
         """For this photo's exports as well; what was worked out the other way is void."""
         if self._is_lf() and self.lf.ai_depth != on:
             self.lf.ai_depth, self.lf.depth = on, None
+            self.depth_hint.hide()
             self._toggle_depth(False)
             self.chk_show_depth.setChecked(False)
 
@@ -779,11 +808,11 @@ class Editor(QWidget):
     def _snap(self):
         return View(**self.view.to_dict()), Edits.from_dict(self.edits.to_dict())
 
-    def _offer_ai(self):
+    def _offer_ai(self, what="Big print"):
         if ai_dialog.offered():
             self.aiSetupWanted.emit()
         else:
-            QMessageBox.information(self, "Big print", "The AI packages aren't installed. Run "
+            QMessageBox.information(self, what, "The AI packages aren't installed. Run "
                                     "setup.bat (setup.sh on Linux/macOS) to add them.")
 
     def export_picture(self):

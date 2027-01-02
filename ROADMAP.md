@@ -192,8 +192,13 @@ from the RAM-loader test after that backup. No errors in the app log.
   The measured map is now cleaned up by `extralytro/depthvote.py`: trusted measurements vote for nearby pixels that look alike
   in the photo. On 6 simulated scenes with known depth the error fell 21% (clean) and 8% (dim). Overexposed spots
   get no vote; where too little was measured, or it disagrees, the map is grey and `_depth_sure.png` says so. Using the
-  AI's outlines as well as the photo's changed nothing. Still wrong: the glow around lamps reads as near, and at several metres the map is
-  blotchy. Pictures still use the focus map itself.
+  AI's outlines as well as the photo's changed nothing. At several metres the map is still blotchy.
+  Pictures still use the focus map itself.
+- **Is the measured depth any good?** Depth is also measured from the left, right, top and bottom half of the views alone;
+  where those differ by over 15% of the photo's depth it counts as unsure (`depthvote.doubt`). In simulation this catches more of the
+  wrong spots than the vote count alone in every scene checked (76% against 60% in one), lamp glow included. Two halves that both reach all around make
+  the same mistakes and caught only 4%. With 20% of the photo in doubt (`POOR`) the Depth tab suggests the AI's guess:
+  12 of 12 good simulated maps were left alone, 7 of 12 poor ones caught, the misses mostly in scenes with a lot of depth. Costs 4 s.
 - **Own networks:** retrained on today's decode (71 photos), the sharpening one's error on hidden lenslets fell 10.2% instead of
   8.0% without its safety limits, but 3.3% against 2.9% with them, with no visible difference; 9 times bigger was no better. Kept as is. The dim one wasn't retrained.
 - **Not done:** focus merges have no single sensor frame, so they keep the 1x view.

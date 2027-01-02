@@ -65,6 +65,35 @@ def test_overexposed_spots_have_no_vote():
     assert u[8:13, 10:15].max() == 0 and u.sum() == 900 - 25
 
 
+def test_doubt_where_the_sides_disagree():
+    sure = np.ones(TRUE.shape, np.float32)
+    rng = np.random.default_rng(4)
+    same = [TRUE + rng.normal(0, 0.01, TRUE.shape) for _ in range(4)]
+    s, share = depthvote.doubt(TRUE, sure, same)
+    assert s.min() > 0.9 and share == 0
+    off = [m.copy() for m in same]
+    off[0][:, :60] += 0.8                       # seen from the left, much of it is elsewhere
+    s, share = depthvote.doubt(TRUE, sure, off)
+    assert s[:, :60].max() < 0.1 and s[:, 60:].min() > 0.9 and share > depthvote.POOR
+    half, _ = depthvote.doubt(TRUE, sure, [depthvote.halve(m) for m in off])
+    assert half.shape == TRUE.shape and ((half < 0.5) == (s < 0.5)).mean() > 0.98
+    # the same small differences matter when the whole photo is hardly any deeper
+    s, share = depthvote.doubt(TRUE * 0.03, sure, same)
+    assert share > depthvote.POOR
+    assert depthvote.doubt(TRUE, np.zeros_like(sure), same)[1] == 1       # nothing measured
+
+
+def test_halve():
+    a = np.arange(15, dtype=np.float32).reshape(3, 5)
+    assert depthvote.halve(a).tolist() == [[3, 5, 6.5], [10.5, 12.5, 14]]
+    assert depthvote.halve(np.ones((5, 4, 3))).shape == (3, 2, 3)
+
+
+def test_sides_are_halves():
+    for use in depthvote.sides(7):
+        assert use.sum() == 28 and use[3, 3]
+
+
 def test_box_is_the_plain_mean():
     a = np.random.default_rng(3).random((20, 26, 2)).astype(np.float32)
     p = np.pad(a, [(4, 4), (4, 4), (0, 0)], mode="edge")

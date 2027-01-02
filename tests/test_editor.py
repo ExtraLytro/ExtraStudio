@@ -323,6 +323,39 @@ def test_measured_depth_unless_the_guess_is_ticked():
     assert ed.lf.ai_depth and ed.lf.depth is None and ed.canvas.overlay is None
 
 
+def test_suggests_the_guess_only_for_poor_depth_and_one_photo():
+    ed = _editor()
+    asked = []
+
+    def depth_map(progress=None, force=False):
+        asked.append(ed.lf.ai_depth)
+        ed.lf.depth = np.linspace(0, 1, 100).reshape(10, 10), np.ones((10, 10))
+        return ed.lf.depth
+    ed.lf.depth_map = depth_map
+    ed.lf.depth_poor = False
+    ed.compute_depth()
+    assert ed.depth_hint.isHidden()
+    ed.lf.depth_poor = True
+    ed.compute_depth()
+    assert not ed.depth_hint.isHidden() and asked == [False, False]      # never by itself
+    was = editor.upscale.available
+    try:
+        editor.upscale.available = lambda: False
+        offers = []
+        ed._offer_ai = offers.append
+        ed.guess_depth()
+        assert offers and not ed.chk_ai_depth.isChecked()
+        editor.upscale.available = lambda: True
+        ed.guess_depth()
+        assert asked[-1] is True and ed.depth_hint.isHidden() and ed.chk_ai_depth.isChecked()
+    finally:
+        editor.upscale.available = was
+    lf = _synthetic_lf()
+    ed.item.edits = dict
+    ed._loaded(lf)                              # the next photo is measured again
+    assert not ed.chk_ai_depth.isChecked() and not lf.ai_depth
+
+
 def test_exports_with_refocus_use_the_3x_detail():
     ed = _with_live(_editor())
     lf = ed.lf
