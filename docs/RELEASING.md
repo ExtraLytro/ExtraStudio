@@ -9,7 +9,7 @@ Nothing here has been published. Work down the list when you're ready.
 3. **Test the download** on a second Windows PC with a camera on USB.
 4. **Sibling repos:** the README links to ExtraLytro. Make it public too, or remove the
    link. ExtraCompanion isn't public yet, so don't link to it.
-5. **Tag** `v0.4.0-alpha.1`. The Build workflow builds all three systems and
+5. **Tag** `v0.5.0-alpha.1`. The Build workflow builds all three systems and
    creates a **draft** pre-release, which only maintainers can see.
 6. **Make the repository public**, then open the draft release and publish it.
 
