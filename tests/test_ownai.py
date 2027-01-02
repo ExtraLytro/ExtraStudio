@@ -3,6 +3,7 @@
     .venv/Scripts/python tests/test_ownai.py
 """
 import base64
+import email
 import http.server
 import io
 import json
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,7 +21,7 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from studio import ownai  # noqa: E402
-from studio.ownai import OwnAi, OwnAiError, PROGRAM, SERVER  # noqa: E402
+from studio.ownai import COMFY, OwnAi, OwnAiError, PROGRAM, SERVER  # noqa: E402
 
 FAKE = """
 import sys, time
@@ -189,8 +191,8 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.reply({"html_info": "", "image": base64.b64encode(b.getvalue()).decode()})
 
 
-def serve():
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+def serve(handler=Server):
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s, f"http://127.0.0.1:{s.server_port}"
 
@@ -225,6 +227,94 @@ def test_server():
         s.shutdown()
         s.server_close()
     fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url)), "can't be reached")
+
+
+class Comfy(http.server.BaseHTTPRequestHandler):
+    """As ComfyUI's server.py answers (read 2027-01-02)."""
+    files, jobs = {}, {}
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, data, code=200):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if path == "/models/upscale_models":
+            return self.reply(["4x.pth", "broken.pth"])
+        if path.startswith("/history/"):
+            job = self.jobs.get(path.rpartition("/")[2])
+            if job and job[0] > 0:
+                job[0] -= 1                             # still busy
+                return self.reply({})
+            return self.reply({path.rpartition("/")[2]: job[1]})
+        if path == "/view":
+            q = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
+            assert q["type"] == "temp" and q["subfolder"] == ""
+            return self.reply(self.files[q["filename"]])
+        self.send_error(404)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/upload/image":
+            m = email.message_from_bytes(b"Content-Type: " + self.headers["Content-Type"].encode()
+                                         + b"\r\n\r\n" + body)
+            parts = {p.get_param("name", header="content-disposition"): p for p in m.get_payload()}
+            assert parts["type"].get_payload() == "temp"    # not left in ComfyUI's input folder
+            name = parts["image"].get_filename()
+            self.files[name] = parts["image"].get_payload(decode=True)
+            return self.reply({"name": name, "subfolder": "", "type": "temp"})
+        p = json.loads(body)["prompt"]
+        model = p["2"]["inputs"]["model_name"]
+        if model not in ("4x.pth", "broken.pth"):
+            return self.reply({"error": {"message": "Prompt outputs failed validation"}, "node_errors": {
+                "2": {"errors": [{"message": "Value not in list", "details": f"model_name: '{model}'"}]}}}, 400)
+        if model == "broken.pth":
+            self.jobs["b"] = [0, {"outputs": {}, "status": {"status_str": "error", "messages": [
+                ["execution_start", {}], ["execution_error", {"exception_message": "out of memory"}]]}}]
+            return self.reply({"prompt_id": "b"})
+        name = p["1"]["inputs"]["image"]
+        assert name.endswith(" [temp]") and p["4"]["class_type"] == "PreviewImage"
+        im, b = Image.open(io.BytesIO(self.files[name[:-7]])), io.BytesIO()
+        im.resize((im.width * 4, im.height * 4)).save(b, "PNG")
+        self.files["out.png"] = b.getvalue()
+        self.jobs["a"] = [1, {"status": {"status_str": "success"}, "outputs": {
+            "4": {"images": [{"filename": "out.png", "subfolder": "", "type": "temp"}]}}}]
+        self.reply({"prompt_id": "a"})
+
+
+def test_comfyui():
+    s, url = serve(Comfy)
+    try:
+        c = OwnAi(COMFY, url=url, upscaler="4x.pth")
+        assert c.ready() and ownai.server_upscalers(c) == ["4x.pth", "broken.pth"]
+        out = ownai.upscale(picture(), c)
+        assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        fails(lambda: ownai.upscale(picture(), OwnAi(COMFY, url=url, upscaler="gone.pth")), "gone.pth")
+        fails(lambda: ownai.upscale(picture(), OwnAi(COMFY, url=url, upscaler="broken.pth")), "out of memory")
+        fails(lambda: ownai.server_upscalers(OwnAi(COMFY, url=url + "/x")), "ComfyUI")
+    finally:
+        s.shutdown()
+        s.server_close()
+
+
+def test_dialog_server_kinds():
+    from PySide6.QtWidgets import QApplication
+    from studio import ownai_dialog
+    app = QApplication.instance() or QApplication([])
+    d = ownai_dialog.OwnAiDialog(Settings())
+    d.kind.setCurrentIndex(d.kind.findData(SERVER))
+    assert d.url.text() == ownai.DEFAULT_URL and "--api" in d.serv_note.text()
+    d.upscaler.setEditText("R-ESRGAN 4x+")
+    d.kind.setCurrentIndex(d.kind.findData(COMFY))
+    assert d.url.text() == ownai.COMFY_URL and not d.upscaler.currentText()
+    d.url.setText("http://192.168.1.20:8188")
+    d.kind.setCurrentIndex(d.kind.findData(SERVER))
+    assert d.url.text() == "http://192.168.1.20:8188"       # typed by the user: kept
+    del app
 
 
 def wait(app, ready):

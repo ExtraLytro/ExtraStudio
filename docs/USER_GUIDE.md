@@ -380,12 +380,15 @@ needs none of the AI parts above.
    - **An AI server** with the AUTOMATIC1111 web API, such as Stable Diffusion web UI or Forge
      started with `--api`. On another computer it also needs `--listen`; it has no password by
      default, so let only your own network reach it. Click **Find upscalers** and choose one.
+   - **ComfyUI.** Put an upscale model in its `models/upscale_models` folder, then click **Find upscalers**.
+     On another computer, start it with `--listen`; the same warning applies. Photos go through its
+     temporary folder only, which it empties by itself.
 2. Click **Test**, then **Save**.
 3. On the Export tab, choose the size **Big print**, then **Enlarge with: External**.
 
 Pick a 4x model if you can. A picture that comes back in another size is resized to 4x without AI.
 
-**Not yet:** cloud AI services, ComfyUI and LM Studio. Server addresses on the internet are refused for now, so your
+**Not yet:** cloud AI services. LM Studio can't be used: its models look at pictures but don't make them. Server addresses on the internet are refused for now, so your
 photos stay on your network. ExtraStudio can't check what
 a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
 ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.

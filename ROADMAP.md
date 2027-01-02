@@ -189,13 +189,15 @@ from the RAM-loader test after that backup. No errors in the app log.
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
 - **External AI** (`studio/ownai.py`): a big print can be enlarged by a program or server the user already has instead of Swin2SR.
   Contributed by zmakis in [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21). Local stays the default. Not yet tried with a real server in this form.
-  Next:
-  - **ComfyUI:** its server takes a picture (`/upload/image`), runs a workflow (`/prompt`) and hands the result back (`/history`, `/view`).
-    A built-in "load upscale model, enlarge" workflow would do, with the model picked from a list as now.
-  - **LM Studio and similar,** if they have models that return a picture. Its docs only describe pictures going in and text coming
-    out, which can't enlarge anything; check again before building.
-  - **Cloud AI services.** Refused for now. Allow them only with a clear warning that the photo is sent to and processed by an online
-    model: when setting one up, and on the Export tab whenever one is chosen. Needs https, and a safe place for the user's key.
+  - **ComfyUI** is a third kind: upload, a four-node workflow of its own nodes, fetch the result. Written from its source and tested
+    against a stand-in, not yet a real server.
+  - **LM Studio: no** (checked 2027-01-02). Its docs describe pictures going in and text coming out. Plugins that make pictures
+    belong to its chat window.
+  - **Claude: no.** Its docs describe pictures as input only.
+  - **ChatGPT (OpenAI's image models): possible, not recommended for this.** It draws the picture again from a description instead of
+    enlarging it, so faces and lettering may change, and a square picture can be at most 2880x2880.
+  - **Cloud upscalers** (hosted Real-ESRGAN and the like) fit better. Any cloud service needs a clear warning that the photo is sent to
+    and processed by an online model, when setting it up and on the Export tab; https; and a safe place for the user's key.
 - **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
   makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
   Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much

@@ -14,7 +14,13 @@ from . import ownai
 from .workers import run_task
 
 KINDS = [("Off", ownai.OFF), ("A program on this computer", ownai.PROGRAM),
-         ("An AI server on this computer or network", ownai.SERVER)]
+         ("Stable Diffusion web UI or Forge, here or on my network", ownai.SERVER),
+         ("ComfyUI, here or on my network", ownai.COMFY)]
+
+SERVER_NOTE = {
+    ownai.SERVER: "Start Stable Diffusion web UI (AUTOMATIC1111) or Forge with the --api option.",
+    ownai.COMFY: "Uses the models in ComfyUI's models/upscale_models folder. Pick a 4x one if you can.",
+}
 
 
 def sample():
@@ -37,6 +43,7 @@ class OwnAiDialog(QDialog):
         self.setMinimumWidth(560)
         self.resize(600, 420)
         self.settings = settings
+        self._server = None              # the kind of server the fields are about
         c = ownai.OwnAi.load(settings)
 
         intro = QLabel("Big prints (about 4000×4000) can be enlarged by an AI upscaler you already have, "
@@ -79,9 +86,10 @@ class OwnAiDialog(QDialog):
         row.addWidget(self.b_find)
         f.addRow("Address", self.url)
         f.addRow("Upscaler", row)
-        f.addRow(_note("For Stable Diffusion web UI (AUTOMATIC1111) or Forge, started with the "
-                       "--api option. ComfyUI and cloud AI services don't work yet. Addresses on "
-                       "the internet are refused, so your photos stay on your own network."))
+        self.serv_note = _note("")
+        f.addRow(self.serv_note)
+        f.addRow(_note("Cloud AI services don't work yet. Addresses on the internet are refused, so "
+                       "your photos stay on your own network."))
 
         self.pages = QStackedWidget()
         for w in (_note("Choose where your AI runs."), prog, serv):
@@ -119,7 +127,17 @@ class OwnAiDialog(QDialog):
                            self.upscaler.currentText().strip())
 
     def _show_kind(self, *_):
-        self.pages.setCurrentIndex(self.kind.currentIndex())
+        k = self.kind.currentData()
+        self.pages.setCurrentIndex(min(self.kind.currentIndex(), 2))      # the servers share one
+        if k in SERVER_NOTE:
+            self.serv_note.setText(SERVER_NOTE[k])
+            usual = {ownai.SERVER: ownai.DEFAULT_URL, ownai.COMFY: ownai.COMFY_URL}
+            if self.url.text().strip() in usual.values():
+                self.url.setText(usual[k])
+            if self._server not in (None, k):                             # the other's models
+                self.upscaler.clear()
+                self.upscaler.clearEditText()
+            self._server = k
         self.b_test.setEnabled(self.kind.currentData() != ownai.OFF)
         self.msg.clear()
 
@@ -150,7 +168,8 @@ class OwnAiDialog(QDialog):
         self.upscaler.addItems(names)
         if now:
             self.upscaler.setEditText(now)
-        self.msg.setText(f"The server has {len(names)} upscalers. Choose one from the list.")
+        self.msg.setText(f"The server has {len(names)} upscalers. Choose one from the list." if names else
+                         "The server has no upscale models yet. Add one to it first.")
 
     def test(self):
         c = self.config()
@@ -177,7 +196,7 @@ class OwnAiDialog(QDialog):
         try:
             if c.kind == ownai.PROGRAM:
                 ownai.command(c, "in", "out")
-            elif c.kind == ownai.SERVER:
+            elif c.kind in (ownai.SERVER, ownai.COMFY):
                 c.url = ownai.local_url(c.url)
                 if not c.upscaler:
                     raise ownai.OwnAiError("Choose an upscaler first.")

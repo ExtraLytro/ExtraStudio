@@ -3,11 +3,12 @@
 """External AI: big prints enlarged by an upscaler the user already has, instead of the
 built-in one (upscale.py).
 
-Two kinds, both on the user's own computer or home network:
+Three kinds, all on the user's own computer or home network:
     program   any command-line upscaler that reads one picture file and writes another,
               such as Real-ESRGAN (realesrgan-ncnn-vulkan)
     server    an AI server with the AUTOMATIC1111 web API, such as Stable Diffusion
               web UI or Forge started with --api
+    comfyui   a ComfyUI server; only its own nodes are used, with an upscale model it has
 
 ExtraStudio opens no model files for this, so the model checksums (modelfiles.py) don't
 apply: the user's own program runs the user's own model. Needs no torch. Pictures are never
@@ -33,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 
 import numpy as np
@@ -40,9 +42,10 @@ from PIL import Image
 
 log = logging.getLogger("extralytro.studio")
 
-OFF, PROGRAM, SERVER = "", "program", "server"
+OFF, PROGRAM, SERVER, COMFY = "", "program", "server", "comfyui"
 DEFAULT_ARGS = "-i {input} -o {output} -n realesrgan-x4plus"
 DEFAULT_URL = "http://127.0.0.1:7860"
+COMFY_URL = "http://127.0.0.1:8188"
 TIMEOUT = 30 * 60                        # seconds; a slow processor can need many minutes
 MAX_REPLY = 512 << 20                    # bytes
 SCALE = 4                                # a big print is this many times the 3x picture
@@ -78,11 +81,11 @@ class OwnAi:
 
     def ready(self) -> bool:
         return bool(self.kind == PROGRAM and self.program
-                    or self.kind == SERVER and self.url and self.upscaler)
+                    or self.kind in (SERVER, COMFY) and self.url and self.upscaler)
 
     def name(self) -> str:
         """Where the work is done, for the user."""
-        if self.kind == SERVER:
+        if self.kind in (SERVER, COMFY):
             return f"{self.upscaler} on {self.url.partition('://')[2] or self.url}"
         return os.path.basename(self.program)
 
@@ -239,61 +242,130 @@ def local_url(text):
     return text
 
 
-def _ask(cfg, path, body=None, timeout=15):
+def _fetch(cfg, path, data=None, kind="application/json", timeout=15):
+    """The server's answer, as bytes. `data`: what to send it, `kind`: and of which type."""
     url = local_url(cfg.url) + path
-    req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data, {"Content-Type": kind})
     try:
         with _opener.open(req, timeout=timeout) as r:
-            data = r.read(MAX_REPLY + 1)
-        if len(data) > MAX_REPLY:
-            raise OwnAiError("The AI server's reply is too large.")
-        return json.loads(data)
+            reply = r.read(MAX_REPLY + 1)
     except urllib.error.HTTPError as e:
-        hint = (" Start Stable Diffusion web UI or Forge with the --api option."
-                if e.code == 404 else "")
+        hint = ""
+        if e.code == 404:
+            hint = (" Is it really ComfyUI?" if cfg.kind == COMFY else
+                    " Start Stable Diffusion web UI or Forge with the --api option.")
+        elif cfg.kind == COMFY:
+            hint = _comfy_reason(e)
         raise OwnAiError(f"The AI server answered with error {e.code}.{hint}") from e
     except OSError as e:                 # refused, timed out, dropped
         raise OwnAiError(f"The AI server at {cfg.url} can't be reached: "
                          f"{getattr(e, 'reason', e)}") from e
+    if len(reply) > MAX_REPLY:
+        raise OwnAiError("The AI server's reply is too large.")
+    return reply
+
+
+def _ask(cfg, path, body=None, timeout=15):
+    reply = _fetch(cfg, path, None if body is None else json.dumps(body).encode(), timeout=timeout)
+    try:
+        return json.loads(reply)
     except ValueError as e:
-        raise OwnAiError("The AI server's reply wasn't understood. ExtraStudio needs one with "
-                         "the AUTOMATIC1111 web API.") from e
+        wanted = "ComfyUI" if cfg.kind == COMFY else "one with the AUTOMATIC1111 web API"
+        raise OwnAiError(f"The AI server's reply wasn't understood. ExtraStudio needs {wanted}.") from e
 
 
 def server_upscalers(cfg):
     """Names of the upscalers the server offers."""
-    got = _ask(cfg, "/sdapi/v1/upscalers")
+    got = _ask(cfg, "/models/upscale_models" if cfg.kind == COMFY else "/sdapi/v1/upscalers")
     try:
+        if cfg.kind == COMFY:
+            if not isinstance(got, list):
+                raise TypeError(type(got))
+            return [str(n) for n in got]
         return [u["name"] for u in got if u["name"] != "None"]
     except (TypeError, KeyError) as e:
         raise OwnAiError("The AI server's list of upscalers wasn't understood.") from e
 
 
-def _server(src, cfg, progress):
+def _png(src):
     buf = io.BytesIO()
     src.save(buf, "PNG")
-    body = {"image": base64.b64encode(buf.getvalue()).decode(), "resize_mode": 0,
-            "upscaling_resize": SCALE, "upscaler_1": cfg.upscaler}
+    return buf.getvalue()
+
+
+def _server(src, cfg, progress):
+    """Ask on another thread, so that closing ExtraStudio doesn't wait for the server."""
     reply = []
 
     def ask():
         try:
-            reply.append((_ask(cfg, "/sdapi/v1/extra-single-image", body, TIMEOUT), None))
+            reply.append(((_comfy if cfg.kind == COMFY else _a1111)(src, cfg), None))
         except Exception as e:           # noqa: BLE001  (raised again below)
             reply.append((None, e))
 
-    # on its own thread, so that closing ExtraStudio doesn't wait for the server
     t, t0 = threading.Thread(target=ask, daemon=True), time.monotonic()
     t.start()
     while t.is_alive():
         progress(f"The AI server is working… {time.monotonic() - t0:.0f} s")
         t.join(1)
-    got, error = reply[0]
+    data, error = reply[0]
     if error:
         raise error
+    return _open(io.BytesIO(data))
+
+
+def _a1111(src, cfg):
+    got = _ask(cfg, "/sdapi/v1/extra-single-image", {
+        "image": base64.b64encode(_png(src)).decode(), "resize_mode": 0,
+        "upscaling_resize": SCALE, "upscaler_1": cfg.upscaler}, TIMEOUT)
     try:
-        data = base64.b64decode(got["image"].rpartition(",")[2], validate=True)
+        return base64.b64decode(got["image"].rpartition(",")[2], validate=True)
     except (TypeError, KeyError, AttributeError, binascii.Error) as e:
         raise OwnAiError("The AI server sent no picture back.") from e
-    return _open(io.BytesIO(data))
+
+
+# ComfyUI: hand over the picture, queue a small workflow, wait for it, fetch the result.
+# Both pictures go in its temp folder, which it empties by itself, so no photos pile up there.
+
+def _comfy(src, cfg):
+    edge = uuid.uuid4().hex
+    form = b"".join(
+        f'--{edge}\r\nContent-Disposition: form-data; name="{k}"{more}\r\n\r\n'.encode() + v + b"\r\n"
+        for k, more, v in (
+            ("type", "", b"temp"),
+            ("image", f'; filename="extrastudio-{edge}.png"\r\nContent-Type: image/png', _png(src))))
+    form += f"--{edge}--\r\n".encode()
+    try:
+        sent = json.loads(_fetch(cfg, "/upload/image", form, f"multipart/form-data; boundary={edge}", 120))
+        job = _ask(cfg, "/prompt", {"prompt": {
+            "1": {"class_type": "LoadImage", "inputs": {"image": sent["name"] + " [temp]"}},
+            "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": cfg.upscaler}},
+            "3": {"class_type": "ImageUpscaleWithModel",
+                  "inputs": {"upscale_model": ["2", 0], "image": ["1", 0]}},
+            "4": {"class_type": "PreviewImage", "inputs": {"images": ["3", 0]}}}})["prompt_id"]
+        end = time.monotonic() + TIMEOUT
+        while not (done := _ask(cfg, f"/history/{urllib.parse.quote(job)}").get(job)):
+            if time.monotonic() > end:
+                raise OwnAiError(f"Your AI took longer than {TIMEOUT // 60} minutes.")
+            time.sleep(0.5)
+        status = done.get("status") or {}
+        if status.get("status_str") == "error":
+            said = [m[1].get("exception_message", "") for m in status.get("messages", ())
+                    if m[0] == "execution_error"]
+            raise OwnAiError("ComfyUI couldn't enlarge the picture" + (
+                f":\n{said[0].strip()[-500:]}" if said and said[0] else "."))
+        pic = done["outputs"]["4"]["images"][0]
+        where = urllib.parse.urlencode({k: pic[k] for k in ("filename", "subfolder", "type")})
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
+        raise OwnAiError("ComfyUI sent no picture back.") from e
+    return _fetch(cfg, "/view?" + where, timeout=120)
+
+
+def _comfy_reason(e):
+    """Why ComfyUI turned a job down, such as a model it doesn't have."""
+    try:
+        got = json.loads(e.read(1 << 20))
+        said = [x["details"] or x["message"] for n in got["node_errors"].values() for x in n["errors"]]
+        return " " + (said or [got["error"]["message"]])[0][:500]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return ""
