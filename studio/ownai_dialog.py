@@ -1,13 +1,13 @@
 # Copyright (C) 2027 Makis
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Settings → Your own AI…: choose the AI that "Light field 3x + your own AI" uses."""
+"""Settings → External AI…: set up the AI that big prints can be enlarged with."""
 from __future__ import annotations
 
 import time
 
 import numpy as np
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+                               QLabel, QLineEdit, QMessageBox, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from . import ownai
@@ -33,16 +33,16 @@ def _note(text):
 class OwnAiDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Your own AI")
+        self.setWindowTitle("External AI")
         self.setMinimumWidth(560)
         self.resize(600, 420)
         self.settings = settings
         c = ownai.OwnAi.load(settings)
 
-        intro = QLabel("Lets an AI upscaler you already have enlarge the 3x picture when you export. "
-                       "The picture gets bigger and can look crisper, but the AI may invent detail.\n\n"
-                       "To use it, choose the size “Light field 3x + your own AI” on the Export tab. "
-                       "Nothing else uses your AI.")
+        intro = QLabel("Big prints (about 4000×4000) can be enlarged by an AI upscaler you already have, "
+                       "such as one on a faster computer on your network, instead of the built-in AI. "
+                       "It works without the built-in AI parts, and may invent detail.\n\n"
+                       "Once it is set up, choose it on the Export tab: size Big print, Enlarge with External.")
         intro.setWordWrap(True)
         self.kind = QComboBox()
         for label, k in KINDS:
@@ -77,13 +77,8 @@ class OwnAiDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.upscaler, 1)
         row.addWidget(self.b_find)
-        self.scale = QSpinBox()
-        self.scale.setRange(2, 4)
-        self.scale.setSuffix("x")
-        self.scale.setValue(c.scale)
         f.addRow("Address", self.url)
         f.addRow("Upscaler", row)
-        f.addRow("Enlarge", self.scale)
         f.addRow(_note("For Stable Diffusion web UI (AUTOMATIC1111) or Forge, started with the "
                        "--api option. Addresses on the internet are refused, so your photos "
                        "stay on your own network."))
@@ -108,20 +103,20 @@ class OwnAiDialog(QDialog):
         buttons.addWidget(b_cancel)
 
         form = QFormLayout()
-        form.addRow("My AI is", self.kind)
+        form.addRow("The external AI is", self.kind)
         v = QVBoxLayout(self)
         v.addWidget(intro)
         v.addLayout(form)
         v.addWidget(self.pages)
         v.addWidget(self.msg)
         v.addLayout(buttons)
-        v.addWidget(_note("Add-on by zmakis"))
+        v.addWidget(_note("External AI was contributed by zmakis."))
         self._show_kind()
 
     def config(self):
         return ownai.OwnAi(self.kind.currentData(), self.program.text().strip(),
                            self.args.text().strip(), self.url.text().strip(),
-                           self.upscaler.currentText().strip(), self.scale.value())
+                           self.upscaler.currentText().strip())
 
     def _show_kind(self, *_):
         self.pages.setCurrentIndex(self.kind.currentIndex())
@@ -167,9 +162,13 @@ class OwnAiDialog(QDialog):
 
         def work(progress=None):
             img, t = sample(), time.monotonic()
-            out = ownai.upscale(img, c, progress)
-            return (f"It works: {img.shape[1]}×{img.shape[0]} became {out.shape[1]}×{out.shape[0]} "
+            out = ownai.run(img, c, progress)
+            said = (f"It works: {img.shape[1]}×{img.shape[0]} became {out.width}×{out.height} "
                     f"in {time.monotonic() - t:.0f} s. A photo takes longer.")
+            if out.width < img.shape[1] * ownai.SCALE:
+                said += (f" Big prints need {ownai.SCALE}x, so the rest is enlarged without AI. "
+                         f"A {ownai.SCALE}x model would be sharper.")
+            return said
 
         self._run(work, self.b_test, self.msg.setText)
 
@@ -183,7 +182,7 @@ class OwnAiDialog(QDialog):
                 if not c.upscaler:
                     raise ownai.OwnAiError("Choose an upscaler first.")
         except ownai.OwnAiError as e:
-            QMessageBox.warning(self, "Your own AI", str(e))
+            QMessageBox.warning(self, "External AI", str(e))
             return
         c.save(self.settings)
         super().accept()

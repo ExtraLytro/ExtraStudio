@@ -1,6 +1,7 @@
 # Copyright (C) 2027 Makis
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Your own AI: hand a finished picture to an upscaler the user already has.
+"""External AI: big prints enlarged by an upscaler the user already has, instead of the
+built-in one (upscale.py).
 
 Two kinds, both on the user's own computer or home network:
     program   any command-line upscaler that reads one picture file and writes another,
@@ -44,6 +45,7 @@ DEFAULT_ARGS = "-i {input} -o {output} -n realesrgan-x4plus"
 DEFAULT_URL = "http://127.0.0.1:7860"
 TIMEOUT = 30 * 60                        # seconds; a slow processor can need many minutes
 MAX_REPLY = 512 << 20                    # bytes
+SCALE = 4                                # a big print is this many times the 3x picture
 
 
 class OwnAiError(RuntimeError):
@@ -57,7 +59,6 @@ class OwnAi:
     args: str = DEFAULT_ARGS
     url: str = DEFAULT_URL
     upscaler: str = ""
-    scale: int = 2                       # server only: a program has its own option for it
 
     @classmethod
     def load(cls, settings):
@@ -79,15 +80,32 @@ class OwnAi:
         return bool(self.kind == PROGRAM and self.program
                     or self.kind == SERVER and self.url and self.upscaler)
 
+    def name(self) -> str:
+        """Where the work is done, for the user."""
+        if self.kind == SERVER:
+            return f"{self.upscaler} on {self.url.partition('://')[2] or self.url}"
+        return os.path.basename(self.program)
+
 
 def upscale(img01, cfg, progress=None):
-    """Run a float RGB picture in [0,1] through the user's AI; any larger size may come back."""
+    """A float RGB picture in [0,1], SCALE times larger. An AI that enlarges by another
+    factor is resized to fit, so a big print always has the size its name promises."""
+    out = run(img01, cfg, progress)
+    size = img01.shape[1] * SCALE, img01.shape[0] * SCALE
+    if (out.width, out.height) != size:
+        log.info("external AI: resized from %dx%d to %dx%d", out.width, out.height, *size)
+        out = out.resize(size, Image.LANCZOS)
+    return np.asarray(out).astype(np.float32) / 255
+
+
+def run(img01, cfg, progress=None):
+    """What the user's AI makes of the picture, in whatever larger size it returns."""
     if not cfg.ready():
-        raise OwnAiError("Your own AI isn't set up yet (Settings → Your own AI…).")
+        raise OwnAiError("The external AI isn't set up yet (Settings → External AI…).")
     src = Image.fromarray((np.clip(img01, 0, 1) * 255 + 0.5).astype(np.uint8))
     out = (_program if cfg.kind == PROGRAM else _server)(src, cfg, progress or (lambda _: None))
     _check(src, out)
-    return np.asarray(out).astype(np.float32) / 255
+    return out
 
 
 def _check(src, out):
@@ -151,7 +169,7 @@ def _program(src, cfg, progress):
         a, b, said = (os.path.join(d, n) for n in ("input.png", "output.png", "log.txt"))
         cmd = command(cfg, a, b)
         src.save(a)
-        log.info("own AI: running %s", os.path.basename(cmd[0]))
+        log.info("external AI: running %s", os.path.basename(cmd[0]))
         with open(said, "wb") as f:
             try:
                 # its own folder, because many look for their models beside them
@@ -171,7 +189,7 @@ def _program(src, cfg, progress):
                         if t > TIMEOUT:
                             raise OwnAiError("Your AI took longer than "
                                              f"{TIMEOUT // 60} minutes, so it was stopped.") from None
-                        progress(f"Your own AI is working… {t:.0f} s")
+                        progress(f"The external AI is working… {t:.0f} s")
             finally:                     # also when ExtraStudio is closed meanwhile
                 if p.poll() is None:
                     p.kill()
@@ -179,7 +197,7 @@ def _program(src, cfg, progress):
         if p.returncode or not os.path.exists(b):
             with open(said, "rb") as f:
                 text = f.read().decode("utf-8", "replace").strip()
-            log.error("own AI: exit code %s: %s", p.returncode, text[-4000:])
+            log.error("external AI: exit code %s: %s", p.returncode, text[-4000:])
             raise OwnAiError("Your AI program "
                              + (f"stopped with error {p.returncode}" if p.returncode
                                 else "made no picture")
@@ -216,7 +234,7 @@ def local_url(text):
     except (OSError, UnicodeError) as e:
         raise OwnAiError(f"The server {host} wasn't found.") from e
     if not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found):
-        raise OwnAiError(f"{host} is on the internet. Your own AI has to be on this computer or "
+        raise OwnAiError(f"{host} is on the internet. The external AI has to be on this computer or "
                          "your home network, so that your photos stay there.")
     return text
 
@@ -256,7 +274,7 @@ def _server(src, cfg, progress):
     buf = io.BytesIO()
     src.save(buf, "PNG")
     body = {"image": base64.b64encode(buf.getvalue()).decode(), "resize_mode": 0,
-            "upscaling_resize": cfg.scale, "upscaler_1": cfg.upscaler}
+            "upscaling_resize": SCALE, "upscaler_1": cfg.upscaler}
     reply = []
 
     def ask():
@@ -269,7 +287,7 @@ def _server(src, cfg, progress):
     t, t0 = threading.Thread(target=ask, daemon=True), time.monotonic()
     t.start()
     while t.is_alive():
-        progress(f"Your own AI server is working… {time.monotonic() - t0:.0f} s")
+        progress(f"The AI server is working… {time.monotonic() - t0:.0f} s")
         t.join(1)
     got, error = reply[0]
     if error:

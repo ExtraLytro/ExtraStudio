@@ -113,7 +113,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(self.show_ai_dialog)
             sm.addAction(a)
         self.editor.aiSetupWanted.connect(self.show_ai_dialog)
-        a = QAction("Your own AI…", self)
+        a = QAction("External AI…", self)
         a.triggered.connect(self.show_own_ai)
         sm.addAction(a)
         self.editor.ownAiWanted.connect(self.show_own_ai)
@@ -168,6 +168,7 @@ class MainWindow(QMainWindow):
 
     def show_own_ai(self):
         ownai_dialog.OwnAiDialog(self.settings, self).exec()
+        self.editor.show_enlarger()
         self._set_device(self.settings.value("ai/device", "auto"), announce=False)
 
     def _ai_added(self):
@@ -188,7 +189,7 @@ class MainWindow(QMainWindow):
             else:
                 d = "not installed"
         own = ownai.OwnAi.load(self.settings).ready()
-        self.ai_device_label.setText(f"Built-in AI: {d}" + (" · Your own AI: on" if own else ""))
+        self.ai_device_label.setText(f"Built-in AI: {d}" + (" · External AI: set up" if own else ""))
         if announce:
             self.show_status(f"AI processing will use {d}")
 

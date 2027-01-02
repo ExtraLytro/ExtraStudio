@@ -187,6 +187,8 @@ from the RAM-loader test after that backup. No errors in the app log.
   are deleted when a photo is opened. The code is in the git history and the research repo.
 - **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
+- **External AI** (`studio/ownai.py`): a big print can be enlarged by a program or server the user already has instead of Swin2SR.
+  Contributed by zmakis in [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21). Local stays the default. Not yet tried with a real server in this form.
 - **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
   makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
   Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much

@@ -1,4 +1,4 @@
-"""Offline tests for "Your own AI": a stand-in program and a stand-in local server.
+"""Offline tests for the external AI: a stand-in program and a stand-in local server.
 
     .venv/Scripts/python tests/test_ownai.py
 """
@@ -38,6 +38,8 @@ elif mode == "small":
     im.resize((im.width // 2, im.height // 2)).save(dst)
 elif mode == "square":
     im.resize((im.width * 2, im.width * 2)).save(dst)
+elif mode == "double":
+    im.resize((im.width * 2, im.height * 2)).save(dst)
 elif mode != "nothing":
     im.resize((im.width * 4, im.height * 4)).save(dst)
 """
@@ -76,11 +78,10 @@ def program(folder, mode="ok"):
 def test_settings():
     s = Settings()
     assert not OwnAi.load(s).ready()
-    c = OwnAi(SERVER, "", "{input} {output}", "http://127.0.0.1:1", "R-ESRGAN 4x+", 3)
+    c = OwnAi(SERVER, "", "{input} {output}", "http://127.0.0.1:1", "R-ESRGAN 4x+")
     c.save(s)
     assert OwnAi.load(s) == c and c.ready()
-    s["own_ai/scale"] = "junk"
-    assert OwnAi.load(s).scale == 2
+    assert c.name() == "R-ESRGAN 4x+ on 127.0.0.1:1"
 
 
 def test_options():
@@ -99,6 +100,14 @@ def test_program():
         out = ownai.upscale(picture(), program(d))
         assert out.shape == (80, 120, 3) and out.dtype == np.float32
         assert np.abs(out[40, 20] - (1.0, 0.5, 0.0)).max() < 0.01 and out[40, 100].max() < 0.01
+
+
+def test_other_factors_are_made_to_fit():
+    with tempfile.TemporaryDirectory() as d:
+        c = program(d, "double")
+        assert ownai.run(picture(), c).size == (60, 40)
+        out = ownai.upscale(picture(), c)
+        assert out.shape == (80, 120, 3) and np.abs(out[40, 20] - (1.0, 0.5, 0.0)).max() < 0.01
 
 
 def test_program_failures():
@@ -189,11 +198,11 @@ def serve():
 def test_server():
     s, url = serve()
     try:
-        c = OwnAi(SERVER, url=url, upscaler="R-ESRGAN 4x+", scale=3)
+        c = OwnAi(SERVER, url=url, upscaler="R-ESRGAN 4x+")
         assert ownai.server_upscalers(c) == ["Lanczos", "R-ESRGAN 4x+"]
         out = ownai.upscale(picture(), c)
-        assert out.shape == (60, 90, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
-        assert Server.asked["upscaler_1"] == "R-ESRGAN 4x+" and Server.asked["resize_mode"] == 0
+        assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        assert Server.asked["upscaler_1"] == "R-ESRGAN 4x+" and Server.asked["upscaling_resize"] == 4
         fails(lambda: ownai.upscale(picture(), OwnAi(SERVER, url=url, upscaler="broken")),
               "no picture")
         # ExtraStudio is closed meanwhile: it doesn't wait for the server
@@ -243,7 +252,7 @@ def test_dialog_and_export():
             d.upscaler.setCurrentIndex(d.upscaler.findText("R-ESRGAN 4x+"))
             d.test()
             wait(app, d.b_test.isEnabled)
-            assert "It works" in d.msg.text() and "256×192" in d.msg.text(), d.msg.text()
+            assert "It works" in d.msg.text() and "512×384" in d.msg.text(), d.msg.text()
         finally:
             s.shutdown()
             s.server_close()
@@ -258,10 +267,12 @@ def test_dialog_and_export():
 
         # the export: asks for the setup first, then runs the 3x picture through the AI
         ed = editor.Editor(st)
-        i = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[2] == editor.OWN_AI)
-        assert ed.lbl_own_ai.isHidden()                 # explained only where it is chosen
+        i = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[2])
+        assert ed.cmb_enlarger.isHidden()               # a choice for big prints only
         ed.cmb_size.setCurrentIndex(i)
-        assert not ed.lbl_own_ai.isHidden() and "Settings" in ed.lbl_own_ai.text()
+        assert not ed.cmb_enlarger.isHidden() and ed.cmb_enlarger.currentData() == editor.LOCAL
+        ed.cmb_enlarger.setCurrentIndex(ed.cmb_enlarger.findData(editor.EXTERNAL))
+        assert "not set up" in ed.cmb_enlarger.currentText()
         ed.lf = editor.FlatSource([(picture() * 255).astype(np.uint8)])
         wanted, path = [], os.path.join(folder, "out.png")
         ed.ownAiWanted.connect(lambda: wanted.append(1))
@@ -270,6 +281,9 @@ def test_dialog_and_export():
         assert wanted == [1] and not os.path.exists(path)
         d.accept()
         assert OwnAi.load(st).ready()
+        ed.show_enlarger()
+        assert ed.cmb_enlarger.currentText() == "External: " + os.path.basename(c.program)
+        assert editor.Editor(st).cmb_enlarger.currentData() == editor.EXTERNAL      # remembered
         said = []
         ed.status.connect(said.append)
         ed.export_picture()
@@ -277,9 +291,23 @@ def test_dialog_and_export():
         with Image.open(path) as im:
             assert im.size == (30 * engine.HQ * 4, 20 * engine.HQ * 4)
 
+        # local stays local, however well the external AI is set up
+        ed.cmb_enlarger.setCurrentIndex(ed.cmb_enlarger.findData(editor.LOCAL))
+        used, old = [], (editor.upscale.available, editor.upscale.ai_upscale, ownai.upscale)
+        try:
+            editor.upscale.available = lambda: True
+            editor.upscale.ai_upscale = lambda img, *a, **k: used.append("local") or img
+            ownai.upscale = lambda img, *a: used.append("external") or img
+            said.clear()
+            ed.export_picture()
+            wait(app, lambda: any(x.startswith("Exported") for x in said))
+        finally:
+            editor.upscale.available, editor.upscale.ai_upscale, ownai.upscale = old
+        assert used == ["local"]
+
 
 def test_status_line():
-    """The user's own AI shows as on, also when ExtraStudio's own AI isn't installed."""
+    """The external AI shows as set up, also when ExtraStudio's own AI isn't installed."""
     from types import SimpleNamespace
     from PySide6.QtWidgets import QApplication, QLabel
     from studio.app import MainWindow
@@ -288,10 +316,10 @@ def test_status_line():
     w = SimpleNamespace(settings=st, ai_device_label=QLabel())
     MainWindow._set_device(w, "auto", announce=False)
     assert w.ai_device_label.text().startswith("Built-in AI: ")
-    assert "Your own AI" not in w.ai_device_label.text()
+    assert "External AI" not in w.ai_device_label.text()
     OwnAi(PROGRAM, "upscaler").save(st)
     MainWindow._set_device(w, "auto", announce=False)
-    assert w.ai_device_label.text().endswith("Your own AI: on")
+    assert w.ai_device_label.text().endswith("External AI: set up")
     del app
 
 

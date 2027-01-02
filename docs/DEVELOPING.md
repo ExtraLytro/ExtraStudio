@@ -4,7 +4,7 @@
 
 - `studio/`: the app (PySide6): `engine.py` rendering, `live.py` (refocus and viewpoint at 3x; bump
   `VERSION` there when the 3x render changes), `library.py`, `exports.py`,
-  `upscale.py`, `ownai.py` (the user's own upscaler: a program or a local server; its window is
+  `upscale.py`, `ownai.py` (external AI for big prints: a program or a local server; its window is
   `ownai_dialog.py`), `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
   `timelapse.py`, `motion.py` (motion trigger), `events.py` (camera events over Wi-Fi),
   `oncamera.py` (on-camera scripts), `applog.py` (log file), `app.py`

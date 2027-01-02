@@ -130,7 +130,8 @@ time a feature needs it, and works offline after that:
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
 installed" means the built-in AI packages aren't there;
-[your own AI](#your-own-ai) works without them. If a GPU can't run a step, the app falls back to the CPU by itself. To choose the device yourself, use
+an [external AI](#external-ai) works without them. If a GPU can't run a step, the app falls
+back to the CPU by itself. To choose the device yourself, use
 **Settings → AI processing device**.
 
 **If `run.bat` does nothing**, setup probably didn't finish: run `setup.bat` again
@@ -364,25 +365,29 @@ render beat the 2x on all 13 test photos. Photos you left in that view open in L
 
 The model downloads on first use; see [From source](#from-source).
 
-### Your own AI
+### External AI
 
-If you already have an AI upscaler, ExtraStudio can use it instead. It makes its 3x picture, your
-AI enlarges that, and ExtraStudio saves the result. This needs none of the AI parts above.
+A big print can be enlarged by the built-in AI on this computer (**Local**, the default) or by an AI
+upscaler you already have (**External**), such as one on a faster computer on your network. External
+needs none of the AI parts above.
 
-1. Choose **Settings → Your own AI…** and say where your AI runs:
+1. Choose **Settings → External AI…** and say where it runs:
    - **A program on this computer** that reads one picture file and writes another. The options
      filled in are for the free [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases)
      (`realesrgan-ncnn-vulkan`, for Windows, Linux and macOS). Unpack all of it, then pick the
      program with **Browse…**. For other programs, change the options; `{input}` and `{output}`
      stand for the picture files.
    - **An AI server** with the AUTOMATIC1111 web API, such as Stable Diffusion web UI or Forge
-     started with `--api`. Click **Find upscalers** and choose one.
+     started with `--api`. On another computer it also needs `--listen`; it has no password by
+     default, so let only your own network reach it. Click **Find upscalers** and choose one.
 2. Click **Test**, then **Save**.
-3. On the Export tab, choose the size **Light field 3x + your own AI**.
+3. On the Export tab, choose the size **Big print**, then **Enlarge with: External**.
 
-Your photos stay with you: server addresses on the internet are refused, but ExtraStudio can't check what
+Pick a 4x model if you can. A picture that comes back in another size is resized to 4x without AI.
+
+Server addresses on the internet are refused, so your photos stay on your network. ExtraStudio can't check what
 a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
-ExtraStudio says why and saves nothing. Refocusing and the preview don't use your AI.
+ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.
 
 ## What's verified on real hardware
 
