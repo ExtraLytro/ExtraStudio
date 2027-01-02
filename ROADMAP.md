@@ -450,7 +450,8 @@ a process of its own so that loading can't make it stutter ([#33](https://github
 - It stays for about 2 seconds, so without the AI parts a fast PC opens the app a little later than before. Off on macOS,
   where it would add a second Dock icon.
 - **Tried:** from source on Windows 11, and on Ubuntu 26.04 on virtual screens (X11 and Wayland). Packaged builds start and close on both.
-- **Not tried:** how the fade looks in the packaged app, a real Linux monitor, a PC without a graphics card, and the switch to a
+  In the 0.6.1-alpha.1 Windows download the maintainer saw it work and the window load as normal.
+- **Not tried:** a real Linux monitor, a PC without a graphics card, and the switch to a
   still picture on a slow PC.
 
 ## First alpha (2026-12-26)
@@ -1079,6 +1080,10 @@ and the finished RAW was identical to an earlier import.
 **0.5.0-alpha.1, the Windows download (2027-01-01):** the maintainer tried it with the camera over USB
 before it was published and found no problems. The steps weren't written down, so closing during an
 import over USB is still to check. The Wi-Fi fixes above were tried from source, not in the download.
+
+**0.6.1-alpha.1, the Windows download (2027-01-02):** the maintainer tried it before it was published and found no
+problems. The splash screen worked and the window loaded as normal. The other steps weren't written down, so the other open
+points listed with each change above still stand.
 
 **Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
 (`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.
