@@ -1080,6 +1080,9 @@ and the finished RAW was identical to an earlier import.
 before it was published and found no problems. The steps weren't written down, so closing during an
 import over USB is still to check. The Wi-Fi fixes above were tried from source, not in the download.
 
+**0.6.1-alpha.1, the Windows download (2027-01-02):** the maintainer tried it before it was published and found no
+problems. The steps weren't written down, so the open points listed with each change above still stand.
+
 **Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
 (`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.
 The Lua-console upload is the fallback, and the only way over USB. In the one try over Wi-Fi
