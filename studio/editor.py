@@ -506,7 +506,7 @@ class Editor(QWidget):
             self._request()
 
     def camera_focus(self):
-        """Auto-focus: the plane with the most centre-weighted detail."""
+        """Auto-focus: a clear near subject, else the plane with the most centre-weighted detail."""
         lf = self.lf
         self.status.emit("Auto-focusing…")
         run_task(lambda progress=None: lf.autofocus(), on_done=self._focused,

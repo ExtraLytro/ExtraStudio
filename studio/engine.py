@@ -153,6 +153,23 @@ def _blur(a, k, times=2):
     return a
 
 
+def _centred(H, W):
+    """How much each pixel counts towards the default focus: the middle most."""
+    yy, xx = np.mgrid[0:H, 0:W]
+    return np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
+
+
+def _peak(slopes, scores):
+    """The slope of the highest score, refined between steps."""
+    k = int(np.argmax(scores))
+    if 0 < k < len(slopes) - 1:
+        c0, c1, c2 = scores[k - 1:k + 2]
+        den = c0 - 2 * c1 + c2
+        d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
+        return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
+    return float(slopes[k])
+
+
 def fuse_focal_stack(frames, k_lo=2.0, k_hi=8.0, fill_k=15, smooth_k=5, pre=3):
     """All-in-focus image from a focal stack (n,H,W,3) by depth from focus.
 
@@ -445,12 +462,16 @@ class View:
 SLOPE_RANGE = (-1.5, 1.5)
 FAR = -4.0                     # all-in-focus looks this far out when things lie beyond SLOPE_RANGE
 FAR_SHARE = 0.01               # of the picture, clearly stuck at its far end
+NEAR_GAP = 0.75                # a near subject is at least this far (slope) in front of the rest,
+NEAR_SHARE = 0.2               # and fills this much of what the largest depth layer does
+SPOT_SURE = 0.4                # confidence around a clicked spot that overrules the sharpness there
 VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
 
 class LightField:
     """A decoded capture ready for interactive rendering."""
 
+    _quick = None                  # quick_map() cache
     slope_range = SLOPE_RANGE      # refocus range (wider for a focus-bracket merge)
     map_range = SLOPE_RANGE        # what the all-in-focus map was searched in
 
@@ -708,8 +729,29 @@ class LightField:
 
     # -- focus tools ---------------------------------------------------
     def focus_at(self, y, x, win=None, steps=33):
-        """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest."""
-        return self.focus_search(y, x, win, steps)[0]
+        """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest.
+
+        On smooth spots, such as a cheek, the sharpest thing nearby can be the plants
+        behind it. Where the views clearly agree on another focus right there, that wins."""
+        slope = self.focus_search(y, x, win, steps)[0]
+        there, sure = self._focus_there(y, x, win)
+        return there if sure and abs(there - slope) > 0.25 else slope
+
+    def _focus_there(self, y, x, win=None):
+        """(focus at the spot by quick_map, whether that is clear)."""
+        slope, conf = self.quick_map()
+        ky, kx = self.H / slope.shape[0], self.W / slope.shape[1]
+        r = (win or max(12, self.H // 14)) / 3
+        yy, xx = np.mgrid[0:slope.shape[0], 0:slope.shape[1]]
+        near = np.exp(-(((yy + 0.5) * ky - y) ** 2 + ((xx + 0.5) * kx - x) ** 2) / (2 * r * r))
+        w = near * conf
+        at = np.linspace(*SLOPE_RANGE, 25)
+        layer = [w * np.clip(1.5 - np.abs(slope - s) / 0.25, 0, 1) for s in at]
+        share = [float(v.sum()) for v in layer]
+        k = int(np.argmax(share))
+        total = float(w.sum())
+        sure = total > SPOT_SURE * float(near.sum()) and share[k] > 0.6 * total
+        return float((layer[k] * slope).sum() / max(share[k], 1e-9)), sure
 
     def focus_search(self, y, x, win=None, steps=33):
         """focus_at's (slope, sharpness there) over SLOPE_RANGE."""
@@ -743,29 +785,67 @@ class LightField:
         return float(slopes[k]), float(scores[k])
 
     def autofocus(self, steps=25):
-        """Default focus for a photo: the slope whose open-aperture render has the
-        most centre-weighted detail. Measured on a lightly smoothed luma so sensor
+        """Default focus for a photo: a clear near subject if there is one
+        (near_subject), else the slope whose open-aperture render has the most
+        centre-weighted detail. Measured on a lightly smoothed luma so sensor
         noise doesn't count as detail. (Slope 0 is often wrong: on real F01
         captures the best plane was at -0.5..0 depending on the shot.)"""
-        H, W = self.H, self.W
-        yy, xx = np.mgrid[0:H, 0:W]
-        wgt = np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
+        wgt = _centred(self.H, self.W)
         lo, hi = self.slope_range
         steps = int(round(steps * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0])))
         slopes = np.linspace(lo, hi, steps)
-        sc = []
+        single = getattr(self, "members", None) is None
+        if single:          # grey from the start: a third of the work
+            w = self._view_weights(View(aperture=99.0))
+            views = [(a - self.c, b - self.c, w[a, b] / w.sum(), self.R[a, b].mean(-1))
+                     for a in range(self.S) for b in range(self.S) if w[a, b] > 0]
+        detail = []
         for s in slopes:
-            g = self.render_linear(View(slope=float(s), aperture=99.0), even=True).mean(-1)
-            g = _blur(g, 3, 2)          # see focus_search: one box pass still favours slope 0
-            sc.append(float((_sharpness(g) * wgt).sum() / wgt.sum()))
-        sc = np.array(sc)
-        k = int(np.argmax(sc))
-        if 0 < k < steps - 1:
-            c0, c1, c2 = sc[k - 1:k + 2]
-            den = c0 - 2 * c1 + c2
-            d = 0.5 * (c0 - c2) / den if abs(den) > 1e-12 else 0.0
-            return float(slopes[k] + np.clip(d, -1, 1) * (slopes[1] - slopes[0]))
-        return float(slopes[k])
+            if single:
+                g = sum(k * shift_even(v, s * self.px * da, s * self.px * db) for da, db, k, v in views)
+            else:
+                g = self.render_linear(View(slope=float(s), aperture=99.0), even=True).mean(-1)
+            # see focus_search: one box pass still favours slope 0
+            detail.append(_sharpness(_blur(g, 3, 2)))
+        best = _peak(slopes, [float((d * wgt).sum() / wgt.sum()) for d in detail])
+        near = self.near_subject(best) if single else None
+        return best if near is None else near
+
+    def quick_map(self):
+        """focus_map at half size (four times faster, and surer on smooth surfaces):
+        (slope, confidence), kept for the next question."""
+        if self._quick is None:
+            R = self.R.mean(-1)
+            R = R[:, :, :self.H // 2 * 2, :self.W // 2 * 2]
+            R = (R[:, :, ::2, ::2] + R[:, :, 1::2, ::2] + R[:, :, ::2, 1::2] + R[:, :, 1::2, 1::2]) / 4
+            scale = self.px / 2
+            slope, conf = focus_map(R[..., None], np.linspace(*SLOPE_RANGE, 25) * scale)
+            self._quick = slope / scale, conf
+        return self._quick
+
+    def near_subject(self, than):
+        """Focus of a clear subject well in front of `than`, or None.
+
+        Detail alone favours textured surroundings: plants behind a face, a kitchen
+        behind a toy. So this counts how much of the picture lies at each depth, however
+        faint its detail. A subject has a fair share of it and empty depth behind it;
+        a floor or table running towards the camera has no such gap. What sits at the
+        very end of the range is nearer still, can't be made sharp, and doesn't count."""
+        slope, conf = self.quick_map()
+        w = conf * _centred(*slope.shape)
+        at = np.linspace(*SLOPE_RANGE, 25)
+        reach = slope < SLOPE_RANGE[1] - 0.06
+        layer = [w * np.clip(1.5 - np.abs(slope - s) / 0.25, 0, 1) for s in at]
+        share = np.array([v.sum() for v in layer])
+        sharp = np.array([(v * reach).sum() for v in layer])
+        k0 = int(np.abs(at - than).argmin())
+        for k in range(len(at) - 2, k0, -1):
+            if (at[k] - than >= NEAR_GAP and sharp[k] >= max(sharp[k - 1], sharp[k + 1])
+                    and sharp[k] > NEAR_SHARE * share.max()
+                    and share[k0:k].min() < 0.5 * sharp[k]):
+                v = layer[k] * reach
+                return float((v * slope).sum() / v.sum())
+        return None
 
     def focal_stack(self, n=12, aperture=99.0, progress=None, span=None):
         slopes = np.linspace(*(span or self.slope_range), n)
@@ -889,6 +969,10 @@ class EnhancedLightField(LightField):
         self.ref = base.ref
         self.enhanced_scale = scale
         self.base = base
+
+    def quick_map(self):
+        """The photo's own, like _focus_map."""
+        return self.base.quick_map()
 
     def _focus_map(self, progress=None):
         """The photo's own: upscaling adds pixels, not knowledge of depth."""
