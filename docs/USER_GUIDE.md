@@ -385,7 +385,8 @@ needs none of the AI parts above.
 
 Pick a 4x model if you can. A picture that comes back in another size is resized to 4x without AI.
 
-Server addresses on the internet are refused, so your photos stay on your network. ExtraStudio can't check what
+**Not yet:** cloud AI services, ComfyUI and LM Studio. Server addresses on the internet are refused for now, so your
+photos stay on your network. ExtraStudio can't check what
 a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
 ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.
 

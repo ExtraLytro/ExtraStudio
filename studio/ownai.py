@@ -234,8 +234,8 @@ def local_url(text):
     except (OSError, UnicodeError) as e:
         raise OwnAiError(f"The server {host} wasn't found.") from e
     if not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found):
-        raise OwnAiError(f"{host} is on the internet. The external AI has to be on this computer or "
-                         "your home network, so that your photos stay there.")
+        raise OwnAiError(f"{host} is on the internet. Cloud AI services don't work yet: the external AI "
+                         "has to be on this computer or your home network.")
     return text
 
 

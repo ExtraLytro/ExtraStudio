@@ -80,8 +80,8 @@ class OwnAiDialog(QDialog):
         f.addRow("Address", self.url)
         f.addRow("Upscaler", row)
         f.addRow(_note("For Stable Diffusion web UI (AUTOMATIC1111) or Forge, started with the "
-                       "--api option. Addresses on the internet are refused, so your photos "
-                       "stay on your own network."))
+                       "--api option. ComfyUI and cloud AI services don't work yet. Addresses on "
+                       "the internet are refused, so your photos stay on your own network."))
 
         self.pages = QStackedWidget()
         for w in (_note("Choose where your AI runs."), prog, serv):
