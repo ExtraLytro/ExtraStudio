@@ -512,6 +512,14 @@ def test_cloud_warnings():
         d.agree.setChecked(True)
         d.accept()
         assert len(said) == 2 and OwnAi.load(st).ready()
+        d.key.clear()                                   # taking the key away again
+        d.kind.setCurrentIndex(d.kind.findData(ownai.OFF))
+        d.accept()
+        assert len(said) == 2 and keystore.load(st, "fal") == ""
+        d.kind.setCurrentIndex(d.kind.findData(CLOUD))
+        d.key.setText("id:secret")
+        d.accept()
+        assert OwnAi.load(st).ready()
     finally:
         ownai_dialog.QMessageBox.warning = old
     ed = editor.Editor(st)

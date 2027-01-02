@@ -26,6 +26,14 @@ Only the latest release gets fixes.
   published vulnerabilities. Later versions use newer ones that had none when they were
   chosen (December 2026). If you added AI to that release, open **Settings → AI features…**
   after updating and install the newer set.
+- Photos leave your network only through [external AI](docs/USER_GUIDE.md#external-ai), which is off by default. Sending
+  to the internet needs your consent for that one service or server, and goes over HTTPS only. Your key or sign-in
+  goes to that service or server and nowhere else. To a server on your own network, photos and sign-in may travel
+  unencrypted (`http://`).
+- Keys and sign-ins are encrypted for your Windows account (DPAPI). Other programs running as you could still read them.
+  On Linux and macOS they aren't stored.
+- If you choose a program as external AI, it runs with your user's rights, and ExtraStudio can't tell what it does
+  with your photos.
 - The downloads aren't signed yet. Only get them from the
   [Releases page](https://github.com/ExtraLytro/ExtraStudio/releases), which shows each
   file's SHA-256. Releases after v0.1.0-alpha.1 also carry a build attestation. To check that a

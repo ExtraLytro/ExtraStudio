@@ -141,7 +141,8 @@ class OwnAiDialog(QDialog):
         f.addRow(self.agree)
         f.addRow(_note(("The key is stored encrypted for your Windows account. " if keystore.LASTS else
                         "The key is forgotten when ExtraStudio closes. ")
-                       + "Test sends a small pattern, not a photo."))
+                       + "To remove it, clear it, choose Off above and save. "
+                         "Test sends a small pattern, not a photo."))
 
         self.pages = QStackedWidget()
         for w in (_note("Choose where your AI runs."), prog, serv, cloud):
@@ -299,5 +300,8 @@ class OwnAiDialog(QDialog):
         except ownai.OwnAiError as e:
             QMessageBox.warning(self, "External AI", str(e))
             return
+        self._keys[self._service] = self.key.text()
+        for k, key in self._keys.items():                    # also takes away a cleared one
+            keystore.save(self.settings, k, key.strip())
         c.save(self.settings)
         super().accept()

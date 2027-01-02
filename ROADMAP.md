@@ -1,6 +1,6 @@
 # ExtraStudio — roadmap and handoff notes
 
-_Last updated 2027-01-01; the latest release is 0.5.0-alpha.1._ This is where the work stands and what to do next. See
+_Last updated 2027-01-02; the latest release is 0.5.0-alpha.1. External AI, medium prints and the faster 3x render came after it._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
 hardware notes. The research repo (ExtraLytro) has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
@@ -175,6 +175,10 @@ from the RAM-loader test after that backup. No errors in the app log.
   (`direct._gauss`), now two matrix products with the same result. Auto-focus is measured on 4 threads (7.9 -> 4.8 s).
   Box blurs (`engine._box`) no longer add up every pixel of the box, and the sensor samples are read while the focus
   map is made: the first 3x picture of an opened photo took about 23 s and now 17 to 23 s, the same to rounding.
+- **One numpy thread (2027-01-02, by zmakis, [#30](https://github.com/ExtraLytro/ExtraStudio/pull/30)):** the 3x networks use
+  threads, and OpenBLAS started more in each. With one each, a full 3x render of two real photos went from 26.9 to 19.6 s
+  and from 28.1 to 20.5 s (Windows, 16 logical processors), the same to rounding (1.5e-7). Opening a photo and auto-focus take as long as before.
+  Not measured in the packaged app.
 - **On the graphics card?** Not built. The time is spread over dozens of steps; only some seconds of the 3x render's 10 would
   go, once per photo, for a second copy of the renderer that only works with the AI install.
 - **Exports:** living pictures, sweeps, wiggles and stereo pairs use it. Time-lapse videos still use the 1x view: a
@@ -187,22 +191,24 @@ from the RAM-loader test after that backup. No errors in the app log.
   are deleted when a photo is opened. The code is in the git history and the research repo.
 - **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
-- **External AI** (`studio/ownai.py`): a big print can be enlarged by a program or server the user already has instead of Swin2SR.
-  Contributed by zmakis in [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21). Local stays the default. Not yet tried with a real server in this form.
-  - **ComfyUI** is a third kind: upload, a four-node workflow of its own nodes, fetch the result. Written from its source and tested
-    against a stand-in, not yet a real server.
-  - **LM Studio: no** (checked 2027-01-02). Its docs describe pictures going in and text coming out. Plugins that make pictures
-    belong to its chat window.
-  - **Claude: no.** Its docs describe pictures as input only.
-  - **ChatGPT (OpenAI's image models): possible, not recommended for this.** It draws the picture again from a description instead of
-    enlarging it, so faces and lettering may change, and a square picture can be at most 2880x2880.
-  - **Cloud services** (`studio/cloudai.py`): Real-ESRGAN at fal.ai and Replicate, with the user's own key. There is no common format, so
-    each is a small class; add one to `SERVICES` and the window picks it up. Written from their docs; the real services were only
-    asked with a wrong key so far.
-  - **A server of the user's own on the internet** (web UI, Forge, ComfyUI): https only, with a sign-in. Not yet tried for real.
-  - **Consent** is for one host (`OwnAi.online_ok`), and the Export tab warns whenever it is used. Keys are encrypted with DPAPI on Windows
-    (`studio/keystore.py`) and kept for the session only elsewhere.
-  - Next: real exports with each, and key storage on macOS and Linux.
+- **Medium prints** (2x, about 2000x2000) beside the 4x ones. The built-in model only makes 4x, so its picture is halved.
+- **External AI** (2027-01-02; `studio/ownai.py`, `cloudai.py`): big and medium prints can be enlarged by something other than Swin2SR.
+  Begun by zmakis in [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21). Local stays the default.
+
+  | Kind | Tried for real? |
+  |---|---|
+  | A program (`realesrgan-ncnn-vulkan`) | by zmakis on Linux, before our changes |
+  | Stable Diffusion web UI, Forge | web UI by zmakis on a home network, before our changes; Forge never |
+  | ComfyUI (four of its own nodes, pictures in its temp folder) | no; written from its source |
+  | The same servers on the internet (https, with a sign-in) | no |
+  | fal.ai, Replicate (Real-ESRGAN, the user's own key) | both refused a wrong key; no picture yet |
+
+  - There is no common format for online upscalers, so each is a small class in `cloudai.py`.
+  - Consent is for one host, and the Export tab warns whenever it is used. Keys are encrypted with DPAPI on Windows and kept for the
+    session only elsewhere.
+  - **Looked at and left out** (2027-01-02): LM Studio and Claude take pictures in and give text back, by their docs. OpenAI's
+    image models draw the picture again from a description instead of enlarging it, and stop at 2880x2880 for a square.
+  - **Next:** a real export with each; key storage on macOS and Linux; what a photo costs at each service.
 - **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
   makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
   Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much
@@ -409,6 +415,10 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
     follows the depth there: 8 of 640 such clicks miss, before 63.
     Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
     of too near, and the tester's own photos, which we have not seen.
+    **Still wrong in 0.5.0** on the tester's close-up of a person before plants. They said the face only gets sharp near the slider's
+    near end. `near_subject` leaves out what sits at the very end of the range (`reach`), so that may be why; not confirmed.
+  - **Depth of smooth subjects:** the cleaned-up map of their two ceramic heads is mostly grey. Check that the AI map is offered for such photos.
+  - **After an export,** an "Open folder" button: the tester couldn't find the saved picture.
 
 ## First alpha (2026-12-26)
 

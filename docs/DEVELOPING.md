@@ -4,8 +4,7 @@
 
 - `studio/`: the app (PySide6): `engine.py` rendering, `live.py` (refocus and viewpoint at 3x; bump
   `VERSION` there when the 3x render changes), `library.py`, `exports.py`,
-  `upscale.py`, `ownai.py` (external AI for big prints: a program, a local server or, in `cloudai.py`, online services, with their keys in `keystore.py`; its window is
-  `ownai_dialog.py`), `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
+  `upscale.py` (built-in AI for prints), `ownai.py` (external AI for prints, see below), `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
   `timelapse.py`, `motion.py` (motion trigger), `events.py` (camera events over Wi-Fi),
   `oncamera.py` (on-camera scripts), `applog.py` (log file), `app.py`
 - `extralytro/`: camera protocol + light-field decoding library (synced from the
@@ -86,6 +85,22 @@ all of both, plus the whole standard library.
 - **Test a build:** `ExtraStudio --ai-install FOLDER [TARGET]` does the whole install
   without a window and writes `FOLDER/result.json`. Targets are the keys in
   `ai_packages.json`. The build workflow runs it on every system.
+
+## External AI
+
+`studio/ownai.py` hands the finished 3x picture to a program or server, `cloudai.py` to an online service;
+`ownai_dialog.py` is the window and `keystore.py` keeps the keys. `tests/test_ownai.py` has a stand-in for each.
+
+- **Add an online service:** write a `Service` class in `cloudai.py` (its host, models, where to get a key, what it
+  does with photos, and `run()`), and put it in `SERVICES`. The window picks it up. Add a stand-in to the tests.
+- **Consent** is for one host: `OwnAi.online_ok` must equal `OwnAi.place()`, or nothing is sent to the internet. Keep it
+  that way, and keep `about` honest: say what the service promises, not that it is true.
+- **Keys** go only to addresses we build ourselves, never to one from a reply, and redirects are refused.
+
+## Threads
+
+`studio/__main__.py` gives numpy's OpenBLAS one thread, because the 3x render starts its own. Scripts and tests that
+don't start there should set `OPENBLAS_NUM_THREADS=1` before numpy loads when they measure speed.
 
 ## Logs
 

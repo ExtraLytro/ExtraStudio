@@ -42,8 +42,8 @@ and where to get its source code.
 
 ### Adding AI to the download
 
-1. Choose **Settings → AI features…** (exporting a big print opens it
-   too).
+1. Choose **Settings → AI features…** (exporting a big or medium print with the
+   built-in AI opens it too).
 2. Check the graphics card, download size and folder it shows. To keep the files on
    another drive, click **Change…** first.
 3. Click **Download and install**. When it finishes, the AI features work straight away.
@@ -126,12 +126,11 @@ time a feature needs it, and works offline after that:
 | Feature | Model | Size | Stored in |
 |---|---|---|---|
 | AI-guessed depth (optional) | Depth Anything v2 Small | about 95 MB | `.cache/huggingface` in your user folder |
-| Big prints | Swin2SR 4x | about 47 MB | `.cache/huggingface` in your user folder |
+| Big and medium prints | Swin2SR 4x | about 47 MB | `.cache/huggingface` in your user folder |
 
-**Is AI working?** The bottom right of the window shows the device in use. "Not
-installed" means the built-in AI packages aren't there;
-an [external AI](#external-ai) works without them. If a GPU can't run a step, the app falls
-back to the CPU by itself. To choose the device yourself, use
+**Is AI working?** The bottom right of the window shows the device in use. "Not installed" means the built-in AI
+packages aren't there; an [external AI](#external-ai) works without them, and is shown there once it is set up. If a
+GPU can't run a step, the app falls back to the CPU by itself. To choose the device yourself, use
 **Settings → AI processing device**.
 
 **If `run.bat` does nothing**, setup probably didn't finish: run `setup.bat` again
@@ -344,7 +343,7 @@ this camera's own sensor data, not from other pictures, and needs no AI install.
 
 Pictures come out at about 990×990, though the real detail in them is lower: on test charts, about 430
 lines across the picture against about 250 in the normal view. The first picture of a photo takes
-roughly 20 seconds, later ones about 12. It also works with all-in-focus, where it helps the most. It
+roughly 20 seconds, later ones less. It also works with all-in-focus, where it helps the most. It
 adds little at the smallest aperture, or for very close subjects (the slider's near end). Dim photos get a
 clean-up of their own, but it can't undo blur from movement: use more light or a tripod where you can.
 Photos from an earlier version are decoded again the first time you open them, about 20 seconds each.
@@ -355,61 +354,73 @@ where your focus is sharp, and moved by depth when you change the viewpoint. On 
 refocusing this way was as accurate as a full 3x render, and changing the viewpoint was more accurate than upscaling the
 views with AI. What a nearby object hides can't be known, so the edges around one can look slightly smeared from the side.
 
-**Big print, about 4000×4000, with AI** (Swin2SR 4x) enlarges the 3x picture further. It needs the AI parts (in the
-download, see [Adding AI](#adding-ai-to-the-download)). Edges and lettering come out crisper, but it can invent
+**Big print, about 4000×4000, with AI** enlarges the 3x picture further. The built-in AI (Swin2SR 4x) needs the AI parts
+(in the download, see [Adding AI](#adding-ai-to-the-download)); an [external AI](#external-ai) doesn't. Edges and lettering come out crisper, but it can invent
 fine texture: grain on stone may turn into squiggles, and skin and hair get smoother. Compare it with the 3x
 picture before you print.
 
 **Medium print, about 2000×2000, with AI** is the same at half the width and height, for a smaller file. The built-in AI
-makes the big one first and shrinks it, so it takes as long. An external AI is asked for 2x, which can be quicker.
+makes the big one first and shrinks it, so it takes as long. Of the external ones, the web UI, Forge and the cloud
+services are asked for 2x, which can be quicker.
+
+The built-in model downloads on first use; see [From source](#from-source).
 
 Versions up to 0.4 also had an "AI light field 2x / 4x". It's gone: predicting sensor pixels hidden from both, the 3x
 render beat the 2x on all 13 test photos. Photos you left in that view open in Live 3x with the same focus and viewpoint.
 
-The model downloads on first use; see [From source](#from-source).
-
 ### External AI
 
-A big or medium print can be enlarged by the built-in AI on this computer (**Local**, the default) or by an AI
-upscaler elsewhere (**External**): one you already have, such as on a faster computer on your network, or an online service. External
-needs none of the AI parts above.
+Big and medium prints can be enlarged by the built-in AI on this computer (**Local**, the default) or by an AI upscaler
+of your choice (**External**). External needs none of the AI parts above.
 
-1. Choose **Settings → External AI…** and say where it runs:
-   - **A program on this computer** that reads one picture file and writes another. The options
-     filled in are for the free [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases)
-     (`realesrgan-ncnn-vulkan`, for Windows, Linux and macOS). Unpack all of it, then pick the
-     program with **Browse…**. For other programs, change the options; `{input}` and `{output}`
-     stand for the picture files.
-   - **An AI server** with the AUTOMATIC1111 web API, such as Stable Diffusion web UI or Forge
-     started with `--api`. On another computer it also needs `--listen`; it has no password by
-     default, so let only your own network reach it. Click **Find upscalers** and choose one.
-   - **ComfyUI.** Put an upscale model in its `models/upscale_models` folder, then click **Find upscalers**.
-     On another computer, start it with `--listen`; the same warning applies. Photos go through its
-     temporary folder only, which it empties by itself.
-   - **A cloud service: fal.ai or Replicate.** **Every photo you enlarge this way is sent over the internet
-     and processed by an online AI model.** You need your own account and key there, and the service charges
-     you. fal.ai is asked not to keep the photo and to delete the result after an hour. On Replicate,
-     ExtraStudio deletes the uploaded photo when the picture is done, and Replicate says it deletes the rest
-     after an hour. ExtraStudio can't check any of this.
+<img src="images/external-ai.png" alt="The External AI window set up for a Stable Diffusion web UI server at home, and the Export tab with Enlarge with set to External">
 
-   A server of your own can also be **on the internet**, such as one on a rented computer. Tick **This server is on
-   the internet**; its address must start with `https://`. Fill in **Sign-in** if it asks for one: `name:password`
-   (as with `--api-auth` in Stable Diffusion web UI) or a token.
+1. Choose **Settings → External AI…** and pick one:
 
-   On Windows, keys and sign-ins are stored encrypted for your account. On Linux and macOS you enter them again each
-   time you start ExtraStudio.
-2. Click **Test**, then **Save**.
+   | The external AI is | Runs on | You need |
+   |---|---|---|
+   | A program on this computer | this computer | an upscaler that reads one picture file and writes another |
+   | Stable Diffusion web UI or Forge | this computer, your network or the internet | the server, started with `--api` |
+   | ComfyUI | this computer, your network or the internet | the server, with a model in `models/upscale_models` |
+   | A cloud service: fal.ai or Replicate | **online** | your own account and key; the service charges you |
+
+2. Fill in the rest (see below), click **Test**, then **Save**. Test sends a small pattern, not a photo.
 3. On the Export tab, choose the size **Big print** or **Medium print**, then **Enlarge with: External**.
 
-Pick a 4x model if you can. A picture that comes back in another size is resized without AI to the one you chose.
+Pick a 4x model if you can. A picture that comes back in another size is resized without AI to the one you chose. Many
+upscalers invent detail that wasn't in the photo. If yours fails, ExtraStudio says why and saves nothing. Refocusing and
+the preview don't use it.
 
-LM Studio, Claude and ChatGPT aren't offered: the first two look at pictures but don't make them, and ChatGPT
-draws the picture again instead of enlarging it, which can change faces and lettering.
+**A program.** The options filled in are for the free [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases)
+(`realesrgan-ncnn-vulkan`, for Windows, Linux and macOS). Unpack all of it, then pick the program with **Browse…**. For
+other programs, change the options; `{input}` and `{output}` stand for the picture files. ExtraStudio can't tell what a
+program does, or whether it sends photos online, so only choose one you trust.
 
-The Export tab warns you whenever photos would be sent online. You agree to that for one service or server at a time;
-without it, internet addresses are refused. ExtraStudio can't check what
-a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
-ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.
+**A server at home.** Fill in its address, click **Find upscalers** and choose one. A server on another computer also has to
+be started with `--listen`. It then has no password by default, so let only your own network reach it. Photos sent to
+ComfyUI go through its temporary folder, which it empties by itself.
+
+**A server on the internet,** such as one on a rented computer. Tick **This server is on the internet**; its address must
+start with `https://`. Whoever runs it can see your photos. Fill in **Sign-in** if it asks for one: `name:password` (as
+with `--api-auth` in the web UI) or a token.
+
+**A cloud service.** Each photo is sent over the internet and processed by an online AI model. Choose the service, paste
+your key and tick the box to agree.
+
+- **fal.ai** is asked not to keep the photo and to delete the result after an hour.
+- **Replicate:** ExtraStudio deletes the uploaded photo when the picture is done. Replicate says it deletes the rest after
+  an hour.
+
+ExtraStudio can't check that they do.
+
+**When photos go online,** the Export tab says so, and where to. You agree to it for one service or server at a time;
+without that, internet addresses are refused.
+
+**Keys and sign-ins** are stored encrypted for your account on Windows. On Linux and macOS you enter them again each time
+you start ExtraStudio. To remove a key, clear it, choose **Off** and save.
+
+**Not offered:** LM Studio and Claude, which look at pictures but don't make them, and ChatGPT, which draws the picture
+again instead of enlarging it and can change faces and lettering.
 
 ## What's verified on real hardware
 
@@ -427,6 +438,7 @@ ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.
 | Reconnecting, and closing during an import | yes over Wi-Fi; closing during an import not yet over USB |
 | On-camera scripts | **not yet**: sending one over Wi-Fi works, but none has been run from ExtraStudio |
 | Import from the camera's own shutter (Wi-Fi only) | partly: one picture, which came in by itself |
+| External AI for prints | **not yet** in this version: tested with stand-ins only. An earlier version by zmakis worked with a real web UI server on a home network; fal.ai and Replicate have only refused a wrong key |
 | USB on PCs other than the development machine | yes, on two more Windows PCs (one of them a user's, with their own camera: connect, back up 72 photos and import) |
 
 [ROADMAP.md](../ROADMAP.md) has the details, dates and test notes for each.
