@@ -47,7 +47,7 @@ def test_focus_plan_uses_studio_spacing_and_calibrated_range():
     assert plan["min_pos"] <= pos[0] and pos[-1] <= plan["max_pos"]
 
 
-def test_run_job_fills_in_positions_and_uses_the_lua_upload():
+def test_run_job_fills_in_positions_and_lets_deploy_pick_the_upload():
     seen = {}
 
     def fake_deploy(cam, name, settings, **k):
@@ -61,7 +61,7 @@ def test_run_job_fills_in_positions_and_uses_the_lua_upload():
     finally:
         luatools.deploy = real
     s = seen["settings"]
-    assert seen["native"] is False and seen["run"] is True
+    assert "native" not in seen and seen["run"] is True     # deploy picks the upload
     assert len(s["positions"].split(",")) == 3 and "count" not in s
     assert s["log"] == "i:/lua/focusbracket.log"
     luatools.pack("focusbracket", s)

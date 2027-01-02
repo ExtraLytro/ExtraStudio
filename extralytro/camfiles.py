@@ -112,14 +112,25 @@ def put_file(cam, path: str, data: bytes, *, verify=True, progress=None) -> int:
 _NATIVE_PATH = re.compile(r"I:\\[A-Za-z0-9_\\]{1,60}\.[A-Za-z0-9]{1,3}")
 
 
+def close_transfer(cam) -> None:
+    """Close the file the last download or upload left open (0xC3). Until then the
+    camera refuses to delete it. Wi-Fi only; does nothing over USB."""
+    from . import protocol as P
+    if hasattr(cam, "_send") and hasattr(cam, "_recv"):
+        with cam._lock:
+            cam._send(P.clear_transfer())
+            cam._recv()
+
+
 def put_file_native(cam, path: str, data: bytes, *, chunk=0x8000, verify=True,
                     progress=None) -> int:
     """Upload over the wire protocol, no Lua: LOAD 0x01 (+bit0) opens for write,
     0xC5 chunks write at an offset, 0xC3 closes. Returns the number of chunks.
 
-    NEEDS-HW: built from the firmware code (BRAIN_MAP.md section 2), not yet run
-    on a camera. Only I:\\ paths: create/write on C: asserts and reboots the camera.
-    The open replaces an existing file of the same name.
+    Verified over Wi-Fi 2027-01-01 (fw 1.0a208): 77 KB in 1.8 s, read back identical.
+    Each write answers with length 1, not the byte count, so a short write only
+    shows up in the read-back: keep verify on. Only I:\\ paths: create/write on C:
+    asserts and reboots the camera. The open replaces an existing file of that name.
     """
     from . import protocol as P
     if not _NATIVE_PATH.fullmatch(path):
@@ -134,16 +145,18 @@ def put_file_native(cam, path: str, data: bytes, *, chunk=0x8000, verify=True,
                 part = data[off:off + chunk]
                 cam._send(P.write_chunk(off, part))
                 r = cam._recv()
-                if r.length != len(part):
-                    raise RuntimeError(f"{path}: write at {off} returned {r.length}, wanted {len(part)}")
+                if r.length == 0:            # as for the open: the handler failed
+                    raise RuntimeError(f"{path}: camera refused the write at {off}")
                 n += 1
                 if progress:
                     progress(off + len(part), len(data))
         finally:
-            cam._send(P.clear_transfer())
-            cam._recv()
+            close_transfer(cam)
     if verify:
-        back = cam.download_file(path)
+        try:
+            back = cam.download_file(path)
+        finally:
+            close_transfer(cam)
         if back != data:
             raise RuntimeError(f"{path}: read back {len(back)} bytes that differ from the {len(data)} written")
     return n
@@ -193,6 +206,7 @@ def delete_file(cam, path: str) -> bool:
         return False
     if before[name] is None:
         raise RuntimeError(f"{path} is a directory, not deleting")
+    close_transfer(cam)                      # a file still open from a download can't be deleted
     out = clean(cam.shell(f"del {path}", allow_dangerous=True))
     time.sleep(0.3)
     out += clean(cam.read_uart())

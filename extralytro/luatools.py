@@ -302,8 +302,7 @@ def deploy(cam, name: str, settings: dict | None = None, *, run=False, native=No
     """Upload a packed tool to i:/lua/<name>.lua; optionally start it.
 
     native=None tries the wire-protocol upload (camfiles.put_file_native: Wi-Fi
-    only, not yet verified on hardware) and falls back to the slower, verified
-    Lua-console upload; True/False force one. Over USB (cam.transport == "usb")
+    only) and falls back to the slower Lua-console upload; True/False force one. Over USB (cam.transport == "usb")
     the tool is told to bring up the viewfinder itself (setting usb=true).
     """
     from . import camfiles

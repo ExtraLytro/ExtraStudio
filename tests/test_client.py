@@ -229,6 +229,31 @@ def test_dropped_download_reconnects_and_retries():
         assert len(cam.download_file(r"I:\DCIM\103PHOTO\IMG_0001.TXT")) == len(blob)
 
 
+def test_stopping_ends_a_download_and_keeps_the_link():
+    """Closing Studio mid-download: no retry, and the last command still works."""
+    import os
+    from extralytro import camops
+    from extralytro.client import DownloadStopped
+    srv = FakeCamera(blob=os.urandom(5 * 1024 * 1024))
+    srv.start()
+    time.sleep(0.1)
+    with LytroClient(host="127.0.0.1", port=srv.port, keepalive=False, timeout=3) as cam:
+        cam.unlock()
+        before = len(srv.read_sizes)
+
+        def progress(got, total):
+            cam.stopping.set()
+        for _ in range(2):                                    # the second doesn't even start
+            try:
+                camops.fetch(cam, r"I:\DCIM\103PHOTO\IMG_0001.RAW", "never.RAW", progress=progress)
+                assert False, "should have stopped"
+            except DownloadStopped:
+                pass
+        assert len(srv.read_sizes) == before + 1 and not os.path.exists("never.RAW")
+        cam.shell("rfiidle 1", read=False)
+        assert srv.connections == 1
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

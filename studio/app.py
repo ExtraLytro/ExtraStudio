@@ -205,6 +205,7 @@ class MainWindow(QMainWindow):
         self.editor._save()
         self.editor._thumb_from_screen()
         self.library_tab._on_screen = False   # a preview being made stops
+        self.hide()                          # the camera can take a few seconds to let go
         self.camera_tab.shutdown()
         super().closeEvent(e)
 

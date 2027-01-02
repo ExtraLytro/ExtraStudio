@@ -169,6 +169,12 @@ class Library:
                 return d
         return None
 
+    def unfinished(self, serial, cap):
+        """True if an import of `cap` was cut short: a folder with some of its files
+        but no item.json, which is written last."""
+        return any(not os.path.exists(os.path.join(d, "item.json")) and _sizes_agree(cap, d)
+                   for d in self.capture_dirs(serial, cap.folder, cap.stem))
+
     def dir_for_capture(self, serial, cap, txt=None):
         """Where to import camera capture `cap`: the folder that already holds
         this photo (so an interrupted import resumes), else a new one. `txt` is
