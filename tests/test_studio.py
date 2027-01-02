@@ -203,7 +203,7 @@ def _near_smooth_before_texture(near=1.0, far=-0.4, half=26, floor=False):
     L = np.zeros((S, S, N, N, 3), np.float32)
     for a in range(S):
         for b in range(S):
-            def seen(img, s):
+            def seen(img, s, a=a, b=b):
                 y, x = (np.clip(p, 0, N - 1.001) for p in (yy + s * (a - 3), xx + s * (b - 3)))
                 i, k = y.astype(int), x.astype(int)
                 u, v = y - i, x - k

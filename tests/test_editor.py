@@ -202,7 +202,7 @@ def test_library_preview_follows_the_screen():
     ed.thumbChanged.connect(told.append)
     with tempfile.TemporaryDirectory() as d:
         ed.item = _library_item(d)
-        write, ed._save_thumb = ed._save_thumb, lambda img: None
+        ed._save_thumb = lambda img: None
         ed._render()
         assert ed._best is None                 # 1x: not better than what is there
         ed._prepare_live()

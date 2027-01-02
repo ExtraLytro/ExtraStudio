@@ -71,7 +71,7 @@ def test_other_viewpoint():
     """Seen from the side, near and far move against each other as they really do."""
     for u, v in ((0.0, 2.0), (-1.0, 1.0), (1.5, 0.0)):
         for s in (NEAR, FAR, 0.1):
-            def moved(t, k):
+            def moved(t, k, u=u, v=v):
                 return engine.shift_bilinear(t, 3 * k * u, 3 * k * v)
             want = LF.develop(moved(SEEN(u, v), s), PLAIN)
             out = LF.render_live(View(slope=s, aperture=0.0, u=u, v=v), PLAIN)[0]
