@@ -285,6 +285,7 @@ def test_events_close_before_reconnecting_and_after_the_last_command():
 def test_closing_mid_import_stops_it_and_the_next_listing_finishes_it():
     import tempfile
     from extralytro import camops
+    from extralytro import protocol as P
     from extralytro.client import LytroClient
     from tests.fake_camera import FakeCamera
 
@@ -297,9 +298,18 @@ def test_closing_mid_import_stops_it_and_the_next_listing_finishes_it():
         cam = LytroClient(host="127.0.0.1", port=srv.port, keepalive=False, timeout=3).connect()
         cam.unlock()
         tab.session.worker.cam = cam
-        reads = len(srv.read_sizes)
+        # one read into the .RAW, with the .TXT saved, the camera waits until Studio closes
+        held = len(srv.read_sizes) + size // 0x40000 + 1       # the fake sends 256 KB a read
+        handle = srv._handle
+
+        def hold(conn, cclass, csub, *a):
+            if cclass == P.CMD_READ and csub == P.READ_READ and len(srv.read_sizes) >= held:
+                cam.stopping.wait(10)
+            handle(conn, cclass, csub, *a)
+
+        srv._handle = hold
         tab.import_caps([cap])
-        assert pump(lambda: len(srv.read_sizes) >= reads + 4)  # the .TXT is in, the .RAW isn't
+        assert pump(lambda: len(srv.read_sizes) >= held)
         t = time.monotonic()
         tab.shutdown()
         assert time.monotonic() - t < 5 and tab.session.thread.isFinished()
