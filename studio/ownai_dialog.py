@@ -115,6 +115,7 @@ class OwnAiDialog(QDialog):
         v.addWidget(self.pages)
         v.addWidget(self.msg)
         v.addLayout(buttons)
+        v.addWidget(_note("Add-on by zmakis"))
         self._show_kind()
 
     def config(self):
