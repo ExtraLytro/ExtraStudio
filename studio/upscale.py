@@ -5,7 +5,8 @@ Recommended chain (best detail per pixel for the F01's ~330 px lenslet grid):
        other views, no hallucination;
     2. for big prints, Swin2SR 4x (real-world: crisper edges and lettering, but it
        can invent texture; the faithful 2x added nothing worth having) — via Hugging Face transformers; weights download on first
-       use; falls back to Lanczos if torch/transformers are missing.
+       use; falls back to Lanczos if torch/transformers are missing. The 3x picture is
+       shrunk a little first (SHRINK), for external AIs as well.
 """
 from __future__ import annotations
 import numpy as np
@@ -15,6 +16,11 @@ MODELS = {
     "Swin2SR 4x (real-world)": ("caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr", 4),
 }
 _cache = {}
+
+# The 3x picture has more pixels than real detail, and some edges carry a faint beaded
+# pattern from the lens grid. The AI takes that for detail and sharpens it, unless the
+# picture is shrunk first. At 1/2, gravel and carpet smeared (by eye, on 6 photos).
+SHRINK = 2 / 3
 
 
 def available():
@@ -32,10 +38,18 @@ def lanczos(img01, factor):
     return np.asarray(im).astype(np.float32) / 255
 
 
-def halve(img01):
-    im = Image.fromarray((np.clip(img01, 0, 1) * 255 + 0.5).astype(np.uint8))
-    im = im.resize((im.width // 2, im.height // 2), Image.LANCZOS)
-    return np.asarray(im).astype(np.float32) / 255
+def resize(img01, width, height):
+    chans = [Image.fromarray(img01[..., c].astype(np.float32)).resize((width, height), Image.LANCZOS)
+             for c in range(img01.shape[-1])]
+    return np.clip(np.stack([np.asarray(c) for c in chans], -1), 0, 1)
+
+
+def enlarge(img01, times, ai):
+    """A print `times` the size of a 3x picture. ai(picture, factor) does the enlarging, by
+    about that factor; what it returns is resized to fit."""
+    h, w = img01.shape[:2]
+    small = resize(img01, max(round(w * SHRINK), 1), max(round(h * SHRINK), 1))
+    return resize(ai(small, min(4, round(times / SHRINK))), w * times, h * times)
 
 
 def ai_upscale(img01, model_name, tile=192, overlap=16, progress=None, prefer="auto"):

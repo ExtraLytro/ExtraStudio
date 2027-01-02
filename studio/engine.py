@@ -704,11 +704,16 @@ class LightField:
             out = np.clip(lin * self.exposure, 0, 1) ** (1 / 2.2)
         return self._finish_display(out, e, seed, trust)
 
+    def brightened(self, edits: Edits | None = None):
+        """Stops the photo is brightened by on its own, before the exposure slider."""
+        e = edits or Edits()
+        return float(np.log2(max(look.exposed(self.exposure, e.look / 100.0), 1e-6)))
+
     def _finish_display(self, out, e, seed=0, trust=None):
         if e.match_jpg and self.ref is not None:
             out = _color.match_reference(out, _resize_ref(self.ref, out.shape))
         # brightened by more than 2 stops, what broad sharpening finds is mostly noise
-        push = np.log2(max(look.exposed(self.exposure, e.look / 100.0), 1e-6))
+        push = self.brightened(e)
         return apply_edits_display(out, e, seed=seed, trust=trust,
                                    broad=1 - _smoothstep(float(np.clip((push - 2) / 1.2, 0, 1))))
 

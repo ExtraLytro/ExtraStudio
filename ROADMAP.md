@@ -192,7 +192,14 @@ from the RAM-loader test after that backup. No errors in the app log.
   are deleted when a photo is opened. The code is in the git history and the research repo.
 - **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
-- **Medium prints** (2x, about 2000x2000) beside the 4x ones. The built-in model only makes 4x, so its picture is halved.
+- **Medium prints** (2x, about 2000x2000) beside the 4x ones.
+- **The AI gets the 3x picture at 2/3 of its size** (2027-01-02, after 0.6.0-alpha.1; `upscale.enlarge`). The maintainer tried the 0.6.0 Windows download:
+  opening and exporting worked, but the big print of a dim photo (ISO 3200, 1/16 s) had ragged edges. The 3x picture has more pixels than
+  detail and a faint beaded pattern along some edges, which the AI sharpened. Tried on 9 photos and judged by eye on 6: 2/3 gave cleaner lines
+  and removed most of the beads, at the cost of a little gravel texture; 1/2 smeared gravel and carpet; cutting noise first changed almost
+  nothing; mixing the plain picture back in brought beads back. Not tried with an external AI.
+- **Warning for very dark photos** before an AI print: ISO 1600 or more, and brightened by more than 2 stops. Two of those 9 photos qualify (3.0
+  and 4.0 stops); the rest needed 1.3 or less. How grainy a photo is can't decide it alone: 6 of the 9 counted as grainy.
 - **External AI** (2027-01-02; `studio/ownai.py`, `cloudai.py`): big and medium prints can be enlarged by something other than Swin2SR.
   Begun by zmakis in [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21). Local stays the default.
 

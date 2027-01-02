@@ -53,7 +53,7 @@ COMFY_URL = "http://127.0.0.1:8188"
 TIMEOUT = 30 * 60                        # seconds; a slow processor can need many minutes
 MAX_REPLY = 512 << 20                    # bytes
 AGENT = "ExtraStudio"                     # some hosts turn Python's own name away
-SCALE = 4                                # a big print is this many times the 3x picture, a medium one 2
+SCALE = 4                                # what an AI is asked for; less for a medium print (upscale.enlarge)
 
 
 class OwnAiError(RuntimeError):

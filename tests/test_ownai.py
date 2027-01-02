@@ -655,7 +655,7 @@ def test_dialog_and_export():
         finally:
             editor.upscale.available, editor.upscale.ai_upscale, ownai.upscale = old
         assert used == ["local"]
-        with Image.open(path) as im:                    # made at 4x, then halved
+        with Image.open(path) as im:                    # made larger, then resized
             assert im.size == (30 * engine.HQ * 2, 20 * engine.HQ * 2)
 
 

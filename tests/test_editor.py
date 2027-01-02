@@ -283,9 +283,35 @@ def test_big_print_needs_ai_and_says_so():
             upscale.available = lambda: True
             upscale.ai_upscale = lambda img, model, **k: used.append((img.shape, model)) or img
             ed.export_picture()
-            assert used == [((ed.lf.H * HQ, ed.lf.W * HQ, 3), editor.UPSCALE_CHOICES[i][2])]
+            assert used == [((ed.lf.H * 2, ed.lf.W * 2, 3), editor.UPSCALE_CHOICES[i][2])]      # 2/3 of 3x
+            assert Image.open(p).size == (ed.lf.W * HQ * 4, ed.lf.H * HQ * 4)
         finally:
             upscale.available, upscale.ai_upscale, ai_dialog.offered = was
+
+
+def test_very_dark_photos_get_a_warning():
+    """Grainy and much brightened: AI makes the grain worse. Either alone is fine."""
+    ed = _editor()
+    big = next(i for i, c in enumerate(editor.UPSCALE_CHOICES) if c[2])
+    for iso, exposure, size, warns in ((3200, 30, big, True), (3200, 30, 0, False), (3200, 1, big, False),
+                                       (200, 30, big, False), (None, 30, big, False)):
+        ed.lf.info, ed.lf.exposure = {"iso": iso}, exposure
+        ed.cmb_size.setCurrentIndex(size)
+        ed.show_enlarger()
+        assert ed.lbl_dark.isHidden() != warns, (iso, exposure, size, ed.lf.brightened())
+
+
+def test_prints_have_their_promised_size():
+    from studio import upscale
+    img, asked = np.random.default_rng(0).random((50, 31, 3)).astype(np.float32), []
+
+    def ai(im, by):
+        asked.append((im.shape[:2], by))
+        return upscale.resize(im, im.shape[1] * by, im.shape[0] * by)
+    assert upscale.enlarge(img, 4, ai).shape == (200, 124, 3) and upscale.enlarge(img, 2, ai).shape == (100, 62, 3)
+    assert asked == [((33, 21), 4), ((33, 21), 3)]
+    flat = upscale.enlarge(np.full((30, 30, 3), 0.4, np.float32), 4, ai)
+    assert np.abs(flat - 0.4).max() < 1e-4
 
 
 def test_photos_left_in_the_old_ai_view():

@@ -294,6 +294,7 @@ class _Developer:
 
     develop = engine.LightField.develop
     _finish_display = engine.LightField._finish_display
+    brightened = engine.LightField.brightened
 
 
 def stereo_pair(lf, edits, slope, up=None, baseline=None, progress=None):
