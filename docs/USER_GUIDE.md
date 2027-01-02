@@ -304,7 +304,11 @@ All edits are non-destructive and saved per photo.
   disagree. It works best close up; several metres away everything looks
   about equally far. With AI installed you can tick **Let AI guess it from the picture instead**: smooth,
   complete shapes, but Depth Anything v2 makes them up by looking at the flat picture. When much of a photo's
-  depth is in doubt, the Depth tab suggests it, for that photo only; it never switches by itself.
+  depth is in doubt, the Depth tab suggests it; it never switches by itself. Your choice is kept with each photo.
+- **What the AI's map is used for:** the overlay, depth exports (batch export too), and clicks on places the camera
+  couldn't measure, such as a blank wall. For clicks it has to fit what was measured elsewhere in the photo; the
+  Depth tab says whether it does. Everything else, such as Live 3x and all-in-focus, goes by the measured
+  depth, because the AI's distances made it no better or worse.
 
 **Why do photos look soft?** The sensor records about 3280×3280 pixels, but the camera
 spends them on two things: where light lands and which direction it came from. Each spot

@@ -231,6 +231,16 @@ from the RAM-loader test after that backup. No errors in the app log.
   wrong spots than the vote count alone in every scene checked (76% against 60% in one), lamp glow included. Two halves that both reach all around make
   the same mistakes and caught only 4%. With 20% of the photo in doubt (`POOR`) the Depth tab suggests the AI's guess:
   12 of 12 good simulated maps were left alone, 7 of 12 poor ones caught, the misses mostly in scenes with a lot of depth. Costs 4 s.
+- **The AI's depth map, where it helps** (2027-01-02, after 0.6.0-alpha.1). The choice is kept per photo (`ai_depth` in `edits.json`) and
+  batch export follows it. Tried for more on all 133 test photos:
+  - **Click-to-focus: built** (`LightField.guide`, `depth.anchor`). Well measured spots were hidden and their focus guessed from the surroundings, or from
+    the AI's map fitted to the rest and pulled to the measured distances nearby. With a radius of 50 px hidden, on the 53 photos where the
+    map agrees with the measured depth (correlation over 0.5, `GUIDE_AGREES`) the AI was closer on 44; mean error 0.062 against 0.102, off by more than 0.3
+    in 4.5% against 11.9%. On all photos together it was no better on average, hence the limit. Used only where nothing was measured. Of the 113 photos
+    where the app suggests AI, 38 pass the limit. The stand-in for today's clicks was the surroundings' focus, not the sharpness search itself.
+  - **Live 3x: not built.** The centre view was moved to the outermost views, which the focus map never sees, and compared with them. On the 99 photos where the AI
+    could be scaled, its map was worse on 89 (error 6.22 against 5.50). Used only where the measured one is unsure it was better on 49 of 99 and the same on average.
+    On 12 simulated rooms that did help in dim ones (9 of 12) and not in clean ones, but the AI reads simulated rooms far better than real photos.
 - **Own networks:** retrained on today's decode (71 photos), the sharpening one's error on hidden lenslets fell 10.2% instead of
   8.0% without its safety limits, but 3.3% against 2.9% with them, with no visible difference; 9 times bigger was no better. Kept as is. The dim one wasn't retrained.
 - **Not done:** focus merges have no single sensor frame, so they keep the 1x view.
@@ -423,8 +433,12 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
     follows the depth there: 8 of 640 such clicks miss, before 63.
     Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
     of too near, and the tester's own photos, which we have not seen.
-    **Still wrong in 0.5.0** on the tester's close-up of a person before plants. They said the face only gets sharp near the slider's
-    near end. `near_subject` leaves out what sits at the very end of the range (`reach`), so that may be why; not confirmed.
+    **Subjects at the near end of the slider (2027-01-02).** In 0.5.0 the tester's close-up of a person before plants still focused on
+    the plants; they said the face only gets sharp near the slider's near end. Anything within 0.06 of that end was left out as too near.
+    When more than 5% of the picture is stuck there, auto-focus now looks on to 3.0, and takes a subject up to 0.2 beyond the end: at 1.5 that
+    is still close to sharp. On 133 photos one changes, by 0.01; none of them shows the fault. With softened subjects pasted into 6 real
+    scenes at 1.5, 1.6 and 1.7, it gets 17 of 18 right, before 6; at 1.9 and 2.3 nothing changed. Looking further takes about a second, on 19 of
+    the 133 photos. The tester still has to confirm it on theirs.
   - **Depth of smooth subjects:** the cleaned-up map of their two ceramic heads is mostly grey. Check that the AI map is offered for such photos.
   - **After an export,** an "Open folder" button: the tester couldn't find the saved picture.
 

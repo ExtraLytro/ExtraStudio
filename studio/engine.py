@@ -170,6 +170,11 @@ def _centred(H, W):
     return np.exp(-(((yy - H / 2) / (H / 3)) ** 2 + ((xx - W / 2) / (W / 3)) ** 2))
 
 
+def _eighths(nearest):
+    """Focus steps of 1/8 from the far end of the range."""
+    return np.linspace(SLOPE_RANGE[0], nearest, int(round((nearest - SLOPE_RANGE[0]) * 8)) + 1)
+
+
 def _peak(slopes, scores):
     """The slope of the highest score, refined between steps."""
     k = int(np.argmax(scores))
@@ -476,6 +481,10 @@ FAR = -4.0                     # all-in-focus looks this far out when things lie
 FAR_SHARE = 0.01               # of the picture, clearly stuck at its far end
 NEAR_GAP = 0.75                # a near subject is at least this far (slope) in front of the rest,
 NEAR_SHARE = 0.2               # and fills this much of what the largest depth layer does
+GUIDE_AGREES = 0.5             # correlation with the measured depth from which the AI's map may help to focus
+NEARER = 3.0                   # auto-focus looks this near when NEAR_STUCK of the picture is at the
+NEAR_STUCK = 0.05              # near end of SLOPE_RANGE, to see what is only just beyond it:
+NEAR_BLUR = 0.2                # up to this far, a subject is still close to sharp at that end
 SPOT_SURE = 0.4                # confidence around a clicked spot that overrules the sharpness there
 VIEWS_VERSION = 1          # bump when despeckle / rectify change (cached views)
 
@@ -491,6 +500,7 @@ class LightField:
     cache_dir = None               # where load() keeps what it works out
     ai_depth = False               # depth_map(): an AI's guess from the picture instead of the measured depth
     depth_poor = False             # depth_map(): much of the measured depth is in doubt
+    guide = None                   # depth_map(): (focus by the AI's map, how sure the measured one was), if they agree
     live = None                    # studio.live.Live, once prepare_live() has run
     _gain = None                   # sensor_gain, once read
 
@@ -783,10 +793,26 @@ class LightField:
         """Slope that makes the neighbourhood of (y, x) (1x pixel coords) sharpest.
 
         On smooth spots, such as a cheek, the sharpest thing nearby can be the plants
-        behind it. Where the views clearly agree on another focus right there, that wins."""
-        slope = self.focus_search(y, x, win, steps)[0]
+        behind it. Where the views clearly agree on another focus right there, that wins.
+        Where nothing was measured, such as a blank wall, the AI's depth map helps, if the
+        user chose it and it is ready."""
         there, sure = self._focus_there(y, x, win)
+        if not sure:
+            guided = self._guided_focus(y, x)
+            if guided is not None:
+                return guided
+        slope = self.focus_search(y, x, win, steps)[0]
         return there if sure and abs(there - slope) > 0.25 else slope
+
+    def _guided_focus(self, y, x, r=3):
+        """Focus at a spot by the chosen AI map, or None: not chosen, not ready, or measured there."""
+        guide = self.guide                      # may be made in another thread meanwhile
+        if not self.ai_depth or guide is None:
+            return None
+        y, x = int(np.clip(y, 0, self.H - 1)), int(np.clip(x, 0, self.W - 1))
+        at = slice(max(0, y - r), y + r + 1), slice(max(0, x - r), x + r + 1)
+        focus, sure = guide
+        return float(np.median(focus[at])) if sure[at].mean() < 0.5 else None
 
     def _focus_there(self, y, x, win=None):
         """(focus at the spot by quick_map, whether that is clear)."""
@@ -868,12 +894,15 @@ class LightField:
         """focus_map at half size (four times faster, and surer on smooth surfaces):
         (slope, confidence), kept for the next question."""
         if self._quick is None:
-            R = self.R.mean(-1)
-            R = R[:, :, :self.H // 2 * 2, :self.W // 2 * 2]
-            R = (R[:, :, ::2, ::2] + R[:, :, 1::2, ::2] + R[:, :, ::2, 1::2] + R[:, :, 1::2, 1::2]) / 4
-            slope, conf = focus_map(R[..., None], np.linspace(*SLOPE_RANGE, 25) / 2)
-            self._quick = slope * 2, conf
+            self._quick = self._half_size_map(SLOPE_RANGE[1])
         return self._quick
+
+    def _half_size_map(self, nearest):
+        R = self.R.mean(-1)
+        R = R[:, :, :self.H // 2 * 2, :self.W // 2 * 2]
+        R = (R[:, :, ::2, ::2] + R[:, :, 1::2, ::2] + R[:, :, ::2, 1::2] + R[:, :, 1::2, 1::2]) / 4
+        slope, conf = focus_map(R[..., None], _eighths(nearest) / 2)
+        return slope * 2, conf
 
     def near_subject(self, than):
         """Focus of a clear subject well in front of `than`, or None.
@@ -881,12 +910,19 @@ class LightField:
         Detail alone favours textured surroundings: plants behind a face, a kitchen
         behind a toy. So this counts how much of the picture lies at each depth, however
         faint its detail. A subject has a fair share of it and empty depth behind it;
-        a floor or table running towards the camera has no such gap. What sits at the
-        very end of the range is nearer still, can't be made sharp, and doesn't count."""
+        a floor or table running towards the camera has no such gap. What is nearer than
+        the range reaches can't be made sharp and doesn't count, unless only just."""
         slope, conf = self.quick_map()
         w = conf * _centred(*slope.shape)
-        at = np.linspace(*SLOPE_RANGE, 25)
-        reach = slope < SLOPE_RANGE[1] - 0.06
+        end = nearest = SLOPE_RANGE[1]
+        stuck = slope >= end - 0.06             # at the end of the range or anywhere beyond
+        reach = ~stuck
+        if (w * stuck).sum() > NEAR_STUCK * w.sum():
+            nearest = NEARER
+            slope, conf = self._half_size_map(nearest)
+            w = conf * _centred(*slope.shape)
+            reach = slope < end + NEAR_BLUR
+        at = _eighths(nearest)
         layer = [w * np.clip(1.5 - np.abs(slope - s) / 0.25, 0, 1) for s in at]
         share = np.array([v.sum() for v in layer])
         sharp = np.array([(v * reach).sum() for v in layer])
@@ -896,7 +932,7 @@ class LightField:
                     and sharp[k] > NEAR_SHARE * share.max()
                     and share[k0:k].min() < 0.5 * sharp[k]):
                 v = layer[k] * reach
-                return float((v * slope).sum() / v.sum())
+                return min(float((v * slope).sum() / v.sum()), end)
         return None
 
     def focal_stack(self, n=12, aperture=99.0, progress=None, span=None):
@@ -930,13 +966,14 @@ class LightField:
         return out
 
     def _focus_map(self, progress=None):
-        lo, hi = self.map_range = self.slope_range
+        lo, hi = span = self.slope_range
         slope, conf = focus_map(self.R, np.linspace(lo, hi, 25), progress=progress)
         # behind a close-up, things can lie far beyond the range. Rare, so only then look there
         if lo > FAR and np.mean((slope < lo + 0.05) & (conf > 0.3)) > FAR_SHARE:
-            self.map_range = (FAR, hi)
+            span = (FAR, hi)
             n = int(round(24 * (hi - FAR) / (hi - lo))) + 1
             slope, conf = focus_map(self.R, np.linspace(FAR, hi, n), progress=progress)
+        self.map_range = span               # only now: a render in another thread may be using it
         return slope, conf
 
     def depth_map(self, guess=None, progress=None, force=False):
@@ -946,11 +983,13 @@ class LightField:
         stack, and disparity where that is confident), cleaned up by extralytro.depthvote:
         the photo only says which neighbours belong together. `guess`: a picture-to-depth
         model (DepthAnything) to use instead; it makes smooth, complete shapes by looking at
-        the picture, and the measured depth only sets its scale. None = as `ai_depth` says.
+        the picture, and the measured depth only sets its scale. None = as `ai_depth` says;
+        if that is changed while this runs, the result is returned but not kept.
         """
         if self.depth is not None and not force:
             return self.depth
-        if guess is None and self.ai_depth:
+        chosen = self.ai_depth if guess is None else None
+        if chosen:
             guess = _auto_mono()
         aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
         dff, dconf = self.dff
@@ -969,8 +1008,8 @@ class LightField:
             progress(0.7)
         photo = self.develop(aif)
         d_lf, c = depthvote.clean(d_lf, c, photo)
-        self.depth_poor = False
-        if guess is None and clear is not None:           # measure again from each side, and compare
+        poor, guide = False, None
+        if clear is not None:           # measure again from each side, and compare
             lo, hi = self.map_range
             slopes = np.linspace(lo, hi, int(round(24 * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))) + 1)
 
@@ -987,8 +1026,8 @@ class LightField:
                         progress(0.7 + 0.07 * len(maps))
                 maps = [m.result() for m in maps]
             c, share = depthvote.doubt(d_lf, c, maps)
-            self.depth_poor = share >= depthvote.POOR
-        self.depth_source = "measured by the light field"
+            poor = share >= depthvote.POOR
+        source = "measured by the light field"
         if guess is not None:
             m = guess.predict(_color.to8(photo))
             fused, (a, _b) = lfdepth.fuse_metric(m, d_lf, c, conf_thresh=0.4)
@@ -996,15 +1035,20 @@ class LightField:
             # Only trust the light-field scale when it agrees with the AI ordering;
             # on far/flat scenes the F01 baseline gives noise and the fit can flip.
             if a > 0 and np.isfinite(r) and r > 0.2:
-                d_lf, self.depth_source = fused, "AI guess, on the light field's scale"
+                if r > GUIDE_AGREES and self._is_one_photo():
+                    guide = np.clip(lfdepth.anchor(fused, d_lf, c), *self.slope_range), c
+                d_lf, source = fused, "AI guess, on the light field's scale"
             else:
                 d_lf = (m - m.min()) / max(float(np.ptp(m)), 1e-9)
-                self.depth_source = "AI guess only: too little measured here"
+                source = "AI guess only: too little measured here"
             c = np.full_like(c, 0.5)                # a guess, however neat
-        self.depth = (d_lf.astype(np.float32), c.astype(np.float32))
+        depth = (d_lf.astype(np.float32), c.astype(np.float32))
+        if chosen is None or chosen == self.ai_depth:
+            self.depth_poor, self.depth_source, self.guide = poor, source, guide
+            self.depth = depth
         if progress:
             progress(1.0)
-        return self.depth
+        return depth
 
 
 def _resize_ref(ref, shape):

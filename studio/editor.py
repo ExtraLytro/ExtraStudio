@@ -123,7 +123,6 @@ class Editor(QWidget):
         self._show_depth = False
         self._aif_on = False                 # showing all-in-focus, not view.slope
         self._aif = None                     # its linear render (None: being built)
-        self._guess_once = False             # AI depth ticked by the suggestion, for one photo
         self._exact = False                  # the next render must not be a quick one
 
         self.canvas = ImageView()
@@ -288,7 +287,8 @@ class Editor(QWidget):
         self.chk_ai_depth = QCheckBox("Let AI guess it from the picture instead")
         self.chk_ai_depth.setToolTip("Depth Anything v2 makes up smooth, complete shapes by looking at the flat "
                                      "picture; the measured depth only sets their scale. Neat, but not "
-                                     "what the camera recorded.")
+                                     "what the camera recorded. Kept with this photo, for its depth exports and "
+                                     "for clicks on places the camera couldn't measure.")
         self.chk_ai_depth.toggled.connect(self._ai_depth)
         self.refresh_ai()
         self.b_depth = QPushButton("Compute depth map")
@@ -297,15 +297,20 @@ class Editor(QWidget):
         self.chk_show_depth.toggled.connect(self._toggle_depth)
         self.s_depth_alpha = _slider(0, 1, 0.65, 100)
         self.s_depth_alpha.valueChanged.connect(lambda v: self._toggle_depth(self.chk_show_depth.isChecked()))
+        self.lbl_guide = QLabel()
+        self.lbl_guide.setWordWrap(True)
+        self.lbl_guide.hide()
         f.addRow(self.chk_ai_depth)
         f.addRow(self.b_depth)
+        f.addRow(self.lbl_guide)
         f.addRow(self.chk_show_depth)
         f.addRow("Overlay strength", self.s_depth_alpha)
         self.depth_hint = QWidget()
         h = QVBoxLayout(self.depth_hint)
         h.setContentsMargins(0, 6, 0, 6)
         tip = QLabel("The camera couldn't measure much depth here. AI can guess a smoother map from the "
-                     "picture, but that isn't measured. Your pictures aren't affected either way.")
+                     "picture, but that isn't measured. It goes into depth exports, and if it fits what was "
+                     "measured, it helps when you click on a blank spot to focus.")
         tip.setWordWrap(True)
         self.b_guess = QPushButton("Guess it with AI, for this photo")
         self.b_guess.clicked.connect(self.guess_depth)
@@ -327,9 +332,15 @@ class Editor(QWidget):
         packaged app has just added them)."""
         ok = upscale.available()
         self.chk_ai_depth.setEnabled(ok)
-        if not ok:
-            self.chk_ai_depth.setChecked(False)
+        self._show_ai_choice()
         engine.forget_mono()
+
+    def _show_ai_choice(self):
+        """Tick the box as the photo was left. Without the AI packages it is measured, but
+        its choice is kept for when they are back."""
+        self.chk_ai_depth.blockSignals(True)
+        self.chk_ai_depth.setChecked(upscale.available() and bool(getattr(self.lf, "ai_depth", False)))
+        self.chk_ai_depth.blockSignals(False)
 
     def _export_panel(self):
         w = QWidget()
@@ -451,11 +462,10 @@ class Editor(QWidget):
     def _loaded(self, lf):
         self.lf = lf
         self.depth_hint.hide()
-        if self._guess_once:                    # was only for the photo before
-            self._guess_once = False
-            self.chk_ai_depth.setChecked(False)
-        lf.ai_depth = self.chk_ai_depth.isChecked()
+        self.lbl_guide.hide()
         saved = self.item.edits()
+        lf.ai_depth = bool(saved.get("ai_depth"))       # each photo keeps its own choice
+        self._show_ai_choice()
         if _view_is_users(saved):
             self.view = saved_view(saved, lf)
         else:                                   # first open: auto-focus
@@ -489,7 +499,31 @@ class Editor(QWidget):
                          + ("light field ready — click anything to focus on it" if lf_only
                             else "focal stack / flat image (limited editing)"))
         self._render()
-        self._prepare_live()
+        if not self._prepare_live():            # else when that is done
+            self._prepare_guide()
+
+    def _prepare_guide(self):
+        """A photo left with the AI's depth map: make it again in the background, for clicks
+        on places where nothing was measured."""
+        lf = self.lf
+        if not (self._is_lf() and lf.ai_depth and upscale.available() and lf._is_one_photo()) \
+                or lf.depth is not None:
+            return
+
+        def work(progress=None):
+            if self.lf is lf:                   # else another photo was opened
+                lf.depth_map()
+        run_task(work, on_done=lambda _: self._show_guide(), on_error=self.status.emit)
+
+    def _show_guide(self):
+        """Say whether clicks go by the AI's map."""
+        lf = self.lf
+        shown = self._is_lf() and lf.ai_depth and lf.depth is not None and "guess" in lf.depth_source
+        self.lbl_guide.setText(
+            "Click-to-focus uses this map where the camera couldn't measure." if shown and lf.guide is not None else
+            "This map doesn't fit what the camera measured well enough to focus by, so clicks don't use it. "
+            "Depth exports do.")
+        self.lbl_guide.setVisible(bool(shown))
 
     # -- live 3x -----------------------------------------------------------
     def _live_wanted(self):
@@ -505,11 +539,12 @@ class Editor(QWidget):
         self._render()
 
     def _prepare_live(self):
-        """Get the photo's 3x detail ready in the background; 1x until then."""
+        """Get the photo's 3x detail ready in the background; 1x until then. Returns whether
+        there is anything to wait for."""
         lf = self.lf
         if not (self._is_lf() and self.chk_live.isChecked() and lf._is_one_photo()) \
                 or lf.live is not None or getattr(lf, "preparing", False):
-            return
+            return False
         lf.preparing = True
 
         def work(progress=None):
@@ -531,9 +566,11 @@ class Editor(QWidget):
             if ready:
                 self.status.emit(f"{self.item.name}: full detail ready")
                 self._render_exact()
+            self._prepare_guide()
 
         self.status.emit(f"{self.item.name}: ready. Bringing out the full detail…")
         run_task(work, on_done=done, on_error=self._live_failed, on_progress=self._prog)
+        return True
 
     def _live_failed(self, msg):
         self.progress.setVisible(False)
@@ -776,38 +813,42 @@ class Editor(QWidget):
 
     # -- depth ------------------------------------------------------------
     def compute_depth(self, then=None):
-        use_ai = self.chk_ai_depth.isChecked()
+        lf, use_ai = self.lf, self.chk_ai_depth.isChecked()
         self.status.emit("Computing depth" + (" (first AI run downloads ~100 MB)…" if use_ai else "…"))
 
         def work(progress=None):
-            return self.lf.depth_map(progress=progress, force=True)
+            return lf.depth_map(progress=progress, force=True)
 
         def done(res):
             self.progress.setVisible(False)
+            if self.lf is not lf or lf.depth is None:
+                return                       # another photo was opened, or the AI box changed
             self.status.emit(f"Depth map ready ({self.lf.depth_source})")
             self.chk_show_depth.setChecked(True)
             self._toggle_depth(True)
-            self.depth_hint.setVisible(self.lf.depth_poor and not self.lf.ai_depth)
+            self.depth_hint.setVisible(self.lf.depth_poor and not use_ai)
+            self._show_guide()
             if callable(then):
                 then()
 
         run_task(work, on_done=done, on_error=self.status.emit, on_progress=self._prog)
 
     def guess_depth(self):
-        """The suggestion taken: the AI's guess for this photo, measured again for the next."""
+        """The suggestion taken: the AI's guess for this photo."""
         if not upscale.available():
             self._offer_ai("AI depth")
             return
         if not self.chk_ai_depth.isChecked():
             self.chk_ai_depth.setChecked(True)
-            self._guess_once = True
         self.compute_depth()
 
     def _ai_depth(self, on):
         """For this photo's exports as well; what was worked out the other way is void."""
         if self._is_lf() and self.lf.ai_depth != on:
             self.lf.ai_depth, self.lf.depth = on, None
+            self._save_timer.start()
             self.depth_hint.hide()
+            self.lbl_guide.hide()
             self._toggle_depth(False)
             self.chk_show_depth.setChecked(False)
 
@@ -823,8 +864,10 @@ class Editor(QWidget):
     # -- saving ------------------------------------------------------------
     def _save(self):
         if self.item and self.lf is not None:
-            self.item.save_edits({"view": self.view.to_dict(), "edits": self.edits.to_dict(),
-                                  "v": SETTINGS_VERSION})
+            d = {"view": self.view.to_dict(), "edits": self.edits.to_dict(), "v": SETTINGS_VERSION}
+            if getattr(self.lf, "ai_depth", False):
+                d["ai_depth"] = True
+            self.item.save_edits(d)
 
     # -- exports -----------------------------------------------------------
     def _ask(self, title, filt, suffix):
