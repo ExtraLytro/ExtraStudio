@@ -1,6 +1,6 @@
 # ExtraStudio — roadmap and handoff notes
 
-_Last updated 2027-01-02; the latest release is 0.5.0-alpha.1. External AI, medium prints and the faster 3x render came after it._ This is where the work stands and what to do next. See
+_Last updated 2027-01-02; this is version 0.6.0-alpha.1, which adds external AI, medium prints and a faster 3x render to 0.5.0-alpha.1._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
 hardware notes. The research repo (ExtraLytro) has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
@@ -178,7 +178,8 @@ from the RAM-loader test after that backup. No errors in the app log.
 - **One numpy thread (2027-01-02, by zmakis, [#30](https://github.com/ExtraLytro/ExtraStudio/pull/30)):** the 3x networks use
   threads, and OpenBLAS started more in each. With one each, a full 3x render of two real photos went from 26.9 to 19.6 s
   and from 28.1 to 20.5 s (Windows, 16 logical processors), the same to rounding (1.5e-7). Opening a photo and auto-focus take as long as before.
-  Not measured in the packaged app.
+  Not measured in the packaged app. On 14 real photos, at auto-focus and all in focus, 0.6.0-alpha.1 and 0.5.0-alpha.1 chose the same
+  focus, and at most 25 of 2.9 million saved values differed, by 1 of 255 levels.
 - **On the graphics card?** Not built. The time is spread over dozens of steps; only some seconds of the 3x render's 10 would
   go, once per photo, for a second copy of the renderer that only works with the AI install.
 - **Exports:** living pictures, sweeps, wiggles and stereo pairs use it. Time-lapse videos still use the 1x view: a
