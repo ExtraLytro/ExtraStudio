@@ -3,16 +3,17 @@
 """External AI: big prints enlarged by an upscaler the user already has, instead of the
 built-in one (upscale.py).
 
-Three kinds, all on the user's own computer or home network:
+Three kinds on the user's own computer or home network, and one online:
     program   any command-line upscaler that reads one picture file and writes another,
               such as Real-ESRGAN (realesrgan-ncnn-vulkan)
     server    an AI server with the AUTOMATIC1111 web API, such as Stable Diffusion
               web UI or Forge started with --api
     comfyui   a ComfyUI server; only its own nodes are used, with an upscale model it has
+    cloud     fal.ai (cloudai.py), after the user agreed that photos go online
 
 ExtraStudio opens no model files for this, so the model checksums (modelfiles.py) don't
-apply: the user's own program runs the user's own model. Needs no torch. Pictures are never
-sent to an address on the internet.
+apply: the user's own program runs the user's own model. Needs no torch. Only the cloud kind
+sends pictures to the internet; the servers' addresses must be local.
 """
 from __future__ import annotations
 
@@ -35,14 +36,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from PIL import Image
 
+from . import keystore
+
 log = logging.getLogger("extralytro.studio")
 
-OFF, PROGRAM, SERVER, COMFY = "", "program", "server", "comfyui"
+OFF, PROGRAM, SERVER, COMFY, CLOUD = "", "program", "server", "comfyui", "cloud"
 DEFAULT_ARGS = "-i {input} -o {output} -n realesrgan-x4plus"
 DEFAULT_URL = "http://127.0.0.1:7860"
 COMFY_URL = "http://127.0.0.1:8188"
@@ -62,31 +65,42 @@ class OwnAi:
     args: str = DEFAULT_ARGS
     url: str = DEFAULT_URL
     upscaler: str = ""
+    cloud_model: str = "RealESRGAN_x4plus"
+    online_ok: int = 0                   # 1: the user agreed that photos are sent online
+    key: str = field(default="", repr=False)      # kept by keystore.py, never in the clear
 
     @classmethod
     def load(cls, settings):
         c = cls()
         for k, default in vars(cls()).items():
+            if k == "key":
+                continue
             v = settings.value("own_ai/" + k)
             if v is not None:
                 try:
                     setattr(c, k, type(default)(v))
                 except ValueError:
                     pass                 # a damaged setting: keep the default
+        c.key = keystore.load(settings)
         return c
 
     def save(self, settings):
         for k, v in vars(self).items():
-            settings.setValue("own_ai/" + k, v)
+            if k != "key":
+                settings.setValue("own_ai/" + k, v)
+        keystore.save(settings, self.key)
 
     def ready(self) -> bool:
         return bool(self.kind == PROGRAM and self.program
-                    or self.kind in (SERVER, COMFY) and self.url and self.upscaler)
+                    or self.kind in (SERVER, COMFY) and self.url and self.upscaler
+                    or self.kind == CLOUD and self.key and self.online_ok == 1)
 
     def name(self) -> str:
         """Where the work is done, for the user."""
         if self.kind in (SERVER, COMFY):
             return f"{self.upscaler} on {self.url.partition('://')[2] or self.url}"
+        if self.kind == CLOUD:
+            return "fal.ai (online)"
         return os.path.basename(self.program)
 
 
@@ -237,8 +251,8 @@ def local_url(text):
     except (OSError, UnicodeError) as e:
         raise OwnAiError(f"The server {host} wasn't found.") from e
     if not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found):
-        raise OwnAiError(f"{host} is on the internet. Cloud AI services don't work yet: the external AI "
-                         "has to be on this computer or your home network.")
+        raise OwnAiError(f"{host} is on the internet. This kind of server has to be on this computer "
+                         "or your home network. For an online service, choose the cloud one.")
     return text
 
 
@@ -295,18 +309,22 @@ def _png(src):
 
 def _server(src, cfg, progress):
     """Ask on another thread, so that closing ExtraStudio doesn't wait for the server."""
+    from . import cloudai
+    asks = {SERVER: _a1111, COMFY: _comfy, CLOUD: cloudai.enlarge}[cfg.kind]
+    doing = ("Your photo is being processed online by fal.ai…" if cfg.kind == CLOUD else
+             "The AI server is working…")
     reply = []
 
     def ask():
         try:
-            reply.append(((_comfy if cfg.kind == COMFY else _a1111)(src, cfg), None))
+            reply.append((asks(src, cfg), None))
         except Exception as e:           # noqa: BLE001  (raised again below)
             reply.append((None, e))
 
     t, t0 = threading.Thread(target=ask, daemon=True), time.monotonic()
     t.start()
     while t.is_alive():
-        progress(f"The AI server is working… {time.monotonic() - t0:.0f} s")
+        progress(f"{doing} {time.monotonic() - t0:.0f} s")
         t.join(1)
     data, error = reply[0]
     if error:

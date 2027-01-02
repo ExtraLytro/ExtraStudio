@@ -196,8 +196,9 @@ from the RAM-loader test after that backup. No errors in the app log.
   - **Claude: no.** Its docs describe pictures as input only.
   - **ChatGPT (OpenAI's image models): possible, not recommended for this.** It draws the picture again from a description instead of
     enlarging it, so faces and lettering may change, and a square picture can be at most 2880x2880.
-  - **Cloud upscalers** (hosted Real-ESRGAN and the like) fit better. Any cloud service needs a clear warning that the photo is sent to
-    and processed by an online model, when setting it up and on the Export tab; https; and a safe place for the user's key.
+  - **Cloud: fal.ai's Real-ESRGAN** (`studio/cloudai.py`), with the user's own key. Warnings at setup and on the Export tab, and a box to
+    tick before anything is sent. The key is encrypted with DPAPI on Windows (`studio/keystore.py`) and kept for the session only elsewhere.
+    Written from its docs; the real service was only asked with a wrong key so far. Next: a real export, and key storage on macOS and Linux.
 - **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
   makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
   Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much

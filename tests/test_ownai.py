@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from studio import ownai  # noqa: E402
-from studio.ownai import COMFY, OwnAi, OwnAiError, PROGRAM, SERVER  # noqa: E402
+from studio import cloudai, keystore, ownai  # noqa: E402
+from studio.ownai import CLOUD, COMFY, OwnAi, OwnAiError, PROGRAM, SERVER  # noqa: E402
 
 FAKE = """
 import sys, time
@@ -299,6 +299,122 @@ def test_comfyui():
     finally:
         s.shutdown()
         s.server_close()
+
+
+class Fal(http.server.BaseHTTPRequestHandler):
+    """As fal.ai's queue answers, by its docs (read 2027-01-02)."""
+    url, asked, headers_seen, polls, picture, outcome = "", None, [], 0, b"", "ok"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, data, code=200):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+    def do_GET(self):
+        Fal.headers_seen.append((self.path, self.headers["Authorization"]))
+        if self.path == "/result.png":
+            return self.reply(Fal.picture)
+        if self.path.endswith("/status"):
+            Fal.polls += 1
+            if Fal.polls == 1:
+                return self.reply({"status": "IN_QUEUE", "request_id": "r1"})
+            return self.reply({"status": "COMPLETED", "request_id": "r1",
+                               **({"error": "out of memory"} if Fal.outcome == "fail" else {})})
+        assert self.path == "/fal-ai/esrgan/requests/r1"
+        self.reply({"image": {"url": "http://8.8.8.8/x.png" if Fal.outcome == "unsafe"
+                              else Fal.url + "/result.png"}})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.headers["Authorization"] != "Key id:secret":
+            return self.reply({"detail": "invalid key credentials"}, 401)
+        assert self.path == "/fal-ai/esrgan" and self.headers["X-Fal-Store-IO"] == "0"
+        assert json.loads(self.headers["X-Fal-Object-Lifecycle-Preference"]) == {
+            "expiration_duration_seconds": 3600}
+        q = Fal.asked = json.loads(body)
+        Fal.polls = 0
+        im = Image.open(io.BytesIO(base64.b64decode(q["image_url"].partition(",")[2])))
+        b = io.BytesIO()
+        im.resize((im.width * q["scale"], im.height * q["scale"])).save(b, "PNG")
+        Fal.picture = b.getvalue()
+        # an address elsewhere must not be given the key
+        self.reply({"request_id": "r1", "status": "IN_QUEUE", "status_url": "http://8.8.8.8/steal"})
+
+
+def test_cloud():
+    s, url = serve(Fal)
+    old, cloudai.API, Fal.url = cloudai.API, url, url
+    try:
+        c = OwnAi(CLOUD, key="id:secret", online_ok=1)
+        said = []
+        out = ownai.upscale(picture(), c, said.append)
+        assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        assert Fal.asked["scale"] == 4 and Fal.asked["model"] == "RealESRGAN_x4plus"
+        assert "online" in said[0] and "fal.ai" in said[0]
+        assert dict(Fal.headers_seen)["/result.png"] is None        # the key isn't for the download
+        for outcome, word in (("fail", "out of memory"), ("unsafe", "unsafe")):
+            Fal.outcome = outcome
+            fails(lambda: ownai.upscale(picture(), c), word)
+        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="wrong", online_ok=1)), "didn't accept")
+        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="a\nb", online_ok=1)), "characters")
+        # nothing is sent before the user agreed
+        Fal.asked = None
+        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="id:secret")), "set up")
+        assert Fal.asked is None
+    finally:
+        cloudai.API, Fal.outcome = old, "ok"
+        s.shutdown()
+        s.server_close()
+
+
+def test_key_is_kept_safe():
+    s, c = Settings(), OwnAi(CLOUD, key="id:secret", online_ok=1)
+    assert "secret" not in repr(c)
+    c.save(s)
+    assert not any("secret" in v or "aWQ6c2VjcmV0" in v for v in s.values())
+    assert OwnAi.load(s) == c and OwnAi.load(s).ready()
+    if keystore.LASTS:
+        s[keystore.SETTING] = "AAAA"                    # damaged, or another account's
+        assert OwnAi.load(s).key == "" and not OwnAi.load(s).ready()
+    OwnAi(CLOUD).save(s)
+    assert OwnAi.load(s).key == "" and not s.get(keystore.SETTING)
+
+
+def test_cloud_warnings():
+    from PySide6.QtWidgets import QApplication
+    from studio import editor, ownai_dialog
+    app = QApplication.instance() or QApplication([])
+    st, said = Settings(), []
+    d = ownai_dialog.OwnAiDialog(st)
+    old, ownai_dialog.QMessageBox.warning = ownai_dialog.QMessageBox.warning, lambda *a: said.append(a[2])
+    try:
+        d.kind.setCurrentIndex(d.kind.findData(CLOUD))
+        assert d.pages.currentIndex() == 3 and not d.agree.isChecked()
+        d.accept()
+        d.key.setText("id:secret")
+        d.accept()
+        assert "key" in said[0] and "sent online" in said[1] and len(said) == 2
+        assert not OwnAi.load(st).ready()
+        d.agree.setChecked(True)
+        d.accept()
+        assert len(said) == 2 and OwnAi.load(st).ready()
+    finally:
+        ownai_dialog.QMessageBox.warning = old
+    ed = editor.Editor(st)
+    big = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[2])
+    ed.cmb_size.setCurrentIndex(big)
+    assert ed.lbl_online.isHidden()                     # local: nothing leaves
+    ed.cmb_enlarger.setCurrentIndex(ed.cmb_enlarger.findData(editor.EXTERNAL))
+    assert not ed.lbl_online.isHidden() and "fal.ai (online)" in ed.cmb_enlarger.currentText()
+    ed.cmb_size.setCurrentIndex(0)
+    assert ed.lbl_online.isHidden()
+    OwnAi(COMFY, url="http://127.0.0.1:1", upscaler="x").save(st)
+    ed.cmb_size.setCurrentIndex(big)
+    assert ed.lbl_online.isHidden()                     # at home
+    del app
 
 
 def test_dialog_server_kinds():

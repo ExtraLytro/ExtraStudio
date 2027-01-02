@@ -4,23 +4,29 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import numpy as np
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from . import ownai
+from . import cloudai, keystore, ownai
 from .workers import run_task
 
 KINDS = [("Off", ownai.OFF), ("A program on this computer", ownai.PROGRAM),
          ("Stable Diffusion web UI or Forge, here or on my network", ownai.SERVER),
-         ("ComfyUI, here or on my network", ownai.COMFY)]
+         ("ComfyUI, here or on my network", ownai.COMFY),
+         ("A cloud service: fal.ai (sends photos online)", ownai.CLOUD)]
+
+PAGES = {ownai.OFF: 0, ownai.PROGRAM: 1, ownai.SERVER: 2, ownai.COMFY: 2, ownai.CLOUD: 3}
 
 SERVER_NOTE = {
     ownai.SERVER: "Start Stable Diffusion web UI (AUTOMATIC1111) or Forge with the --api option.",
     ownai.COMFY: "Uses the models in ComfyUI's models/upscale_models folder. Pick a 4x one if you can.",
 }
+
+WARNING = "color:#e09030; font-weight:bold"
 
 
 def sample():
@@ -47,7 +53,8 @@ class OwnAiDialog(QDialog):
         c = ownai.OwnAi.load(settings)
 
         intro = QLabel("Big prints (about 4000×4000) can be enlarged by an AI upscaler you already have, "
-                       "such as one on a faster computer on your network, instead of the built-in AI. "
+                       "such as one on a faster computer on your network, or by an online service, instead "
+                       "of the built-in AI. "
                        "It works without the built-in AI parts, and may invent detail.\n\n"
                        "Once it is set up, choose it on the Export tab: size Big print, Enlarge with External.")
         intro.setWordWrap(True)
@@ -88,11 +95,37 @@ class OwnAiDialog(QDialog):
         f.addRow("Upscaler", row)
         self.serv_note = _note("")
         f.addRow(self.serv_note)
-        f.addRow(_note("Cloud AI services don't work yet. Addresses on the internet are refused, so "
-                       "your photos stay on your own network."))
+        f.addRow(_note("Addresses on the internet are refused here, so your photos stay on your own "
+                       "network."))
+
+        cloud = QWidget()
+        f = QFormLayout(cloud)
+        warn = QLabel("⚠ Every photo you enlarge this way is sent over the internet to fal.ai and processed "
+                      "by an online AI model. ExtraStudio asks fal.ai not to keep the photo and to delete "
+                      "the result after an hour, but can't check that it does. fal.ai charges your account, "
+                      "by the second.")
+        warn.setWordWrap(True)
+        warn.setStyleSheet(WARNING)
+        self.key = QLineEdit(c.key)
+        self.key.setEchoMode(QLineEdit.Password)
+        link = QLabel(f'<a href="{cloudai.KEYS_PAGE}">Get a key</a> (needs a fal.ai account)')
+        link.setOpenExternalLinks(True)
+        self.cloud_model = QComboBox()
+        self.cloud_model.addItems(cloudai.CHOICES)
+        self.cloud_model.setCurrentIndex(max(0, self.cloud_model.findText(c.cloud_model)))
+        self.agree = QCheckBox("I understand that these photos are sent online")
+        self.agree.setChecked(c.online_ok == 1)
+        f.addRow(warn)
+        f.addRow("Your key", self.key)
+        f.addRow("", link)
+        f.addRow("Model", self.cloud_model)
+        f.addRow(self.agree)
+        f.addRow(_note(("The key is stored encrypted for your Windows account. " if keystore.LASTS else
+                        "The key is forgotten when ExtraStudio closes. ")
+                       + "Test sends a small pattern, not a photo."))
 
         self.pages = QStackedWidget()
-        for w in (_note("Choose where your AI runs."), prog, serv):
+        for w in (_note("Choose where your AI runs."), prog, serv, cloud):
             self.pages.addWidget(w)
         self.kind.currentIndexChanged.connect(self._show_kind)
 
@@ -124,11 +157,12 @@ class OwnAiDialog(QDialog):
     def config(self):
         return ownai.OwnAi(self.kind.currentData(), self.program.text().strip(),
                            self.args.text().strip(), self.url.text().strip(),
-                           self.upscaler.currentText().strip())
+                           self.upscaler.currentText().strip(), self.cloud_model.currentText(),
+                           int(self.agree.isChecked()), self.key.text().strip())
 
     def _show_kind(self, *_):
         k = self.kind.currentData()
-        self.pages.setCurrentIndex(min(self.kind.currentIndex(), 2))      # the servers share one
+        self.pages.setCurrentIndex(PAGES[k])
         if k in SERVER_NOTE:
             self.serv_note.setText(SERVER_NOTE[k])
             usual = {ownai.SERVER: ownai.DEFAULT_URL, ownai.COMFY: ownai.COMFY_URL}
@@ -172,10 +206,11 @@ class OwnAiDialog(QDialog):
                          "The server has no upscale models yet. Add one to it first.")
 
     def test(self):
-        c = self.config()
+        c = replace(self.config(), online_ok=1)          # only the pattern below is sent
         if not c.ready():
-            self.msg.setText("Choose a program first." if c.kind == ownai.PROGRAM else
-                             "Fill in the address and choose an upscaler first.")
+            self.msg.setText({ownai.PROGRAM: "Choose a program first.",
+                              ownai.CLOUD: "Fill in your key first."}.get(
+                                  c.kind, "Fill in the address and choose an upscaler first."))
             return
         self.msg.setText("Testing with a small picture…")
 
@@ -200,6 +235,11 @@ class OwnAiDialog(QDialog):
                 c.url = ownai.local_url(c.url)
                 if not c.upscaler:
                     raise ownai.OwnAiError("Choose an upscaler first.")
+            elif c.kind == ownai.CLOUD:
+                if not c.key:
+                    raise ownai.OwnAiError("Fill in your key first.")
+                if not c.online_ok:
+                    raise ownai.OwnAiError("Tick the box to confirm that these photos are sent online.")
         except ownai.OwnAiError as e:
             QMessageBox.warning(self, "External AI", str(e))
             return

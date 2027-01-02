@@ -353,6 +353,11 @@ class Editor(QWidget):
         b.clicked.connect(self.export_picture)
         f.addRow("Size", self.cmb_size)
         f.addRow("Enlarge with", self.cmb_enlarger)
+        self.lbl_online = QLabel("⚠ This photo will be sent to fal.ai and processed by an online AI model.")
+        self.lbl_online.setWordWrap(True)
+        self.lbl_online.setStyleSheet("color:#e09030; font-weight:bold")
+        f.addRow(self.lbl_online)
+        self.cmb_enlarger.currentIndexChanged.connect(self.show_enlarger)
         self.export_form = f
         self.cmb_size.currentIndexChanged.connect(self.show_enlarger)
         self.show_enlarger()
@@ -837,12 +842,15 @@ class Editor(QWidget):
                                     "setup.bat (setup.sh on Linux/macOS) to add them.")
 
     def show_enlarger(self, *_):
-        """The local or external choice, shown only for big prints."""
+        """The local or external choice, shown only for big prints, and the warning when
+        the photo would leave the user's own computers."""
         own = ownai.OwnAi.load(self.settings)
         self.cmb_enlarger.setItemText(self.cmb_enlarger.findData(EXTERNAL), "External: " + (
             own.name() if own.ready() else "not set up yet"))
-        self.export_form.setRowVisible(self.cmb_enlarger,
-                                       bool(UPSCALE_CHOICES[self.cmb_size.currentIndex()][2]))
+        big = bool(UPSCALE_CHOICES[self.cmb_size.currentIndex()][2])
+        self.export_form.setRowVisible(self.cmb_enlarger, big)
+        self.export_form.setRowVisible(self.lbl_online, big and own.kind == ownai.CLOUD
+                                       and self.cmb_enlarger.currentData() == EXTERNAL)
 
     def export_picture(self):
         _, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
