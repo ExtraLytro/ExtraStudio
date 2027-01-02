@@ -106,6 +106,20 @@ def test_window_appears_when_the_splash_hangs():
     s.process.wait(5)                                   # and the splash is gone
 
 
+def test_wayland_window_waits_hidden():
+    s = launch.Splash([sys.executable, "-c", "import sys, time; print('shown', flush=True);"
+                       "sys.stdin.read(); time.sleep(.3); print('leaving', flush=True)"])
+    assert s.shown.wait(10)
+    w, name = QWidget(), studio_app.QApplication.platformName
+    studio_app.QApplication.platformName = staticmethod(lambda: "wayland")
+    try:
+        studio_app.reveal(w, s)
+    finally:
+        studio_app.QApplication.platformName = name
+    assert not w.isVisible()
+    assert spin(w.isVisible) and s.leaving.is_set() and w.windowOpacity() == 1
+
+
 def test_late_splash_is_dropped():
     # the app was ready first: no waiting, and no splash over the open window
     s = launch.Splash([sys.executable, "-c", "import time; time.sleep(30)"])

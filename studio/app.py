@@ -284,8 +284,12 @@ def reveal(window, splash):
             splash.stop()                       # so a slow start can't bring it up afterwards
         window.show()
         return
-    window.setWindowOpacity(0)
-    window.show()
+    # Wayland has no see-through windows: there it stays hidden until the splash leaves, and
+    # the desktop's own opening animation brings it in
+    can_fade = not QApplication.platformName().startswith("wayland")
+    if can_fade:
+        window.setWindowOpacity(0)
+        window.show()
     clock = QElapsedTimer()
     clock.start()
     curve = QEasingCurve(QEasingCurve.InOutSine)
@@ -300,6 +304,9 @@ def reveal(window, splash):
                     splash.stop()
                 fading = True
                 clock.restart()
+                if not can_fade:
+                    timer.stop()
+                    window.show()
             return
         done = min(1.0, clock.elapsed() / 400)
         window.setWindowOpacity(curve.valueForProgress(done))
