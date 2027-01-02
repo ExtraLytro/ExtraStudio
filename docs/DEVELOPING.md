@@ -54,6 +54,9 @@ by hand or on a `v*` tag. A tag also creates a draft pre-release
 Set `EXTRASTUDIO_SMOKE=1` to make the app quit half a second after it opens
 (the build workflow uses it to check that the Windows and Linux bundles start).
 
+The splash screen (`studio/splash.py`) is a second, small process, so that loading can't make it stutter. The app's
+side is `studio/launch.py`; it names each loading step, and `app.reveal` fades the window in when the splash leaves.
+
 The build also writes `licenses/` into the bundle (Help → Licences opens it):
 `packaging/notices.py` collects the licence text of everything PyInstaller packed, and
 stops the build if a Python package has none. Texts that packages leave out are in

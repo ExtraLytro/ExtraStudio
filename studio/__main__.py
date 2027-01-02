@@ -15,6 +15,9 @@ def main():
     for name in ("stdout", "stderr"):       # a windowed app has none, but tqdm writes there
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+    if sys.argv[1:2] == ["--splash"]:       # the splash screen, started by the app below
+        from studio import splash
+        return splash.main()
     if getattr(sys, "frozen", False) and sys.platform != "win32":
         import certifi                      # the build's OpenSSL looks in the wrong place
         os.environ.setdefault("SSL_CERT_FILE", certifi.where())
@@ -24,8 +27,11 @@ def main():
     if sys.argv[1:2] == ["--ai-install"]:   # install them without the window (build test)
         from extralytro import aiparts
         return aiparts.install_main(*sys.argv[2:4])
+    from studio import launch
+    splash = launch.Splash()
+    splash.step("Loading the editor…", 0, .2, .9)
     from studio.app import main as app_main
-    return app_main()
+    return app_main(splash)
 
 
 if __name__ == "__main__":

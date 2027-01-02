@@ -62,6 +62,7 @@ a = Analysis(
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "LICENSE"), "."),
            (BRAND, "studio/assets/brand"),
+           (os.path.join(ROOT, "studio", "assets", "splash"), "studio/assets/splash"),
            (os.path.join(ROOT, "extralytro", "ai_packages.json"), "extralytro"),
            (os.path.join(ROOT, "extralytro", "refine.npz"), "extralytro"),
            (os.path.join(ROOT, "extralytro", "dimlight.npz"), "extralytro"),
