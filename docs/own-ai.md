@@ -26,7 +26,7 @@ It doesn't need torch or the AI parts. Refocusing, the preview, batch export and
 
 ## Results
 
-Tested on a Windows laptop with a first-generation Lytro photo, using this code on top of v0.4.0-alpha.1. It hasn't been timed on Windows with v0.5 yet. The AI ran on a second computer at home (called "the upscaler computer" below): Makis's own older rig with two NVIDIA Titan V graphics cards, 12 GB each, which they use a lot to run several AI models locally. The chat models on it had no part in this test.
+Tested on a Windows laptop with a first-generation Lytro photo, using this code on top of v0.4.0-alpha.1. With v0.5 on the same laptop, the export with the AI took about the same: 30.1 s and 26.4 s, of which 7.2 s and 2.8 s on the upscaler computer. The AI ran on a second computer at home (called "the upscaler computer" below): Makis's own older rig with two NVIDIA Titan V graphics cards, 12 GB each, which they use a lot to run several AI models locally. The chat models on it had no part in this test.
 
 On its second Titan V it ran AUTOMATIC1111 v1.10.1 with the model R-ESRGAN 4x+ (Real-ESRGAN), set to enlarge 2x. That card is shared with the chat models, so times may vary. Nothing was sent over the internet.
 
@@ -90,8 +90,8 @@ To run the tests:
 ## Tested and not tested
 
 - **Linux:** all 37 test files pass on this branch with v0.5, and `ruff check .` is clean. The real `realesrgan-ncnn-vulkan` enlarged a small picture 4x.
-- **Windows:** 8 of the 9 new tests passed and the server exports above worked, both with this code on v0.4.0-alpha.1. The ninth test, the move to v0.5, the fix for quick closing, the explanations and the clearer line were tested only on Linux.
-- **One open question:** the Windows test version closed unexpectedly once. Neither ExtraStudio's crash log nor Windows recorded a crash, so we don't know why.
+- **Windows:** with v0.5, all 9 new tests pass, and the settings window's **Test** button and the server exports above work. The rest of the test files were run only on Linux. Makis has used it on Windows with v0.5 and says it works pretty well.
+- **One open question:** the earlier Windows test version, based on v0.4, closed unexpectedly once. Neither ExtraStudio's crash log nor Windows recorded a crash, so we don't know why.
 - **Not tested:** macOS, Forge, a program (rather than a server) on Windows, and the packaged app.
 - The feature sends nothing to the camera.
 
