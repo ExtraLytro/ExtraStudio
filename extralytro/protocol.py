@@ -204,3 +204,27 @@ def live_view(enable=True, cratio=1, fps=2) -> Message:
     payload = (b"1" if enable else b"0") + f"{cratio}{fps}".encode("utf-8")
     return Message(CMD_CTRL, CTRL_MANUAL_CTRL, payload=payload,
                    extra_params=bytes([MANUAL_LIVEVIEW]))
+
+
+# ---- native file upload (LOAD 0x01 + bit0, then 0xC5 chunks, then 0xC3) ----
+# The flagged open runs mkdir -p on the parent, deletes
+# an existing file of that name, creates it and opens it for writing. A create,
+# write or delete on C: hits an assert (crash), so callers must keep to I:.
+
+CLR_CLEAR = 0x00
+
+
+def open_for_write(path: str) -> Message:
+    return Message(CMD_LOAD, LOAD_FILE, payload=path.encode("utf-8") + b"\x00",
+                   extra_params=b"\x01")
+
+
+def write_chunk(offset: int, data: bytes) -> Message:
+    """0xC5: the u32 file offset sits at frame bytes 14..17 (overlapping the sub byte)."""
+    return Message(CMD_FW_UP, offset & 0xFF, payload=data,
+                   extra_params=(offset >> 8).to_bytes(3, "little"))
+
+
+def clear_transfer() -> Message:
+    """0xC3: frees the transfer and closes any file opened by LOAD 0x01."""
+    return Message(CMD_CLR, CLR_CLEAR)

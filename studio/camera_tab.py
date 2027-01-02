@@ -29,12 +29,20 @@ DEFAULT_HOST = "10.100.1.1"
 
 # -- camera-thread jobs (first arg is the current client) ---------------------
 
-def job_connect(_cam, mode, host, progress=None):
+EVENT_CLOSE_PAUSE = 1.0     # s, for the camera to finish dropping the old connections
+
+
+def job_connect(_cam, mode, host, old_events=None, progress=None):
+    """old_events: the last connection's EventWatcher, already told to stop. The camera
+    drops the command connection when it closes, so that must be over first."""
     if _cam:
         try:
             _cam.close()
         except Exception:                 # noqa: BLE001
             pass
+    if old_events is not None:
+        old_events.wait()
+        time.sleep(EVENT_CLOSE_PAUSE)
     errors = []
     if mode in ("Auto", "USB"):
         try:
@@ -205,7 +213,7 @@ class StackPreview(QDialog):
         self.s.setRange(0, len(slices) - 1)
         self.s.valueChanged.connect(self.show_slice)
         hint = QLabel("Slide to refocus (the camera's own refocus stack). "
-                      "Import the photo for full quality, AI upscaling and depth.")
+                      "Import the photo for full quality and depth.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#888")
         v = QVBoxLayout(self)
@@ -665,6 +673,7 @@ class CameraTab(QWidget):
         self._polling = False
         self._low_warned = False
         self._events = None             # EventWatcher while connected over Wi-Fi
+        self._thumbs = {}               # {_thumb_key(cap): rgb} of the listed photos
         self._known = set()             # capture keys in the last listing
         self._handled = set()           # capture keys already sent to import
         self._listed = False
@@ -1130,8 +1139,11 @@ class CameraTab(QWidget):
             self.btn_connect.setEnabled(True)
             self._err(msg)
 
+        old_events, self._events = self._events, None
+        if old_events is not None:
+            old_events.stop()
         self.session.submit(job_connect, self.mode.currentText(), self.host.text().strip(),
-                            on_done=done, on_error=err, on_progress=self._prog)
+                            old_events=old_events, on_done=done, on_error=err, on_progress=self._prog)
 
     # -- lens ----------------------------------------------------------
     def _show_lens(self, res):
@@ -1344,9 +1356,10 @@ class CameraTab(QWidget):
     def _show_list(self, caps):
         self.caps = caps
         self._known = {c.key for c in caps}
-        self._listed = True
+        first, self._listed = not self._listed, True
         self.grid.clear()
         self._items = {}
+        have, self._thumbs = self._thumbs, {}       # forget photos that are gone
         self.lbl["photos"].setText(str(len(caps)))
         ph = QPixmap(128, 128)
         ph.fill(QColor(60, 60, 60))
@@ -1356,8 +1369,17 @@ class CameraTab(QWidget):
             it.setToolTip(f"{cap.key}\n" + "\n".join(f"{e}: {s:,} B" for e, s in cap.files.items()))
             self.grid.addItem(it)
             self._items[cap.key] = it
-            self.session.submit(job_thumb, cap, on_done=self._set_thumb)
+            rgb = have.get(self._thumb_key(cap))
+            if rgb is not None:
+                self._set_thumb((cap, rgb))
+            else:
+                self.session.submit(job_thumb, cap, on_done=self._set_thumb)
         self.status.setText(f"{len(caps)} photos on camera")
+        if first and self.chk_autoimport.isChecked():
+            cut_short = [c for c in caps if self.library.unfinished(self.serial, c)]
+            if cut_short:
+                self.say(f"Finishing an import that was cut short: {[c.stem for c in cut_short]}")
+                self.import_caps(cut_short)
         if self._need_hot_pixels:
             self._need_hot_pixels = False
             self.session.submit(job_hot_pixels, self.library.calibration_dir, self.serial,
@@ -1367,11 +1389,16 @@ class CameraTab(QWidget):
     def _label(self, cap):
         return f"{cap.stem}\n{'✓ in library' if self.in_library(cap) else 'not imported'}"
 
+    def _thumb_key(self, cap):
+        """The camera reuses names, so the file sizes say whether it's the same photo."""
+        return self.serial, cap.key, tuple(sorted(cap.files.items()))
+
     def _set_thumb(self, res):
         cap, rgb = res
         it = self._items.get(cap.key)
         if it is None or rgb is None:
             return
+        self._thumbs[self._thumb_key(cap)] = rgb
         h, w = rgb.shape[:2]
         img = QImage(rgb.tobytes(), w, h, 3 * w, QImage.Format_RGB888).copy()
         pm = QPixmap.fromImage(img).scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -1813,7 +1840,9 @@ class CameraTab(QWidget):
         if self.live:
             self.live.stop()
         if self._events is not None:
-            self._events.stop()
+            self._events.blockSignals(True)
         restore = (lambda cam: camops.set_idle_timeout(cam, True)) \
             if self.chk_awake.isChecked() else None     # normal power-saving back
         self.session.shutdown(before_close=restore)
+        if self._events is not None:    # last: closing it makes the camera drop the commands too
+            self._events.stop()

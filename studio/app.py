@@ -21,7 +21,7 @@ from . import ai_dialog, ownai_dialog
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
 AMBER = QColor(0xE9, 0xA2, 0x3B)        # brand accent (assets/brand/BRAND.md)
-VERSION = "0.4.0-alpha.1"
+VERSION = "0.5.0-alpha.1"
 
 
 def licences_file():
@@ -103,7 +103,7 @@ class MainWindow(QMainWindow):
         self.library_tab.openItem.connect(self.open_item)
         self.library_tab.status.connect(self.show_status)
         self.editor.status.connect(self.show_status)
-        self.editor.thumbChanged.connect(self.library_tab.refresh)
+        self.editor.thumbChanged.connect(self.library_tab.thumb_ready)
         self.camera_tab.libraryChanged.connect(self.library_tab.refresh)
 
         sm = self.menuBar().addMenu("&Settings")
@@ -121,13 +121,12 @@ class MainWindow(QMainWindow):
         self.ai_device_label = QLabel()
         self.statusBar().addPermanentWidget(self.ai_device_label)
         self._build_device_menu()
-        self.act_auto = QAction("AI-upscale photos automatically when opened", self,
-                                checkable=True)
-        self.act_auto.setToolTip("On by default when a GPU is available. Results are "
-                                 "cached, so each photo is only processed once.")
-        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
-        self.act_auto.toggled.connect(lambda on: self.settings.setValue("ai/auto_enhance", on))
-        sm.addAction(self.act_auto)
+        a = QAction("Make sharper library previews in the background", self, checkable=True)
+        a.setToolTip("Shows each photo as it opens in the editor, in full detail. Takes up to "
+                     "a minute per photo, once, and only while the library is open.")
+        a.setChecked(self.library_tab.previews_wanted())
+        a.toggled.connect(self.library_tab.set_previews)
+        sm.addAction(a)
 
         m = self.menuBar().addMenu("&Help")
         a = QAction("Open log folder", self)
@@ -174,9 +173,6 @@ class MainWindow(QMainWindow):
         """The packaged app has just added the AI parts: use them without a restart."""
         self._build_device_menu()
         self.editor.refresh_ai()
-        self.act_auto.blockSignals(True)     # show the new default without storing it
-        self.act_auto.setChecked(self.editor._auto_enhance_wanted())
-        self.act_auto.blockSignals(False)
 
     def _set_device(self, key, announce=True):
         self.settings.setValue("ai/device", key)
@@ -214,6 +210,9 @@ class MainWindow(QMainWindow):
         if self.ai_dialog:
             self.ai_dialog.cancel()          # a download stops and continues another time
         self.editor._save()
+        self.editor._thumb_from_screen()
+        self.library_tab._on_screen = False   # a preview being made stops
+        self.hide()                          # the camera can take a few seconds to let go
         self.camera_tab.shutdown()
         super().closeEvent(e)
 

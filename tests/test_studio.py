@@ -188,6 +188,67 @@ def test_autofocus_finds_plane():
     assert abs(lf.autofocus() - 0.5) < 0.2
 
 
+def _near_smooth_before_texture(near=1.0, far=-0.4, half=26, floor=False):
+    """Views of a textured wall at `far` with a smooth, faintly marked disc at `near` before it
+    (or, for `floor`, one textured surface running from far to near)."""
+    from extralytro.decode import GridSpec
+    from extralytro import pipeline
+    S, N = 7, 128
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:N, 0:N].astype(float)
+    wall = engine._blur(rng.random((N, N)), 3, 2)
+    wall = 0.4 + 0.1 * (wall - wall.mean()) / wall.std()
+    skin = engine._blur(rng.random((N, N)), 7, 2)
+    skin = 0.5 + 0.03 * (skin - skin.mean()) / skin.std()
+    L = np.zeros((S, S, N, N, 3), np.float32)
+    for a in range(S):
+        for b in range(S):
+            def seen(img, s, a=a, b=b):
+                y, x = (np.clip(p, 0, N - 1.001) for p in (yy + s * (a - 3), xx + s * (b - 3)))
+                i, k = y.astype(int), x.astype(int)
+                u, v = y - i, x - k
+                return ((img[i, k] * (1 - v) + img[i, k + 1] * v) * (1 - u)
+                        + (img[i + 1, k] * (1 - v) + img[i + 1, k + 1] * v) * u)
+            if floor:
+                v = seen(wall, far + (near - far) * yy / N)
+            else:
+                disc = ((yy - N / 2) ** 2 + (xx - N / 2) ** 2 < half ** 2).astype(float)
+                m = seen(disc, near)
+                v = seen(wall, far) * (1 - m) + seen(skin, near) * m
+            L[a, b] = (v + rng.normal(0, 0.004, (N, N)))[..., None]
+    grid = GridSpec(pitch=10.0, oy=5, ox=5, ny=N, nx=N, samples=S)
+    return engine.LightField(pipeline.Capture(L=L, grid=grid, calib=None, color=None))
+
+
+def test_autofocus_prefers_a_smooth_near_subject():
+    lf = _near_smooth_before_texture()
+    assert lf.near_subject(-0.4) is not None
+    assert abs(lf.autofocus() - 1.0) < 0.2
+
+
+def test_autofocus_ignores_what_is_too_near_to_be_sharp():
+    lf = _near_smooth_before_texture(near=2.2)
+    assert abs(lf.autofocus() + 0.4) < 0.2
+
+
+def test_autofocus_ignores_something_small_in_front():
+    lf = _near_smooth_before_texture(half=8)
+    assert abs(lf.autofocus() + 0.4) < 0.2
+
+
+def test_a_floor_is_no_near_subject():
+    lf = _near_smooth_before_texture(near=1.2, far=-0.8, floor=True)
+    assert lf.near_subject(-0.4) is None
+
+
+def test_click_on_a_smooth_spot_focuses_there():
+    lf = _near_smooth_before_texture()
+    for y, x in ((64, 64), (64, 46), (82, 64)):
+        assert abs(lf.focus_at(y, x) - 1.0) < 0.25, (y, x)
+    for y, x in ((20, 20), (105, 100)):
+        assert abs(lf.focus_at(y, x) + 0.4) < 0.25, (y, x)
+
+
 def test_clock_sync_and_idle():
     """Formats seen on a real F01: `rfigettimestamp` -> 'timestamp = <unix s>'."""
     import time
@@ -296,6 +357,16 @@ def _synthetic_lf(S=5, H=40, W=40, true_slope=0.5):
     grid = GridSpec(pitch=10.0, oy=5, ox=5, ny=H, nx=W, samples=S)
     cap = pipeline.Capture(L=L, grid=grid, calib=None, color=None)
     return engine.LightField(cap)
+
+
+def test_box_is_the_plain_mean():
+    im = np.random.default_rng(0).random((30, 41, 3)).astype(np.float32)
+    exact = im.astype(np.float64)
+    for k in (1, 3, 9, 15, 61):
+        ap = np.pad(exact, [(k // 2, k // 2)] * 2 + [(0, 0)], mode="edge")
+        want = np.stack([[ap[y:y + k, x:x + k].mean((0, 1)) for x in range(41)] for y in range(30)])
+        assert np.abs(engine._box(im, k) - want).max() < 1e-6, k
+        assert engine._box(im, k).shape == im.shape and engine._box(im, k).dtype == np.float32
 
 
 def test_shift_repeats_the_edge():

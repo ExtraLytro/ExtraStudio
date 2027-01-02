@@ -258,7 +258,7 @@ def test_dialog_and_export():
 
         # the export: asks for the setup first, then runs the 3x picture through the AI
         ed = editor.Editor(st)
-        i = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[3] == editor.OWN_AI)
+        i = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[2] == editor.OWN_AI)
         ed.cmb_size.setCurrentIndex(i)
         ed.lf = editor.FlatSource([(picture() * 255).astype(np.uint8)])
         wanted, path = [], os.path.join(folder, "out.png")

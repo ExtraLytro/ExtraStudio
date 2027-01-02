@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extralytro-studio"
-version = "0.4.0a1"
+version = "0.5.0a1"
 description = "Manage and develop photos from first-generation Lytro light-field cameras"
 authors = [{name = "ExtraLytro contributors"}]
 requires-python = ">=3.11"
@@ -42,9 +42,6 @@ packages = ["studio", "extralytro"]
 [tool.setuptools.package-data]
 extralytro = ["ai_packages.json", "refine.npz", "dimlight.npz", "lua/lib/*.lua", "lua/tools/*.lua"]
 studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg"]
-
-[tool.ruff]
-extend-exclude = ["extralytro/third_party"]
 
 [tool.ruff.lint]
 # Real mistakes only, not style: syntax errors, undefined or unused names, loop variables

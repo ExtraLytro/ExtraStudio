@@ -3,8 +3,8 @@
 Recommended chain (best detail per pixel for the F01's ~330 px lenslet grid):
     1. LF super-resolution 3x  (engine.render_hq) — real detail from the
        other views, no hallucination;
-    2. Swin2SR 2x (classical, faithful) or Swin2SR 4x (real-world, sharper but
-       invents texture) — via Hugging Face transformers; weights download on first
+    2. for big prints, Swin2SR 4x (real-world: crisper edges and lettering, but it
+       can invent texture; the faithful 2x added nothing worth having) — via Hugging Face transformers; weights download on first
        use; falls back to Lanczos if torch/transformers are missing.
 """
 from __future__ import annotations
@@ -12,7 +12,6 @@ import numpy as np
 from PIL import Image
 
 MODELS = {
-    "Swin2SR 2x (faithful)": ("caidas/swin2SR-classical-sr-x2-64", 2),
     "Swin2SR 4x (real-world)": ("caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr", 4),
 }
 _cache = {}

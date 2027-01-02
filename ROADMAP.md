@@ -161,6 +161,50 @@ from the RAM-loader test after that backup. No errors in the app log.
   a trigger in the ~6 s listing after a shot waits for it. Photos are imported
   with `"motion": {"index": n}`; test shots deleted.
 
+### Live 3x and library previews (2027-01-01)
+
+- **Live 3x** (`studio/live.py`, no AI): one 3x render with everything in focus serves every focus, aperture and
+  viewpoint. Its detail is blended into the quick 1x view where the focus map is within 0.1 to 0.4 of the chosen
+  focus, and moved by the focus map for another viewpoint. Made in the background when a photo opens, kept as
+  `cache/live3x.npz` (8 MB). Bump `live.VERSION` whenever the 3x render changes.
+- **Measured** on 12 simulated scenes with known truth (6 clean, 6 dim), mean error x1000. Parts in focus, clean: 1x 90.2,
+  DistgSSR 2x 82.3, live 68.1, a full 3x render 67.6. Another viewpoint, clean: 91.7, 84.7, 73.2 (moving the detail;
+  moving the whole picture, as built, is about 1% behind on clean scenes and 7% ahead on dim ones). It beat DistgSSR 2x on all 12.
+  On three real photos it differs from the full render by 1 to 3 of 255 levels where sharp; the 1x view by 2 to 10.
+- **Speed:** about 0.3 s per picture; the 1x view took 0.7 s before. Most of that was small blurs handed to threads
+  (`direct._gauss`), now two matrix products with the same result. Auto-focus is measured on 4 threads (7.9 -> 4.8 s).
+  Box blurs (`engine._box`) no longer add up every pixel of the box, and the sensor samples are read while the focus
+  map is made: the first 3x picture of an opened photo took about 23 s and now 17 to 23 s, the same to rounding.
+- **On the graphics card?** Not built. The time is spread over dozens of steps; only some seconds of the 3x render's 10 would
+  go, once per photo, for a second copy of the renderer that only works with the AI install.
+- **Exports:** living pictures, sweeps, wiggles and stereo pairs use it. Time-lapse videos still use the 1x view: a
+  3x render per frame would take some 20 s each.
+- **Library previews** come from the same picture as the photo opens in the editor, 512 px instead of the camera's own
+  320 px or less. Made one at a time while the Library tab is showing, about 40 s each for a photo never opened, without keeping
+  its decoded data. Bump `library.BEST` when renders look better.
+- **AI light field removed** (DistgSSR 2x/4x, and upscaling photos when opened). On 13 photos with 8% of the sensor pixels
+  hidden from both, the 3x render predicted them better than DistgSSR 2x on all 13. Its cached files (`enhanced_x*.npy`, some 60 MB and up)
+  are deleted when a photo is opened. The code is in the git history and the research repo.
+- **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
+  little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
+- **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
+  makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
+  Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much
+  as at the focus map's distances on 3 close-ups.
+  The measured map is now cleaned up by `extralytro/depthvote.py`: trusted measurements vote for nearby pixels that look alike
+  in the photo. On 6 simulated scenes with known depth the error fell 21% (clean) and 8% (dim). Overexposed spots
+  get no vote; where too little was measured, or it disagrees, the map is grey and `_depth_sure.png` says so. Using the
+  AI's outlines as well as the photo's changed nothing. At several metres the map is still blotchy.
+  Pictures still use the focus map itself.
+- **Is the measured depth any good?** Depth is also measured from the left, right, top and bottom half of the views alone;
+  where those differ by over 15% of the photo's depth it counts as unsure (`depthvote.doubt`). In simulation this catches more of the
+  wrong spots than the vote count alone in every scene checked (76% against 60% in one), lamp glow included. Two halves that both reach all around make
+  the same mistakes and caught only 4%. With 20% of the photo in doubt (`POOR`) the Depth tab suggests the AI's guess:
+  12 of 12 good simulated maps were left alone, 7 of 12 poor ones caught, the misses mostly in scenes with a lot of depth. Costs 4 s.
+- **Own networks:** retrained on today's decode (71 photos), the sharpening one's error on hidden lenslets fell 10.2% instead of
+  8.0% without its safety limits, but 3.3% against 2.9% with them, with no visible difference; 9 times bigger was no better. Kept as is. The dim one wasn't retrained.
+- **Not done:** focus merges have no single sensor frame, so they keep the 1x view.
+
 ### All-in-focus, brightness and `.lfp` export (2026-12-31, in 0.4.0-alpha.1)
 
 Found on a user's outdoor photo that Lytro Desktop rendered far better.
@@ -341,7 +385,14 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
 - **Next, from [discussion 21](https://github.com/ExtraLytro/ExtraStudio/discussions/21) and our own tests:**
   - A wider focus range for close-ups: the background of the bee sample is sharpest at about -3.25,
     but the Focus slider stops at -1.5. Lytro Desktop can bring it into focus. (All-in-focus now reaches it, see above.)
-  - Auto-focus sometimes misses the subject: too near in that report, too far on two close-ups of a figure.
+  - Auto-focus missed near subjects in front of something textured (a face before plants, a toy before a
+    kitchen), because it followed the most detail. It now prefers a clear near subject: one that fills a fair
+    share of the picture with empty depth behind it (`near_subject` in `studio/engine.py`). Of 86 photos it
+    changes two, both close-ups of a figure that were wrong; the rest stay as they were. On 80 composites (real
+    heads pasted before real scenes) it gets 61 right, before 7. Clicking a smooth spot such as a cheek now
+    follows the depth there: 8 of 640 such clicks miss, before 63.
+    Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
+    of too near, and the tester's own photos, which we have not seen.
 
 ## First alpha (2026-12-26)
 
@@ -951,9 +1002,31 @@ being imported, get imported when "Import new photos" is on. Nothing happens bef
 the first listing after connecting. If the link drops, the watcher reconnects with
 a growing pause (2–30 s); if the port never answers, it says so in the log. USB has
 no event port, so nothing changes there. Tests: `tests/test_events.py` (fake event
-server, line endings, reconnect, the tab's import decision). **On hardware:** check
-that 5677 answers while Studio holds 5678, and that a shutter press on the camera
-brings the photo in.
+server, line endings, reconnect, the tab's import decision). **On hardware
+(2027-01-01, outside Studio):** 5677 answers while 5678 is open, and each of 5 shutter
+presses gave `NewPictureAvailable` with the picture's id 2.4-3.1 s later. **In Studio** one
+press brought the photo in by itself. It took 2 minutes, 37 s of them fetching the other 67
+thumbnails again; thumbnails are now kept and only new photos' are fetched.
+**Closing the event connection makes the camera drop the command connection** within 0.2 s
+(3 of 3). That broke Reconnect, and closing Studio left the camera's idle power-off off.
+Now the events close before a new connection and after the last command: 3 connections in a
+row worked on the camera. If the watcher itself loses its link, the command link may still go
+with it; a download then reconnects by itself, other commands need Reconnect.
+**Closing Studio during an import** used to freeze it and then crash it. Now the download ends
+at its next read (`client.stopping`), and the next connection finishes the photo when "Import
+new photos" is on (`Library.unfinished`). On the camera: closed in 1.3 s partway through a RAW,
+and the finished RAW was identical to an earlier import.
+
+**0.5.0-alpha.1, the Windows download (2027-01-01):** the maintainer tried it with the camera over USB
+before it was published and found no problems. The steps weren't written down, so closing during an
+import over USB is still to check. The Wi-Fi fixes above were tried from source, not in the download.
+
+**Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
+(`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.
+The Lua-console upload is the fallback, and the only way over USB. In the one try over Wi-Fi
+that day it failed: the file was opened, but the camera's answer never turned up in the
+console text. Probably lost among the camera's log lines; not looked into. The on-camera
+scripts themselves still haven't been run from Studio.
 
 ## Later
 
@@ -972,10 +1045,6 @@ Painted blur stays out: it makes up what the camera didn't record.
 
 Features the user wants eventually, not now:
 
-- **Rework AI upscaling around the 3x render** (the user, 2027-01-01; own session): Light field 3x is now the main
-  way to export. "AI light field 2x / 4x" (DistgSSR) still starts from the small 330x330 views, so a single picture from it
-  is softer than the 3x render; its strength is that refocus, viewpoint and depth work at 654x654 live. Decide what the AI
-  should still do, build it on the 3x render or the sensor samples, and drop or relabel what no longer helps.
 - **Persistent Wi-Fi:** have the camera auto-join a home network through its
   settings DB, so Studio and the phone app can reach it without switching
   networks. It writes settings, so it needs its own safety review first.
@@ -988,15 +1057,6 @@ Features the user wants eventually, not now:
   move between those, resting on each. Real refocusing only, no painted blur.
 - **Flag flat photos:** a "not much depth" label in the Library for photos where refocusing
   and 3D will do little, from how far the focus map spreads (ignoring blank areas).
-- **More accurate depth exports:** with the AI installed, `depth_map` scales the AI's guess to
-  the light field with one straight-line fit, which can put things at the wrong distance. At
-  the exported depths the views disagreed 2 to 11 times as much as at the focus map's on 3
-  close-ups, and about 10% more on 3 other photos (2027-01-01). Keep the focus map's
-  distances instead, and use the photo and the AI only for outlines: each pixel averages the
-  focus map over nearby pixels of similar colour and similar AI depth, weighted by
-  confidence. A trial of that stayed within 1.5 times on all 6, with clean outlines. For
-  depth maps and depth JPEGs only: all-in-focus gained nothing from it and lost a few fine
-  fibres, so it keeps the focus map.
 - **Shadows, Highlights and Contrast that keep colours** (`apply_edits_display` in `studio/engine.py`;
   do this one first): Shadows adds the same amount to red, green and blue, which washes colour out: at
   +100 a dark red's saturation goes from 0.76 to 0.34. Contrast does the opposite: at +40 a red goes from
