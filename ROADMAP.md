@@ -196,9 +196,13 @@ from the RAM-loader test after that backup. No errors in the app log.
   - **Claude: no.** Its docs describe pictures as input only.
   - **ChatGPT (OpenAI's image models): possible, not recommended for this.** It draws the picture again from a description instead of
     enlarging it, so faces and lettering may change, and a square picture can be at most 2880x2880.
-  - **Cloud: fal.ai's Real-ESRGAN** (`studio/cloudai.py`), with the user's own key. Warnings at setup and on the Export tab, and a box to
-    tick before anything is sent. The key is encrypted with DPAPI on Windows (`studio/keystore.py`) and kept for the session only elsewhere.
-    Written from its docs; the real service was only asked with a wrong key so far. Next: a real export, and key storage on macOS and Linux.
+  - **Cloud services** (`studio/cloudai.py`): Real-ESRGAN at fal.ai and Replicate, with the user's own key. There is no common format, so
+    each is a small class; add one to `SERVICES` and the window picks it up. Written from their docs; the real services were only
+    asked with a wrong key so far.
+  - **A server of the user's own on the internet** (web UI, Forge, ComfyUI): https only, with a sign-in. Not yet tried for real.
+  - **Consent** is for one host (`OwnAi.online_ok`), and the Export tab warns whenever it is used. Keys are encrypted with DPAPI on Windows
+    (`studio/keystore.py`) and kept for the session only elsewhere.
+  - Next: real exports with each, and key storage on macOS and Linux.
 - **Depth maps are measured, not guessed.** AI depth (Depth Anything) is off unless ticked: it has clean outlines but
   makes up the shapes from the flat picture, and as a guide for the 3x picture it was worse than the light field's own on 9 of 13 photos.
   Scaled to the light field, it still put things at the wrong distance: the views disagreed there 2 to 11 times as much

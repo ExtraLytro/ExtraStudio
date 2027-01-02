@@ -383,11 +383,18 @@ needs none of the AI parts above.
    - **ComfyUI.** Put an upscale model in its `models/upscale_models` folder, then click **Find upscalers**.
      On another computer, start it with `--listen`; the same warning applies. Photos go through its
      temporary folder only, which it empties by itself.
-   - **A cloud service, fal.ai.** **Every photo you enlarge this way is sent over the internet and processed
-     by an online AI model.** You need your own fal.ai account and key, and fal.ai charges you by the second.
-     ExtraStudio asks fal.ai not to keep the photo and to delete the result after an hour, but can't check
-     that it does. On Windows the key is stored encrypted for your account; on Linux and macOS you enter it
-     again each time you start ExtraStudio.
+   - **A cloud service: fal.ai or Replicate.** **Every photo you enlarge this way is sent over the internet
+     and processed by an online AI model.** You need your own account and key there, and the service charges
+     you. fal.ai is asked not to keep the photo and to delete the result after an hour. On Replicate,
+     ExtraStudio deletes the uploaded photo when the picture is done, and Replicate says it deletes the rest
+     after an hour. ExtraStudio can't check any of this.
+
+   A server of your own can also be **on the internet**, such as one on a rented computer. Tick **This server is on
+   the internet**; its address must start with `https://`. Fill in **Sign-in** if it asks for one: `name:password`
+   (as with `--api-auth` in Stable Diffusion web UI) or a token.
+
+   On Windows, keys and sign-ins are stored encrypted for your account. On Linux and macOS you enter them again each
+   time you start ExtraStudio.
 2. Click **Test**, then **Save**.
 3. On the Export tab, choose the size **Big print**, then **Enlarge with: External**.
 
@@ -396,8 +403,8 @@ Pick a 4x model if you can. A picture that comes back in another size is resized
 LM Studio, Claude and ChatGPT aren't offered: the first two look at pictures but don't make them, and ChatGPT
 draws the picture again instead of enlarging it, which can change faces and lettering.
 
-Only the cloud service sends photos online, and the Export tab warns you whenever it is chosen. For the other servers,
-internet addresses are refused. ExtraStudio can't check what
+The Export tab warns you whenever photos would be sent online. You agree to that for one service or server at a time;
+without it, internet addresses are refused. ExtraStudio can't check what
 a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
 ExtraStudio says why and saves nothing. Refocusing and the preview don't use it.
 

@@ -145,18 +145,34 @@ def test_program_is_stopped():
         assert time.monotonic() - t < 30
 
 
-def test_only_local_addresses():
-    assert ownai.local_url(" 127.0.0.1:7860/ ") == "http://127.0.0.1:7860"
+def test_addresses():
+    assert ownai.address(" 127.0.0.1:7860/ ") == ("http://127.0.0.1:7860", False)
     for ok in ("http://192.168.1.20:7860", "https://10.0.0.5", "http://[::1]:7860"):
-        assert ownai.local_url(ok) == ok
-    for bad in ("http://8.8.8.8", "http://[2001:4860:4860::8888]:80"):
-        fails(lambda b=bad: ownai.local_url(b), "internet")
+        assert ownai.address(ok) == ownai.address(ok, True) == (ok, False)
+    for bad in ("http://8.8.8.8", "http://[2001:4860:4860::8888]:80", "https://8.8.8.8"):
+        fails(lambda b=bad: ownai.address(b), "internet")
     for bad in ("", "ftp://127.0.0.1", "http://127.0.0.1:port"):
-        fails(lambda b=bad: ownai.local_url(b), "isn't a server address")
+        fails(lambda b=bad: ownai.address(b), "isn't a server address")
+    # with the user's consent: yes, but only where nobody can listen in
+    assert ownai.address("https://8.8.8.8/x/", True) == ("https://8.8.8.8/x", True)
+    assert ownai.address("8.8.8.8:8188", True) == ("https://8.8.8.8:8188", True)
+    fails(lambda: ownai.address("http://8.8.8.8", True), "https://")
+
+
+def test_consent_is_for_one_place():
+    c = OwnAi(COMFY, url="https://8.8.8.8", upscaler="4x.pth")
+    assert not c.online() and "(online)" not in c.name()
+    fails(lambda: ownai.upscale(picture(), c), "on the internet")
+    c.online_ok = "fal.ai"                              # agreed to something else
+    fails(lambda: ownai.upscale(picture(), c), "on the internet")
+    c.online_ok = "8.8.8.8"
+    assert c.online() and "(online)" in c.name()
+    assert not OwnAi(CLOUD, service="replicate", key="k", online_ok="fal.ai").ready()
+    assert not OwnAi(CLOUD, service="gone", key="k").ready()
 
 
 class Server(http.server.BaseHTTPRequestHandler):
-    asked = None
+    asked = signed = None
 
     def log_message(self, *a):
         pass
@@ -168,7 +184,10 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/sdapi/v1/upscalers":
+        Server.signed = self.headers["Authorization"]
+        if self.path.startswith("/locked/"):
+            self.send_error(401)
+        elif self.path == "/sdapi/v1/upscalers":
             self.reply([{"name": "None"}, {"name": "Lanczos"}, {"name": "R-ESRGAN 4x+"}])
         elif self.path.startswith("/away/"):
             self.send_response(302)
@@ -202,6 +221,11 @@ def test_server():
     try:
         c = OwnAi(SERVER, url=url, upscaler="R-ESRGAN 4x+")
         assert ownai.server_upscalers(c) == ["Lanczos", "R-ESRGAN 4x+"]
+        assert Server.signed is None
+        for key, sent in (("me:pass", "Basic bWU6cGFzcw=="), ("token", "Bearer token")):
+            ownai.server_upscalers(OwnAi(SERVER, url=url, key=key))
+            assert Server.signed == sent
+        fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url + "/locked")), "sign-in")
         out = ownai.upscale(picture(), c)
         assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
         assert Server.asked["upscaler_1"] == "R-ESRGAN 4x+" and Server.asked["upscaling_resize"] == 4
@@ -346,9 +370,10 @@ class Fal(http.server.BaseHTTPRequestHandler):
 
 def test_cloud():
     s, url = serve(Fal)
-    old, cloudai.API, Fal.url = cloudai.API, url, url
+    fal = cloudai.SERVICES["fal"]
+    fal.api = Fal.url = url
     try:
-        c = OwnAi(CLOUD, key="id:secret", online_ok=1)
+        c = OwnAi(CLOUD, key="id:secret", online_ok="fal.ai")
         said = []
         out = ownai.upscale(picture(), c, said.append)
         assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
@@ -358,29 +383,93 @@ def test_cloud():
         for outcome, word in (("fail", "out of memory"), ("unsafe", "unsafe")):
             Fal.outcome = outcome
             fails(lambda: ownai.upscale(picture(), c), word)
-        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="wrong", online_ok=1)), "didn't accept")
-        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="a\nb", online_ok=1)), "characters")
+        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="wrong", online_ok="fal.ai")), "didn't accept")
+        fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="a\nb", online_ok="fal.ai")), "characters")
         # nothing is sent before the user agreed
         Fal.asked = None
         fails(lambda: ownai.upscale(picture(), OwnAi(CLOUD, key="id:secret")), "set up")
         assert Fal.asked is None
     finally:
-        cloudai.API, Fal.outcome = old, "ok"
+        del fal.api
+        Fal.outcome = "ok"
+        s.shutdown()
+        s.server_close()
+
+
+class Rep(http.server.BaseHTTPRequestHandler):
+    """As Replicate answers, by its API description (read 2027-01-02)."""
+    url, files, asked, deleted, polls, outcome = "", {}, None, [], 0, "ok"
+    reply, log_message = Fal.reply, Fal.log_message
+
+    def do_GET(self):
+        if self.path == "/result.png":
+            assert self.headers["Authorization"] is None
+            return self.reply(Rep.files["out"])
+        assert self.headers["Authorization"] == "Bearer r8_x"
+        if self.path == "/v1/models/nightmareai/real-esrgan":
+            return self.reply({"latest_version": {"id": "v" * 64}})
+        assert self.path == "/v1/predictions/p1"
+        Rep.polls += 1
+        if Rep.polls == 1:
+            return self.reply({"id": "p1", "status": "starting", "output": None})
+        if Rep.outcome == "fail":
+            return self.reply({"id": "p1", "status": "failed", "error": "out of memory", "output": None})
+        self.reply({"id": "p1", "status": "succeeded", "output": Rep.url + "/result.png"})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/v1/files":
+            m = email.message_from_bytes(b"Content-Type: " + self.headers["Content-Type"].encode()
+                                         + b"\r\n\r\n" + body)
+            Rep.files["f1"] = m.get_payload()[0].get_payload(decode=True)
+            return self.reply({"id": "f1", "urls": {"get": Rep.url + "/v1/files/f1"}}, 201)
+        q = Rep.asked = json.loads(body)
+        Rep.polls = 0
+        im, b = Image.open(io.BytesIO(Rep.files["f1"])), io.BytesIO()
+        im.resize((im.width * q["input"]["scale"], im.height * q["input"]["scale"])).save(b, "PNG")
+        Rep.files["out"] = b.getvalue()
+        self.reply({"id": "p1", "status": "starting"}, 201)
+
+    def do_DELETE(self):
+        Rep.deleted.append(self.path)
+        self.send_response(204)
+        self.end_headers()
+
+
+def test_replicate():
+    s, url = serve(Rep)
+    rep = cloudai.SERVICES["replicate"]
+    rep.api = Rep.url = url
+    try:
+        c = OwnAi(CLOUD, service="replicate", key="r8_x", online_ok="replicate.com")
+        out = ownai.upscale(picture(), c)
+        assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        assert Rep.asked["version"] == "v" * 64 and Rep.asked["input"]["image"] == url + "/v1/files/f1"
+        Rep.outcome = "fail"
+        fails(lambda: ownai.upscale(picture(), c), "out of memory")
+        assert Rep.deleted == ["/v1/files/f1"] * 2      # the photo is taken away, also on failure
+    finally:
+        del rep.api
         s.shutdown()
         s.server_close()
 
 
 def test_key_is_kept_safe():
-    s, c = Settings(), OwnAi(CLOUD, key="id:secret", online_ok=1)
+    s, c = Settings(), OwnAi(CLOUD, key="id:secret", online_ok="fal.ai")
     assert "secret" not in repr(c)
     c.save(s)
     assert not any("secret" in v or "aWQ6c2VjcmV0" in v for v in s.values())
     assert OwnAi.load(s) == c and OwnAi.load(s).ready()
     if keystore.LASTS:
-        s[keystore.SETTING] = "AAAA"                    # damaged, or another account's
+        s[keystore.SETTING + "fal"] = "AAAA"                    # damaged, or another account's
         assert OwnAi.load(s).key == "" and not OwnAi.load(s).ready()
     OwnAi(CLOUD).save(s)
-    assert OwnAi.load(s).key == "" and not s.get(keystore.SETTING)
+    assert OwnAi.load(s).key == "" and not s.get(keystore.SETTING + "fal")
+    # each place has its own
+    OwnAi(CLOUD, service="replicate", key="r8").save(s)
+    OwnAi(SERVER, key="me:pass").save(s)
+    assert keystore.load(s, "replicate") == "r8" and keystore.load(s, "fal") == ""
+    assert OwnAi.load(s).key == "me:pass"
 
 
 def test_cloud_warnings():
@@ -393,11 +482,24 @@ def test_cloud_warnings():
     try:
         d.kind.setCurrentIndex(d.kind.findData(CLOUD))
         assert d.pages.currentIndex() == 3 and not d.agree.isChecked()
+        for k in range(d.service.count()):              # the warning is never cut off
+            d.service.setCurrentIndex(k)
+            d.resize(d.minimumSizeHint())
+            d.grab()
+            w = d.cloud_warning
+            assert w.height() >= w.heightForWidth(w.width()), (w.height(), w.width())
+        d.service.setCurrentIndex(0)
         d.accept()
         d.key.setText("id:secret")
         d.accept()
         assert "key" in said[0] and "sent online" in said[1] and len(said) == 2
         assert not OwnAi.load(st).ready()
+        d.agree.setChecked(True)
+        d.service.setCurrentIndex(d.service.findData("replicate"))
+        assert not d.agree.isChecked() and not d.key.text()         # asked for each service
+        assert "Replicate" in d.cloud_warning.text() and "Replicate" in d.agree.text()
+        d.service.setCurrentIndex(d.service.findData("fal"))
+        assert d.key.text() == "id:secret"
         d.agree.setChecked(True)
         d.accept()
         assert len(said) == 2 and OwnAi.load(st).ready()
@@ -408,12 +510,28 @@ def test_cloud_warnings():
     ed.cmb_size.setCurrentIndex(big)
     assert ed.lbl_online.isHidden()                     # local: nothing leaves
     ed.cmb_enlarger.setCurrentIndex(ed.cmb_enlarger.findData(editor.EXTERNAL))
-    assert not ed.lbl_online.isHidden() and "fal.ai (online)" in ed.cmb_enlarger.currentText()
+    assert not ed.lbl_online.isHidden() and "fal.ai" in ed.lbl_online.text()
+    assert "fal.ai (online)" in ed.cmb_enlarger.currentText()
     ed.cmb_size.setCurrentIndex(0)
     assert ed.lbl_online.isHidden()
     OwnAi(COMFY, url="http://127.0.0.1:1", upscaler="x").save(st)
     ed.cmb_size.setCurrentIndex(big)
     assert ed.lbl_online.isHidden()                     # at home
+    # the user's own server, but on the internet
+    d = ownai_dialog.OwnAiDialog(st)
+    d.url.setText("8.8.8.8")
+    d.internet.setChecked(True)
+    d.accept()
+    c = OwnAi.load(st)
+    assert c.url == "https://8.8.8.8" and c.online()
+    again = ownai_dialog.OwnAiDialog(st)
+    assert again.internet.isChecked()
+    ed.show_enlarger()
+    assert not ed.lbl_online.isHidden() and "8.8.8.8" in ed.lbl_online.text()
+    # ticked for a server that is at home: no false alarm
+    d.url.setText("http://127.0.0.1:1")
+    d.accept()
+    assert not OwnAi.load(st).online()
     del app
 
 

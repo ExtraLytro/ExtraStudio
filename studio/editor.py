@@ -353,7 +353,7 @@ class Editor(QWidget):
         b.clicked.connect(self.export_picture)
         f.addRow("Size", self.cmb_size)
         f.addRow("Enlarge with", self.cmb_enlarger)
-        self.lbl_online = QLabel("⚠ This photo will be sent to fal.ai and processed by an online AI model.")
+        self.lbl_online = QLabel()
         self.lbl_online.setWordWrap(True)
         self.lbl_online.setStyleSheet("color:#e09030; font-weight:bold")
         f.addRow(self.lbl_online)
@@ -849,7 +849,9 @@ class Editor(QWidget):
             own.name() if own.ready() else "not set up yet"))
         big = bool(UPSCALE_CHOICES[self.cmb_size.currentIndex()][2])
         self.export_form.setRowVisible(self.cmb_enlarger, big)
-        self.export_form.setRowVisible(self.lbl_online, big and own.kind == ownai.CLOUD
+        self.lbl_online.setText(f"⚠ This photo will be sent to {own.place()} and processed by an online "
+                                "AI model.")
+        self.export_form.setRowVisible(self.lbl_online, big and own.online()
                                        and self.cmb_enlarger.currentData() == EXTERNAL)
 
     def export_picture(self):

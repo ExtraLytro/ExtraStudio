@@ -1,4 +1,4 @@
-"""Keeps the user's key for an online service.
+"""Keeps the user's keys: one for each online service, one for their own server.
 
 On Windows it is encrypted for this user account (DPAPI) before it goes in the settings, so
 another user, or a copied settings file, can't give it away. Elsewhere it is remembered only
@@ -10,9 +10,9 @@ import base64
 import binascii
 import sys
 
-SETTING = "cloud_ai/key"
+SETTING = "own_ai/key_"                  # and whose
 LASTS = sys.platform == "win32"
-_now = {}                                # this session's key, where it can't be stored
+_now = {}                                # this session's keys, where they can't be stored
 
 
 def _dpapi(data, lock):
@@ -38,17 +38,17 @@ def _dpapi(data, lock):
         kernel.LocalFree(dst.data)
 
 
-def save(settings, key):
-    _now[SETTING] = key
+def save(settings, whose, key):
+    _now[whose] = key
     if LASTS:
-        settings.setValue(SETTING, base64.b64encode(_dpapi(key.encode(), True)).decode() if key else "")
+        settings.setValue(SETTING + whose, base64.b64encode(_dpapi(key.encode(), True)).decode() if key else "")
 
 
-def load(settings):
+def load(settings, whose):
     if not LASTS:
-        return _now.get(SETTING, "")
+        return _now.get(whose, "")
     try:
-        kept = settings.value(SETTING)
+        kept = settings.value(SETTING + whose)
         return _dpapi(base64.b64decode(kept), False).decode() if kept else ""
     except (OSError, ValueError, TypeError, binascii.Error):
         return ""                        # another account's or a damaged one: ask again

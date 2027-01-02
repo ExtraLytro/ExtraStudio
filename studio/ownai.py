@@ -3,18 +3,19 @@
 """External AI: big prints enlarged by an upscaler the user already has, instead of the
 built-in one (upscale.py).
 
-Three kinds on the user's own computer or home network, and one online:
+Four kinds:
     program   any command-line upscaler that reads one picture file and writes another,
               such as Real-ESRGAN (realesrgan-ncnn-vulkan)
     server    an AI server with the AUTOMATIC1111 web API, such as Stable Diffusion
               web UI or Forge started with --api
     comfyui   a ComfyUI server; only its own nodes are used, with an upscale model it has
-    cloud     fal.ai (cloudai.py), after the user agreed that photos go online
+    cloud     an online service (cloudai.py)
+
+A server is normally on the user's own computer or home network. One on the internet, like a
+cloud service, is used only after the user agreed that photos go there.
 
 ExtraStudio opens no model files for this, so the model checksums (modelfiles.py) don't
-apply: the user's own program runs the user's own model. Needs no torch. Only the cloud kind
-sends pictures to the internet; the servers' addresses must be local.
-"""
+apply: the user's own program runs the user's own model. Needs no torch. """
 from __future__ import annotations
 
 import base64
@@ -51,6 +52,7 @@ DEFAULT_URL = "http://127.0.0.1:7860"
 COMFY_URL = "http://127.0.0.1:8188"
 TIMEOUT = 30 * 60                        # seconds; a slow processor can need many minutes
 MAX_REPLY = 512 << 20                    # bytes
+AGENT = "ExtraStudio"                     # some hosts turn Python's own name away
 SCALE = 4                                # a big print is this many times the 3x picture
 
 
@@ -65,8 +67,9 @@ class OwnAi:
     args: str = DEFAULT_ARGS
     url: str = DEFAULT_URL
     upscaler: str = ""
-    cloud_model: str = "RealESRGAN_x4plus"
-    online_ok: int = 0                   # 1: the user agreed that photos are sent online
+    service: str = "fal"                 # which of cloudai.SERVICES
+    cloud_model: str = ""
+    online_ok: str = ""                  # the place on the internet the user agreed to send photos to
     key: str = field(default="", repr=False)      # kept by keystore.py, never in the clear
 
     @classmethod
@@ -81,26 +84,50 @@ class OwnAi:
                     setattr(c, k, type(default)(v))
                 except ValueError:
                     pass                 # a damaged setting: keep the default
-        c.key = keystore.load(settings)
+        c.key = keystore.load(settings, c.whose())
         return c
 
     def save(self, settings):
         for k, v in vars(self).items():
             if k != "key":
                 settings.setValue("own_ai/" + k, v)
-        keystore.save(settings, self.key)
+        keystore.save(settings, self.whose(), self.key)
+
+    def whose(self) -> str:
+        """Which key is meant."""
+        return self.service if self.kind == CLOUD else "server"
+
+    def place(self) -> str:
+        """The host that pictures are sent to."""
+        if self.kind == CLOUD:
+            from .cloudai import SERVICES
+            return SERVICES[self.service].host if self.service in SERVICES else ""
+        if self.kind in (SERVER, COMFY):
+            try:
+                return urllib.parse.urlsplit(
+                    self.url if "://" in self.url else "//" + self.url).hostname or ""
+            except ValueError:
+                pass
+        return ""
+
+    def online(self) -> bool:
+        """Whether photos would leave the user's own computers. A server on the internet is
+        refused without the user's consent (address()), so that consent is the sign."""
+        return self.kind == CLOUD or bool(self.place() and self.online_ok == self.place())
 
     def ready(self) -> bool:
         return bool(self.kind == PROGRAM and self.program
                     or self.kind in (SERVER, COMFY) and self.url and self.upscaler
-                    or self.kind == CLOUD and self.key and self.online_ok == 1)
+                    or self.kind == CLOUD and self.key and self.place()
+                    and self.online_ok == self.place())
 
     def name(self) -> str:
         """Where the work is done, for the user."""
         if self.kind in (SERVER, COMFY):
-            return f"{self.upscaler} on {self.url.partition('://')[2] or self.url}"
+            return (f"{self.upscaler} on {self.url.partition('://')[2] or self.url}"
+                    + (" (online)" if self.online() else ""))
         if self.kind == CLOUD:
-            return "fal.ai (online)"
+            return self.place() + " (online)"
         return os.path.basename(self.program)
 
 
@@ -224,19 +251,37 @@ def _program(src, cfg, progress):
 
 # ---- a server on this computer or network ----------------------------------
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
-        return None                      # it could lead out of the home network
+        return None                      # it could lead out of the home network, or take a key along
 
 
 # no proxy either: the server is on this computer or network
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+_outside = urllib.request.build_opener(NoRedirect)
 
 
-def local_url(text):
-    """A tidy base address, refused unless it is on this computer or the local network."""
+def clean_key(key):
+    """The key, if it can go in a request at all."""
+    if not (key.isascii() and key.isprintable()):
+        raise OwnAiError("The key has characters that don't belong in it. Copy it again.")
+    return key
+
+
+def _public(host, port):
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as e:
+        raise OwnAiError(f"The server {host} wasn't found.") from e
+    return not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found)
+
+
+def address(text, online=False):
+    """(tidy base address, whether it is on the internet). Refused if it is, unless `online`;
+    then it must be https, so that nobody on the way can see the photo or the key."""
     text = text.strip().rstrip("/")
-    if "://" not in text:
+    bare = "://" not in text
+    if bare:
         text = "http://" + text
     try:
         u = urllib.parse.urlsplit(text)
@@ -245,27 +290,34 @@ def local_url(text):
         host = None
     if not host or u.scheme not in ("http", "https"):
         raise OwnAiError(f"{text} isn't a server address. Example: {DEFAULT_URL}")
-    try:
-        found = socket.getaddrinfo(host, port or (443 if u.scheme == "https" else 80),
-                                   type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError) as e:
-        raise OwnAiError(f"The server {host} wasn't found.") from e
-    if not all(ipaddress.ip_address(f[4][0].split("%")[0]).is_private for f in found):
-        raise OwnAiError(f"{host} is on the internet. This kind of server has to be on this computer "
-                         "or your home network. For an online service, choose the cloud one.")
-    return text
+    public = _public(host, port or (443 if u.scheme == "https" else 80))
+    if public and not online:
+        raise OwnAiError(f"{host} is on the internet. To send photos there, tick “This server is on "
+                         "the internet” in Settings → External AI….")
+    if public and bare:
+        text = "https" + text[4:]
+    if public and not text.startswith("https://"):
+        raise OwnAiError("A server on the internet needs an address that starts with https://, so that "
+                         "nobody on the way can see your photos.")
+    return text, public
 
 
 def _fetch(cfg, path, data=None, kind="application/json", timeout=15):
     """The server's answer, as bytes. `data`: what to send it, `kind`: and of which type."""
-    url = local_url(cfg.url) + path
-    req = urllib.request.Request(url, data, {"Content-Type": kind})
+    url, public = address(cfg.url, cfg.online())
+    headers = {"Content-Type": kind, "User-Agent": AGENT}
+    if cfg.key:                          # name:password, or a token
+        headers["Authorization"] = ("Basic " + base64.b64encode(cfg.key.encode()).decode()
+                                    if ":" in cfg.key else "Bearer " + clean_key(cfg.key))
+    req = urllib.request.Request(url + path, data, headers)
     try:
-        with _opener.open(req, timeout=timeout) as r:
+        with (_outside if public else _opener).open(req, timeout=timeout) as r:
             reply = r.read(MAX_REPLY + 1)
     except urllib.error.HTTPError as e:
         hint = ""
-        if e.code == 404:
+        if e.code in (401, 403):
+            hint = " It wants a sign-in, or didn't accept yours."
+        elif e.code == 404:
             hint = (" Is it really ComfyUI?" if cfg.kind == COMFY else
                     " Start Stable Diffusion web UI or Forge with the --api option.")
         elif cfg.kind == COMFY:
@@ -309,9 +361,8 @@ def _png(src):
 
 def _server(src, cfg, progress):
     """Ask on another thread, so that closing ExtraStudio doesn't wait for the server."""
-    from . import cloudai
-    asks = {SERVER: _a1111, COMFY: _comfy, CLOUD: cloudai.enlarge}[cfg.kind]
-    doing = ("Your photo is being processed online by fal.ai…" if cfg.kind == CLOUD else
+    asks = {SERVER: _a1111, COMFY: _comfy, CLOUD: _cloud}[cfg.kind]
+    doing = (f"Being processed online by {cfg.place()}…" if cfg.online() else
              "The AI server is working…")
     reply = []
 
@@ -330,6 +381,11 @@ def _server(src, cfg, progress):
     if error:
         raise error
     return _open(io.BytesIO(data))
+
+
+def _cloud(src, cfg):
+    from .cloudai import SERVICES
+    return SERVICES[cfg.service].enlarge(src, cfg.key, cfg.cloud_model)
 
 
 def _a1111(src, cfg):
