@@ -1,9 +1,11 @@
 """ExtraStudio — main window."""
 from __future__ import annotations
+import importlib.util
+import logging
 import os
 import sys
 
-from PySide6.QtCore import QSettings, Qt, QUrl
+from PySide6.QtCore import (QEasingCurve, QElapsedTimer, QSettings, Qt, QTimer, QUrl)
 from PySide6.QtGui import QAction, QDesktopServices, QPalette, QColor, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QWidget, QVBoxLayout,
                                QHBoxLayout, QLineEdit, QPushButton, QPlainTextEdit, QLabel,
@@ -257,7 +259,58 @@ def _set_windows_app_id():
         pass
 
 
-def main():
+def load_ai(step):
+    """Load the optional AI parts while the splash shows how far it is. The main window asks
+    for them as it's built, so without this the wait comes there, all in one piece."""
+    if importlib.util.find_spec("torch") is None:
+        return
+    try:
+        step("Loading the AI engine…", .2, .64, 2.2)
+        import torch  # noqa: F401
+        step("Checking the graphics card…", .64, .74, .8)
+        from extralytro.device import available_devices
+        available_devices()
+        step("Loading the AI tools…", .74, .9, 1.2)
+        import transformers  # noqa: F401
+    except Exception as e:           # noqa: BLE001  the window says what is missing
+        logging.getLogger("extralytro.studio").info("AI parts didn't load: %s", e)
+
+
+def reveal(window, splash):
+    """Show the finished window, fading in as the splash fades out. It's laid out and painted
+    first, unseen, so it never appears half drawn."""
+    if splash is None or splash.leaving.is_set() or not splash.shown.is_set():
+        if splash:
+            splash.stop()                       # so a slow start can't bring it up afterwards
+        window.show()
+        return
+    window.setWindowOpacity(0)
+    window.show()
+    clock = QElapsedTimer()
+    clock.start()
+    curve = QEasingCurve(QEasingCurve.InOutSine)
+    timer = QTimer(window, interval=4, timerType=Qt.PreciseTimer)   # for fast monitors too
+    fading = False
+
+    def tick():
+        nonlocal fading
+        if not fading:
+            if splash.leaving.is_set() or clock.elapsed() > 4000:   # never stay unseen
+                if not splash.leaving.is_set():
+                    splash.stop()
+                fading = True
+                clock.restart()
+            return
+        done = min(1.0, clock.elapsed() / 400)
+        window.setWindowOpacity(curve.valueForProgress(done))
+        if done == 1:
+            timer.stop()
+
+    timer.timeout.connect(tick)
+    QTimer.singleShot(0, lambda: (splash.finish(), timer.start()))
+
+
+def main(splash=None):
     applog.setup(VERSION)
     from PIL import ImageFile
     ImageFile.LOAD_TRUNCATED_IMAGES = True      # some camera JPGs end early
@@ -267,9 +320,14 @@ def main():
     app.setWindowIcon(app_icon())
     _dark(app)
     ai_dialog.startup(QSettings("ExtraLytro", "Studio"))
+    step = splash.step if splash else lambda *_: None
+    load_ai(step)
+    step("Opening the window…", .9, .98, .3)
     w = MainWindow()
-    w.show()
+    reveal(w, splash)
     if os.environ.get("EXTRASTUDIO_SMOKE"):     # packaged-build check: start, then quit
-        from PySide6.QtCore import QTimer
         QTimer.singleShot(500, app.quit)
-    return app.exec()
+    code = app.exec()
+    if splash:
+        splash.stop()
+    return code

@@ -41,7 +41,8 @@ packages = ["studio", "extralytro"]
 
 [tool.setuptools.package-data]
 extralytro = ["ai_packages.json", "refine.npz", "dimlight.npz", "lua/lib/*.lua", "lua/tools/*.lua"]
-studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg"]
+studio = ["assets/brand/*.ico", "assets/brand/*.md", "assets/brand/png/*.png", "assets/brand/svg/*.svg",
+          "assets/splash/*.json"]
 
 [tool.ruff.lint]
 # Real mistakes only, not style: syntax errors, undefined or unused names, loop variables
