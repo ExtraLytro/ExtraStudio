@@ -3,7 +3,8 @@
 ## Layout
 
 - `studio/`: the app (PySide6): `engine.py` rendering, `library.py`, `exports.py`,
-  `upscale.py`, `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
+  `upscale.py`, `ownai.py` (the user's own upscaler: a program or a local server; its window is
+  `ownai_dialog.py`), `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
   `timelapse.py`, `motion.py` (motion trigger), `events.py` (camera events over Wi-Fi),
   `oncamera.py` (on-camera scripts), `applog.py` (log file), `app.py`
 - `extralytro/`: camera protocol + light-field decoding library (synced from the

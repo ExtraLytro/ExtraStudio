@@ -1,0 +1,184 @@
+"""Settings → Your own AI…: choose the AI that "Light field 3x + your own AI" uses."""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+                               QStackedWidget, QVBoxLayout, QWidget)
+
+from . import ownai
+from .workers import run_task
+
+KINDS = [("Off", ownai.OFF), ("A program on this computer", ownai.PROGRAM),
+         ("An AI server on this computer or network", ownai.SERVER)]
+
+
+def sample():
+    """A small colourful picture for the test button."""
+    y, x = np.mgrid[0:96, 0:128].astype(np.float32)
+    return np.stack([x / 127, y / 95, 0.5 + 0.4 * np.sin(x / 5)], -1)
+
+
+def _note(text):
+    w = QLabel(text)
+    w.setWordWrap(True)
+    w.setStyleSheet("color:#888")
+    return w
+
+
+class OwnAiDialog(QDialog):
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Your own AI")
+        self.setMinimumWidth(560)
+        self.settings = settings
+        c = ownai.OwnAi.load(settings)
+
+        intro = QLabel("Use an AI upscaler you already have. ExtraStudio makes its 3x picture, "
+                       "your AI enlarges it, and you get the result with the export size "
+                       "“Light field 3x + your own AI”. It works without ExtraStudio's own AI parts.")
+        intro.setWordWrap(True)
+        self.kind = QComboBox()
+        for label, k in KINDS:
+            self.kind.addItem(label, k)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(c.kind)))
+
+        prog = QWidget()
+        f = QFormLayout(prog)
+        self.program = QLineEdit(c.program)
+        self.program.setPlaceholderText("For example realesrgan-ncnn-vulkan")
+        b = QPushButton("Browse…")
+        b.clicked.connect(self._browse)
+        row = QHBoxLayout()
+        row.addWidget(self.program, 1)
+        row.addWidget(b)
+        self.args = QLineEdit(c.args)
+        f.addRow("Program", row)
+        f.addRow("Options", self.args)
+        f.addRow(_note("{input} and {output} stand for the picture files; keep both. The options "
+                       "filled in are for Real-ESRGAN (realesrgan-ncnn-vulkan). To use another "
+                       "model, change the name after -n. The program runs with your user's "
+                       "rights, so only choose one you trust."))
+
+        serv = QWidget()
+        f = QFormLayout(serv)
+        self.url = QLineEdit(c.url)
+        self.upscaler = QComboBox()
+        self.upscaler.setEditable(True)
+        self.upscaler.setEditText(c.upscaler)
+        self.b_find = QPushButton("Find upscalers")
+        self.b_find.clicked.connect(self.find)
+        row = QHBoxLayout()
+        row.addWidget(self.upscaler, 1)
+        row.addWidget(self.b_find)
+        self.scale = QSpinBox()
+        self.scale.setRange(2, 4)
+        self.scale.setSuffix("x")
+        self.scale.setValue(c.scale)
+        f.addRow("Address", self.url)
+        f.addRow("Upscaler", row)
+        f.addRow("Enlarge", self.scale)
+        f.addRow(_note("For Stable Diffusion web UI (AUTOMATIC1111) or Forge, started with the "
+                       "--api option. Addresses on the internet are refused, so your photos "
+                       "stay on your own network."))
+
+        self.pages = QStackedWidget()
+        for w in (_note("Choose where your AI runs."), prog, serv):
+            self.pages.addWidget(w)
+        self.kind.currentIndexChanged.connect(self._show_kind)
+
+        self.msg = QLabel()
+        self.msg.setWordWrap(True)
+        self.b_test = QPushButton("Test")
+        self.b_test.clicked.connect(self.test)
+        b_save, b_cancel = QPushButton("Save"), QPushButton("Cancel")
+        b_save.setDefault(True)
+        b_save.clicked.connect(self.accept)
+        b_cancel.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.b_test)
+        buttons.addStretch(1)
+        buttons.addWidget(b_save)
+        buttons.addWidget(b_cancel)
+
+        form = QFormLayout()
+        form.addRow("My AI is", self.kind)
+        v = QVBoxLayout(self)
+        v.addWidget(intro)
+        v.addLayout(form)
+        v.addWidget(self.pages)
+        v.addWidget(self.msg)
+        v.addLayout(buttons)
+        self._show_kind()
+
+    def config(self):
+        return ownai.OwnAi(self.kind.currentData(), self.program.text().strip(),
+                           self.args.text().strip(), self.url.text().strip(),
+                           self.upscaler.currentText().strip(), self.scale.value())
+
+    def _show_kind(self, *_):
+        self.pages.setCurrentIndex(self.kind.currentIndex())
+        self.b_test.setEnabled(self.kind.currentData() != ownai.OFF)
+        self.msg.clear()
+
+    def _browse(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Your AI program", self.program.text())
+        if p:
+            self.program.setText(p)
+
+    def _run(self, fn, button, done):
+        button.setEnabled(False)
+
+        def finish(show, value):
+            button.setEnabled(True)
+            show(value)
+
+        run_task(fn, on_done=lambda r: finish(done, r),
+                 on_error=lambda m: finish(self.msg.setText, m.removeprefix("OwnAiError: ")),
+                 on_progress=lambda p: self.msg.setText(str(p)))
+
+    def find(self):
+        c = self.config()
+        self.msg.setText("Asking the server…")
+        self._run(lambda progress=None: ownai.server_upscalers(c), self.b_find, self._found)
+
+    def _found(self, names):
+        now = self.upscaler.currentText()
+        self.upscaler.clear()
+        self.upscaler.addItems(names)
+        if now:
+            self.upscaler.setEditText(now)
+        self.msg.setText(f"The server has {len(names)} upscalers. Choose one from the list.")
+
+    def test(self):
+        c = self.config()
+        if not c.ready():
+            self.msg.setText("Choose a program first." if c.kind == ownai.PROGRAM else
+                             "Fill in the address and choose an upscaler first.")
+            return
+        self.msg.setText("Testing with a small picture…")
+
+        def work(progress=None):
+            img, t = sample(), time.monotonic()
+            out = ownai.upscale(img, c, progress)
+            return (f"It works: {img.shape[1]}×{img.shape[0]} became {out.shape[1]}×{out.shape[0]} "
+                    f"in {time.monotonic() - t:.0f} s. A photo takes longer.")
+
+        self._run(work, self.b_test, self.msg.setText)
+
+    def accept(self):
+        c = self.config()
+        try:
+            if c.kind == ownai.PROGRAM:
+                ownai.command(c, "in", "out")
+            elif c.kind == ownai.SERVER:
+                c.url = ownai.local_url(c.url)
+                if not c.upscaler:
+                    raise ownai.OwnAiError("Choose an upscaler first.")
+        except ownai.OwnAiError as e:
+            QMessageBox.warning(self, "Your own AI", str(e))
+            return
+        c.save(self.settings)
+        super().accept()

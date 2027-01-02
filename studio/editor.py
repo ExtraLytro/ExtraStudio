@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSlide
                                QFileDialog, QMessageBox, QProgressBar, QSplitter, QScrollArea,
                                QGridLayout)
 
-from . import ai_dialog, engine, exports, upscale
+from . import ai_dialog, engine, exports, ownai, upscale
 from .engine import View, Edits, PRESETS
 from .imageview import ImageView
 from .workers import run_task
+
+OWN_AI = "own"                           # the user's own upscaler (ownai.py)
 
 # (label, method, scale, extra image upscaler)
 #   "ai"    AI light-field super-resolution (DistgSSR) — real views, keeps refocus
@@ -21,6 +23,7 @@ from .workers import run_task
 UPSCALE_CHOICES = [
     ("Light field 3x  (recommended)", "sensor", engine.HQ, None),
     ("Light field 3x + Swin2SR 2x  (big prints)", "sensor", engine.HQ, "Swin2SR 2x (faithful)"),
+    ("Light field 3x + your own AI", "sensor", engine.HQ, OWN_AI),
     ("AI light field 2x  (from the small views)", "ai", 2, None),
     ("AI light field 4x  (from the small views)", "ai", 4, None),
     ("Native", "sensor", 1, None),
@@ -92,6 +95,7 @@ class Editor(QWidget):
     status = Signal(str)
     thumbChanged = Signal()
     aiSetupWanted = Signal()             # packaged app: the user picked an AI feature
+    ownAiWanted = Signal()               # picked "your own AI" before setting it up
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -742,11 +746,15 @@ class Editor(QWidget):
         return View(**self.view.to_dict()), Edits.from_dict(self.edits.to_dict())
 
     def export_picture(self):
+        _, method, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
+        own = ownai.OwnAi.load(self.settings)
+        if model == OWN_AI and not own.ready():
+            self.ownAiWanted.emit()
+            return
         ext = list(exports.IMAGE_FORMATS.values())[self.cmb_fmt.currentIndex()]
         p = self._ask("Export picture", f"{self.cmb_fmt.currentText()}", ext)
         if not p:
             return
-        _, method, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
         view, edits = self._snap()
         lf, base, item, pref = self.lf, self._base(), self.item, self.device_pref
         is_lf = self._is_lf()
@@ -767,7 +775,9 @@ class Editor(QWidget):
             else:
                 img = base.render(view, edits, hq=up > 1, up=up,
                                   progress=lambda f: progress(0.4 * f))
-            if model:
+            if model == OWN_AI:
+                img = ownai.upscale(img, own, progress)
+            elif model:
                 progress("AI upscaling (first run downloads the model)…")
                 img = upscale.ai_upscale(img, model, prefer=pref,
                                          progress=lambda f: progress(0.7 + 0.3 * f))

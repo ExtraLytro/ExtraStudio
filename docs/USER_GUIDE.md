@@ -340,6 +340,26 @@ Other sizes need the AI parts (in the download, see [Adding AI](#adding-ai-to-th
 
 The models download on first use; see [From source](#from-source).
 
+### Your own AI
+
+If you already have an AI upscaler, ExtraStudio can use it instead. It makes its 3x picture, your
+AI enlarges that, and ExtraStudio saves the result. This needs none of the AI parts above.
+
+1. Choose **Settings → Your own AI…** and say where your AI runs:
+   - **A program on this computer** that reads one picture file and writes another. The options
+     filled in are for the free [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases)
+     (`realesrgan-ncnn-vulkan`, for Windows, Linux and macOS). Unpack all of it, then pick the
+     program with **Browse…**. For other programs, change the options; `{input}` and `{output}`
+     stand for the picture files.
+   - **An AI server** with the AUTOMATIC1111 web API, such as Stable Diffusion web UI or Forge
+     started with `--api`. Click **Find upscalers** and choose one.
+2. Click **Test**, then **Save**.
+3. On the Export tab, choose the size **Light field 3x + your own AI**.
+
+Your photos stay with you: server addresses on the internet are refused, but ExtraStudio can't check what
+a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
+ExtraStudio says why and saves nothing. Refocusing and the preview don't use your AI.
+
 ## What's verified on real hardware
 
 | Area | Verified? |

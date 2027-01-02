@@ -16,7 +16,7 @@ from .library import Library
 from .library_tab import LibraryTab
 from .camera_tab import CameraTab
 from .editor import Editor
-from . import ai_dialog
+from . import ai_dialog, ownai_dialog
 
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
@@ -113,6 +113,10 @@ class MainWindow(QMainWindow):
             a.triggered.connect(self.show_ai_dialog)
             sm.addAction(a)
         self.editor.aiSetupWanted.connect(self.show_ai_dialog)
+        a = QAction("Your own AI…", self)
+        a.triggered.connect(self.show_own_ai)
+        sm.addAction(a)
+        self.editor.ownAiWanted.connect(self.show_own_ai)
         self.dev_menu = sm.addMenu("AI processing device")
         self.ai_device_label = QLabel()
         self.statusBar().addPermanentWidget(self.ai_device_label)
@@ -162,6 +166,9 @@ class MainWindow(QMainWindow):
         self.ai_dialog.show()
         self.ai_dialog.raise_()
         self.ai_dialog.activateWindow()
+
+    def show_own_ai(self):
+        ownai_dialog.OwnAiDialog(self.settings, self).exec()
 
     def _ai_added(self):
         """The packaged app has just added the AI parts: use them without a restart."""
