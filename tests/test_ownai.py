@@ -680,6 +680,7 @@ if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
+            keystore._now.clear()        # keys that one test left in memory (Linux, macOS)
             fn()
             print("ok", name)
             n += 1
