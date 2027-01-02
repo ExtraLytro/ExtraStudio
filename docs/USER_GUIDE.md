@@ -357,11 +357,14 @@ views with AI. What a nearby object hides can't be known, so the edges around on
 **Big print, about 4000×4000, with AI** enlarges the 3x picture further. The built-in AI (Swin2SR 4x) needs the AI parts
 (in the download, see [Adding AI](#adding-ai-to-the-download)); an [external AI](#external-ai) doesn't. Edges and lettering come out crisper, but it can invent
 fine texture: grain on stone may turn into squiggles, and skin and hair get smoother. Compare it with the 3x
-picture before you print.
+picture before you print. Bright, sharp photos enlarge best. For one taken in very low light the Export tab warns you:
+AI can turn its grain into rough edges, so the 3x picture is the safer choice.
 
-**Medium print, about 2000×2000, with AI** is the same at half the width and height, for a smaller file. The built-in AI
-makes the big one first and shrinks it, so it takes as long. Of the external ones, the web UI, Forge and the cloud
-services are asked for 2x, which can be quicker.
+**Medium print, about 2000×2000, with AI** is the same at half the width and height, for a smaller file. With the built-in
+AI it takes as long.
+
+For both, the AI gets the 3x picture at two thirds of its size. That hides a faint beaded pattern along some edges, which
+AI would sharpen, and leaves it less to work on.
 
 The built-in model downloads on first use; see [From source](#from-source).
 

@@ -19,6 +19,9 @@ LOCAL, EXTERNAL = "local", "external"    # what enlarges big prints: upscale.py 
 
 MEDIUM = "Medium print, about 2000×2000, with AI  (can invent texture)"
 
+HIGH_ISO = 1600         # grainy from here on
+DARK = 2.0              # stops a photo has to be brightened by to count as very dark
+
 # (label, scale, AI enlargement on top: 4x, or 2x for MEDIUM). 3x is from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
     ("Light field 3x  (recommended)", engine.HQ, None),
@@ -360,6 +363,11 @@ class Editor(QWidget):
         self.lbl_online.setWordWrap(True)
         self.lbl_online.setStyleSheet("color:#e09030; font-weight:bold")
         f.addRow(self.lbl_online)
+        self.lbl_dark = QLabel("⚠ This photo was taken in very low light. AI may turn its grain into rough "
+                               "edges and shapes that weren't there. Light field 3x is the safer choice.")
+        self.lbl_dark.setWordWrap(True)
+        self.lbl_dark.setStyleSheet("color:#e09030")
+        f.addRow(self.lbl_dark)
         self.cmb_enlarger.currentIndexChanged.connect(self.show_enlarger)
         self.export_form = f
         self.cmb_size.currentIndexChanged.connect(self.show_enlarger)
@@ -458,6 +466,7 @@ class Editor(QWidget):
         if not saved.get("edits") and info.get("rotation"):
             self.edits.rotate = info["rotation"]        # held sideways: auto-rotate
         self._show_info(info)
+        self.show_enlarger()                    # its warning is about this photo
         self._sync_controls()
         self._enable(True)
         lf_only = self._is_lf()
@@ -546,7 +555,7 @@ class Editor(QWidget):
             lab.setWordWrap(True)
             lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.info_form.addRow(k + ":", lab)
-        if info.get("iso") and info["iso"] >= 1600:
+        if info.get("iso") and info["iso"] >= HIGH_ISO:
             tip = QLabel("High ISO: expect grain. The \"Clean (low light)\" preset helps; "
                          "for future shots, more light or a steadier camera lets it use a "
                          "lower ISO.")
@@ -856,6 +865,12 @@ class Editor(QWidget):
                                 "AI model.")
         self.export_form.setRowVisible(self.lbl_online, big and own.online()
                                        and self.cmb_enlarger.currentData() == EXTERNAL)
+        self.export_form.setRowVisible(self.lbl_dark, big and self._dark_and_grainy())
+
+    def _dark_and_grainy(self):
+        """A photo AI enlarges badly. Either alone isn't: a grainy one that needed 1.3 stops was fine."""
+        iso = (getattr(self.lf, "info", None) or {}).get("iso") or 0
+        return self._is_lf() and iso >= HIGH_ISO and self.lf.brightened() > DARK
 
     def export_picture(self):
         label, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
@@ -885,13 +900,11 @@ class Editor(QWidget):
                 img = lf.render(view, edits, hq=up > 1, up=up,
                                 progress=(lambda f: progress(0.4 * f)) if is_lf else None)
             if own:
-                img = ownai.upscale(img, own, progress, times)
+                img = upscale.enlarge(img, times, lambda im, by: ownai.upscale(im, own, progress, by))
             elif model:
                 progress("AI upscaling (first run downloads the model)…")
-                img = upscale.ai_upscale(img, model, prefer=pref,
-                                         progress=lambda f: progress(0.7 + 0.3 * f))
-                if times == 2:           # the built-in model only makes 4x
-                    img = upscale.halve(img)
+                img = upscale.enlarge(img, times, lambda im, by: upscale.ai_upscale(
+                    im, model, prefer=pref, progress=lambda f: progress(0.7 + 0.3 * f)))
             return exports.save_image(img, p)
 
         self._run_export(work, "Exporting picture")
