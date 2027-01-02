@@ -951,9 +951,17 @@ being imported, get imported when "Import new photos" is on. Nothing happens bef
 the first listing after connecting. If the link drops, the watcher reconnects with
 a growing pause (2–30 s); if the port never answers, it says so in the log. USB has
 no event port, so nothing changes there. Tests: `tests/test_events.py` (fake event
-server, line endings, reconnect, the tab's import decision). **On hardware:** check
-that 5677 answers while Studio holds 5678, and that a shutter press on the camera
-brings the photo in.
+server, line endings, reconnect, the tab's import decision). **On hardware
+(2027-01-01, outside Studio):** 5677 answers while 5678 is open, and each of 5 shutter
+presses gave `NewPictureAvailable` with the picture's id 2.4-3.1 s later. Still to do: see
+Studio itself bring the photo in.
+
+**Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
+(`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.
+The Lua-console upload is the fallback, and the only way over USB. In the one try over Wi-Fi
+that day it failed: the file was opened, but the camera's answer never turned up in the
+console text. Probably lost among the camera's log lines; not looked into. The on-camera
+scripts themselves still haven't been run from Studio.
 
 ## Later
 

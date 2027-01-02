@@ -3,9 +3,9 @@
 The camera sends one text line per event, "[Name] detail\\r", and
 "[HeartbeatTick] tick" whenever it has been idle for 100 ms. Studio uses
 NewPictureAvailable to pick up pictures taken with the camera's own shutter
-button. Framing is from the 1.0a208 code (ExtraLytro protocol.py); the event
-port is not yet confirmed on hardware, so the watcher stays quiet if it can't
-connect and the rest of Studio doesn't depend on it.
+button. Confirmed on a camera (fw 1.0a208, 2027-01-01): the event comes 2-3 s after the
+shutter press, next to an open command link. The watcher stays quiet if it can't
+connect, and the rest of Studio doesn't depend on it.
 """
 
 import socket

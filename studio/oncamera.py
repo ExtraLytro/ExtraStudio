@@ -5,9 +5,8 @@ on the camera itself, so a time-lapse keeps going after Studio disconnects or
 the PC sleeps. That's the difference from the Time-lapse box, which drives the
 camera from the PC. MENU on the camera stops the intervalometer.
 
-Upload uses the Lua console (verified, Wi-Fi and USB; a packed tool takes a few
-dozen commands). The faster wire-protocol upload is mapped but not yet tried
-on hardware, so it isn't used here yet.
+Over Wi-Fi the script goes up in one piece (camfiles.put_file_native), and the Lua
+console is the fallback. USB always uses the Lua console (a few dozen commands).
 """
 from __future__ import annotations
 
@@ -50,7 +49,7 @@ def job_run_script(cam, name, settings, table=None, progress=None):
         settings.update(focus_plan(cam, table, int(settings.pop("count", 5))))
     settings["log"] = f"i:/lua/{name}.log"
     say(f"Sending {TITLES.get(name, name)} to the camera…")
-    out = luatools.deploy(cam, name, settings, run=True, native=False,
+    out = luatools.deploy(cam, name, settings, run=True,
                           progress=lambda done, total: say(f"Sending… {done * 100 // max(total, 1)}%"))
     if "already running" in out:
         raise RuntimeError("another script is still running on the camera")
