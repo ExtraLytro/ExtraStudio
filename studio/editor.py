@@ -813,14 +813,16 @@ class Editor(QWidget):
 
     # -- depth ------------------------------------------------------------
     def compute_depth(self, then=None):
-        use_ai = self.chk_ai_depth.isChecked()
+        lf, use_ai = self.lf, self.chk_ai_depth.isChecked()
         self.status.emit("Computing depth" + (" (first AI run downloads ~100 MB)…" if use_ai else "…"))
 
         def work(progress=None):
-            return self.lf.depth_map(progress=progress, force=True)
+            return lf.depth_map(progress=progress, force=True)
 
         def done(res):
             self.progress.setVisible(False)
+            if self.lf is not lf or lf.depth is None:
+                return                       # another photo was opened, or the AI box changed
             self.status.emit(f"Depth map ready ({self.lf.depth_source})")
             self.chk_show_depth.setChecked(True)
             self._toggle_depth(True)

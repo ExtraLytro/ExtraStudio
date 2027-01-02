@@ -948,13 +948,14 @@ class LightField:
         return out
 
     def _focus_map(self, progress=None):
-        lo, hi = self.map_range = self.slope_range
+        lo, hi = span = self.slope_range
         slope, conf = focus_map(self.R, np.linspace(lo, hi, 25), progress=progress)
         # behind a close-up, things can lie far beyond the range. Rare, so only then look there
         if lo > FAR and np.mean((slope < lo + 0.05) & (conf > 0.3)) > FAR_SHARE:
-            self.map_range = (FAR, hi)
+            span = (FAR, hi)
             n = int(round(24 * (hi - FAR) / (hi - lo))) + 1
             slope, conf = focus_map(self.R, np.linspace(FAR, hi, n), progress=progress)
+        self.map_range = span               # only now: a render in another thread may be using it
         return slope, conf
 
     def depth_map(self, guess=None, progress=None, force=False):
@@ -964,11 +965,13 @@ class LightField:
         stack, and disparity where that is confident), cleaned up by extralytro.depthvote:
         the photo only says which neighbours belong together. `guess`: a picture-to-depth
         model (DepthAnything) to use instead; it makes smooth, complete shapes by looking at
-        the picture, and the measured depth only sets its scale. None = as `ai_depth` says.
+        the picture, and the measured depth only sets its scale. None = as `ai_depth` says;
+        if that is changed while this runs, the result is returned but not kept.
         """
         if self.depth is not None and not force:
             return self.depth
-        if guess is None and self.ai_depth:
+        chosen = self.ai_depth if guess is None else None
+        if chosen:
             guess = _auto_mono()
         aif = self.all_in_focus_linear(progress=(lambda p: progress(0.6 * p)) if progress else None)
         dff, dconf = self.dff
@@ -987,7 +990,7 @@ class LightField:
             progress(0.7)
         photo = self.develop(aif)
         d_lf, c = depthvote.clean(d_lf, c, photo)
-        self.depth_poor = False
+        poor, guide = False, None
         if clear is not None:           # measure again from each side, and compare
             lo, hi = self.map_range
             slopes = np.linspace(lo, hi, int(round(24 * (hi - lo) / (SLOPE_RANGE[1] - SLOPE_RANGE[0]))) + 1)
@@ -1005,10 +1008,9 @@ class LightField:
                         progress(0.7 + 0.07 * len(maps))
                 maps = [m.result() for m in maps]
             c, share = depthvote.doubt(d_lf, c, maps)
-            self.depth_poor = share >= depthvote.POOR
-        self.depth_source = "measured by the light field"
+            poor = share >= depthvote.POOR
+        source = "measured by the light field"
         if guess is not None:
-            self.guide = None
             m = guess.predict(_color.to8(photo))
             fused, (a, _b) = lfdepth.fuse_metric(m, d_lf, c, conf_thresh=0.4)
             r = np.corrcoef(m.ravel(), d_lf.ravel())[0, 1]
@@ -1016,16 +1018,19 @@ class LightField:
             # on far/flat scenes the F01 baseline gives noise and the fit can flip.
             if a > 0 and np.isfinite(r) and r > 0.2:
                 if r > GUIDE_AGREES and self._is_one_photo():
-                    self.guide = np.clip(lfdepth.anchor(fused, d_lf, c), *self.slope_range), c
-                d_lf, self.depth_source = fused, "AI guess, on the light field's scale"
+                    guide = np.clip(lfdepth.anchor(fused, d_lf, c), *self.slope_range), c
+                d_lf, source = fused, "AI guess, on the light field's scale"
             else:
                 d_lf = (m - m.min()) / max(float(np.ptp(m)), 1e-9)
-                self.depth_source = "AI guess only: too little measured here"
+                source = "AI guess only: too little measured here"
             c = np.full_like(c, 0.5)                # a guess, however neat
-        self.depth = (d_lf.astype(np.float32), c.astype(np.float32))
+        depth = (d_lf.astype(np.float32), c.astype(np.float32))
+        if chosen is None or chosen == self.ai_depth:
+            self.depth_poor, self.depth_source, self.guide = poor, source, guide
+            self.depth = depth
         if progress:
             progress(1.0)
-        return self.depth
+        return depth
 
 
 def _resize_ref(ref, shape):
