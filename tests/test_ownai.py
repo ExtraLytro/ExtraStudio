@@ -170,6 +170,8 @@ class Server(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         q = Server.asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if q["upscaler_1"] == "slow":
+            time.sleep(5)
         if q["upscaler_1"] == "broken":
             return self.reply({"image": None})
         im = Image.open(io.BytesIO(base64.b64decode(q["image"])))
@@ -194,6 +196,19 @@ def test_server():
         assert Server.asked["upscaler_1"] == "R-ESRGAN 4x+" and Server.asked["resize_mode"] == 0
         fails(lambda: ownai.upscale(picture(), OwnAi(SERVER, url=url, upscaler="broken")),
               "no picture")
+        # ExtraStudio is closed meanwhile: it doesn't wait for the server
+        calls, t = [], time.monotonic()
+
+        def closed(text):
+            calls.append(text)
+            if len(calls) > 1:
+                raise KeyboardInterrupt
+        try:
+            ownai.upscale(picture(), OwnAi(SERVER, url=url, upscaler="slow"), closed)
+        except KeyboardInterrupt:
+            assert time.monotonic() - t < 4
+        else:
+            raise AssertionError("waited for the server")
         fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url + "/away")), "302")
         fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url + "/page")), "list")
         fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url + "/none")), "--api")

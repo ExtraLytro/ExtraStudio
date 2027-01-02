@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -250,12 +251,27 @@ def server_upscalers(cfg):
 
 
 def _server(src, cfg, progress):
-    progress("Your own AI server is working…")
     buf = io.BytesIO()
     src.save(buf, "PNG")
-    got = _ask(cfg, "/sdapi/v1/extra-single-image", {
-        "image": base64.b64encode(buf.getvalue()).decode(), "resize_mode": 0,
-        "upscaling_resize": cfg.scale, "upscaler_1": cfg.upscaler}, TIMEOUT)
+    body = {"image": base64.b64encode(buf.getvalue()).decode(), "resize_mode": 0,
+            "upscaling_resize": cfg.scale, "upscaler_1": cfg.upscaler}
+    reply = []
+
+    def ask():
+        try:
+            reply.append((_ask(cfg, "/sdapi/v1/extra-single-image", body, TIMEOUT), None))
+        except Exception as e:           # noqa: BLE001  (raised again below)
+            reply.append((None, e))
+
+    # on its own thread, so that closing ExtraStudio doesn't wait for the server
+    t, t0 = threading.Thread(target=ask, daemon=True), time.monotonic()
+    t.start()
+    while t.is_alive():
+        progress(f"Your own AI server is working… {time.monotonic() - t0:.0f} s")
+        t.join(1)
+    got, error = reply[0]
+    if error:
+        raise error
     try:
         data = base64.b64decode(got["image"].rpartition(",")[2], validate=True)
     except (TypeError, KeyError, AttributeError, binascii.Error) as e:
