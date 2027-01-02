@@ -52,6 +52,22 @@ def sha1_hex(msg: str) -> str:
     return hashlib.sha1(msg.encode("utf-8")).hexdigest()
 
 
+class DownloadStopped(BaseException):
+    """A download was cut short on purpose (`stopping` was set, e.g. the app is closing).
+    Not an Exception, so nothing that retries failed downloads starts it again."""
+
+
+def stoppable(stopping, progress=None):
+    """A progress callback that ends the download between two reads once `stopping` is
+    set. The link stays usable: every read has had its answer by then."""
+    def tick(got, total):
+        if progress:
+            progress(got, total)
+        if stopping.is_set() and got < total:
+            raise DownloadStopped
+    return tick
+
+
 class LytroClient:
     def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT, timeout=10.0,
                  keepalive=True, logfile="extralytro.log", verbose=False,
@@ -64,6 +80,7 @@ class LytroClient:
         self._lock = threading.RLock()
         self._ka_thread = None
         self._ka_stop = threading.Event()
+        self.stopping = threading.Event()          # set: no new downloads, end the current one
         self._serial = None
         self._unlocked = False
         self.read_chunk = read_chunk               # lowered to SAFE on failure
@@ -255,10 +272,12 @@ class LytroClient:
         log.info("download %s", cam_path)
         with self._lock:
             for attempt in range(retries + 1):
+                if self.stopping.is_set():
+                    raise DownloadStopped
                 try:
                     self._send(P.load_file(cam_path))
                     self._recv()
-                    return self._read_stream(progress)
+                    return self._read_stream(stoppable(self.stopping, progress))
                 except (socket.timeout, ConnectionError, OSError) as e:
                     if attempt >= retries:
                         raise

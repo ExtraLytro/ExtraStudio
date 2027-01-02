@@ -1356,7 +1356,7 @@ class CameraTab(QWidget):
     def _show_list(self, caps):
         self.caps = caps
         self._known = {c.key for c in caps}
-        self._listed = True
+        first, self._listed = not self._listed, True
         self.grid.clear()
         self._items = {}
         have, self._thumbs = self._thumbs, {}       # forget photos that are gone
@@ -1375,6 +1375,11 @@ class CameraTab(QWidget):
             else:
                 self.session.submit(job_thumb, cap, on_done=self._set_thumb)
         self.status.setText(f"{len(caps)} photos on camera")
+        if first and self.chk_autoimport.isChecked():
+            cut_short = [c for c in caps if self.library.unfinished(self.serial, c)]
+            if cut_short:
+                self.say(f"Finishing an import that was cut short: {[c.stem for c in cut_short]}")
+                self.import_caps(cut_short)
         if self._need_hot_pixels:
             self._need_hot_pixels = False
             self.session.submit(job_hot_pixels, self.library.calibration_dir, self.serial,

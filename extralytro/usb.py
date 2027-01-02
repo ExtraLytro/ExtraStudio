@@ -36,7 +36,7 @@ import time
 
 from . import protocol as P
 from . import safety
-from .client import sha1_hex, strip_uart_header, UART_CHUNK_MIN
+from .client import DownloadStopped, sha1_hex, stoppable, strip_uart_header, UART_CHUNK_MIN
 
 log = logging.getLogger("extralytro")
 
@@ -263,6 +263,7 @@ class LytroUSBClient:
         self._serial = None
         self._unlocked = False
         self._reopening = False
+        self.stopping = threading.Event()        # as LytroClient.stopping
 
     def connect(self):
         if self._backend is None:
@@ -413,9 +414,11 @@ class LytroUSBClient:
             return self._read_reply(timeout=5.0, quiet=0.5, until_prompt=False)
 
     def download_file(self, cam_path: str, progress=None) -> bytes:
+        if self.stopping.is_set():
+            raise DownloadStopped
         with self._lock:
             self._scsi(cdb(0xC2, 0x01), DATA_OUT, cam_path.encode() + b"\x00")
-            return self._read_stream(progress)
+            return self._read_stream(stoppable(self.stopping, progress))
 
     def dir_list(self, cam_path: str) -> list:
         """[(name, size, is_folder)] of a camera folder, from the camera's own list

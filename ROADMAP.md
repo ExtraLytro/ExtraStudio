@@ -961,6 +961,10 @@ thumbnails again; thumbnails are now kept and only new photos' are fetched.
 Now the events close before a new connection and after the last command: 3 connections in a
 row worked on the camera. If the watcher itself loses its link, the command link may still go
 with it; a download then reconnects by itself, other commands need Reconnect.
+**Closing Studio during an import** used to freeze it and then crash it. Now the download ends
+at its next read (`client.stopping`), and the next connection finishes the photo when "Import
+new photos" is on (`Library.unfinished`). On the camera: closed in 1.3 s partway through a RAW,
+and the finished RAW was identical to an earlier import.
 
 **Sending scripts to the camera (2027-01-01).** Over Wi-Fi Studio now uses the fast upload
 (`camfiles.put_file_native`): a 5.5 KB script took 0.9 s on the camera and read back identical.

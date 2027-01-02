@@ -282,6 +282,42 @@ def test_events_close_before_reconnecting_and_after_the_last_command():
         assert log == ["rfiidle 1", "closed", "events closed"], log
 
 
+def test_closing_mid_import_stops_it_and_the_next_listing_finishes_it():
+    import tempfile
+    from extralytro import camops
+    from extralytro.client import LytroClient
+    from tests.fake_camera import FakeCamera
+
+    srv = FakeCamera(blob=os.urandom(3 * 1024 * 1024))
+    srv.start()
+    size = len(srv.blob)
+    cap = camops.Capture("100PHOTO", "IMG_0001", {"TXT": size, "RAW": size})
+    with tempfile.TemporaryDirectory() as root:
+        tab = _tab(root)
+        cam = LytroClient(host="127.0.0.1", port=srv.port, keepalive=False, timeout=3).connect()
+        cam.unlock()
+        tab.session.worker.cam = cam
+        reads = len(srv.read_sizes)
+        tab.import_caps([cap])
+        assert pump(lambda: len(srv.read_sizes) >= reads + 4)  # the .TXT is in, the .RAW isn't
+        t = time.monotonic()
+        tab.shutdown()
+        assert time.monotonic() - t < 5 and tab.session.thread.isFinished()
+        d = tab.library.item_dir("Camera", "100PHOTO", "IMG_0001")
+        assert not os.path.exists(os.path.join(d, "item.json")), "finished too early to test"
+
+        tab = _tab(root)
+        tab._need_hot_pixels = False
+        sent = []
+        tab.import_caps = lambda caps, meta=None: sent.append([c.stem for c in caps])
+        other = camops.Capture("100PHOTO", "IMG_0002", {"RAW": size})
+        tab._show_list([cap, other])
+        assert sent == [["IMG_0001"]]
+        tab._show_list([cap, other])                          # only after connecting
+        assert len(sent) == 1
+        tab.shutdown()
+
+
 def test_first_connection_shows_dark_frame_progress_and_clears_it():
     """The status used to say "Fetching the dark frame" for good, as if stuck."""
     import tempfile

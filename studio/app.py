@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         if self.ai_dialog:
             self.ai_dialog.cancel()          # a download stops and continues another time
         self.editor._save()
+        self.hide()                          # the camera can take a few seconds to let go
         self.camera_tab.shutdown()
         super().closeEvent(e)
 

@@ -12,7 +12,10 @@ import logging
 from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, Signal, Slot
 
 
+from extralytro.client import DownloadStopped
+
 log = logging.getLogger("extralytro.studio")
+CLOSE_WAIT = 12.0       # s for the running camera job to end: one slow read, or its timeout and a reconnect
 
 
 class _Signals(QObject):
@@ -88,12 +91,17 @@ class _CamWorker(QObject):
     def __init__(self):
         super().__init__()
         self.cam = None
+        self.closing = False
 
     @Slot(int, object, object, object)
     def do(self, job_id, fn, a, k):
+        if self.closing:
+            return
         try:
             res = fn(self.cam, *a, progress=lambda p: self.progress.emit(job_id, p), **k)
             self.result.emit(job_id, res)
+        except DownloadStopped:
+            log.info("camera job stopped: Studio is closing")
         except Exception as e:                        # noqa: BLE001
             log.exception("camera job failed")
             self.failed.emit(job_id, f"{type(e).__name__}: {e}")
@@ -147,10 +155,21 @@ class CameraSession(QObject):
         """Stop the camera thread, then (on this thread, now that nothing else
         touches the client) run `before_close(cam)` and close the connection.
         Queued jobs can be dropped when the thread's loop exits, so final steps
-        are not queued."""
-        self.thread.quit()
-        self.thread.wait(5000)
+        are not queued. A running download ends at its next read; destroying the
+        thread while it still ran used to crash Studio."""
         cam = self.worker.cam
+        self.worker.closing = True
+        if hasattr(cam, "stopping"):
+            cam.stopping.set()
+        self.thread.quit()
+        if not self.thread.wait(int(CLOSE_WAIT * 1000)) and cam is not None:
+            log.warning("a camera job is still running; closing its connection")
+            try:
+                cam.close()
+            except Exception:                 # noqa: BLE001
+                pass
+            self.thread.wait(int(CLOSE_WAIT * 1000))
+            before_close = None               # no connection left to send it on
         if cam is not None:
             try:
                 if before_close:
