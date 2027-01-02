@@ -17,6 +17,9 @@ from .workers import run_task
 
 OWN_AI = "own"                           # the user's own upscaler (ownai.py)
 
+OWN_AI_HELP = ("An AI upscaler you already have enlarges the 3x picture. It comes out bigger and can look "
+               "crisper, but isn't faster and may invent detail. Set it up in Settings → Your own AI…")
+
 # (label, scale, AI enlargement on top). 3x is from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
     ("Light field 3x  (recommended)", engine.HQ, None),
@@ -334,11 +337,22 @@ class Editor(QWidget):
         self.cmb_size = QComboBox()
         for label, *_ in UPSCALE_CHOICES:
             self.cmb_size.addItem(label)
+        # the long names mustn't push the explanation below out of the panel
+        self.cmb_size.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_size.setMinimumContentsLength(24)
+        own = next(i for i, c in enumerate(UPSCALE_CHOICES) if c[2] == OWN_AI)
+        self.cmb_size.setItemData(own, OWN_AI_HELP, Qt.ToolTipRole)
+        self.lbl_own_ai = QLabel(OWN_AI_HELP)
+        self.lbl_own_ai.setWordWrap(True)
+        self.lbl_own_ai.setStyleSheet("color:#888")
+        self.lbl_own_ai.setVisible(False)
+        self.cmb_size.currentIndexChanged.connect(lambda i: self.lbl_own_ai.setVisible(i == own))
         self.cmb_fmt = QComboBox()
         self.cmb_fmt.addItems(list(exports.IMAGE_FORMATS))
         b = QPushButton("Export picture…")
         b.clicked.connect(self.export_picture)
         f.addRow("Size", self.cmb_size)
+        f.addRow(self.lbl_own_ai)
         f.addRow("Format", self.cmb_fmt)
         f.addRow(b)
         v.addWidget(g)

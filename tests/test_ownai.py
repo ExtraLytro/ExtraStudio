@@ -259,7 +259,9 @@ def test_dialog_and_export():
         # the export: asks for the setup first, then runs the 3x picture through the AI
         ed = editor.Editor(st)
         i = next(i for i, x in enumerate(editor.UPSCALE_CHOICES) if x[2] == editor.OWN_AI)
+        assert ed.lbl_own_ai.isHidden()                 # explained only where it is chosen
         ed.cmb_size.setCurrentIndex(i)
+        assert not ed.lbl_own_ai.isHidden() and "Settings" in ed.lbl_own_ai.text()
         ed.lf = editor.FlatSource([(picture() * 255).astype(np.uint8)])
         wanted, path = [], os.path.join(folder, "out.png")
         ed.ownAiWanted.connect(lambda: wanted.append(1))
@@ -274,6 +276,23 @@ def test_dialog_and_export():
         wait(app, lambda: any(x.startswith("Exported") for x in said))
         with Image.open(path) as im:
             assert im.size == (30 * engine.HQ * 4, 20 * engine.HQ * 4)
+
+
+def test_status_line():
+    """The user's own AI shows as on, also when ExtraStudio's own AI isn't installed."""
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QApplication, QLabel
+    from studio.app import MainWindow
+    app = QApplication.instance() or QApplication([])
+    st = Settings()
+    w = SimpleNamespace(settings=st, ai_device_label=QLabel())
+    MainWindow._set_device(w, "auto", announce=False)
+    assert w.ai_device_label.text().startswith("Built-in AI: ")
+    assert "Your own AI" not in w.ai_device_label.text()
+    OwnAi(PROGRAM, "upscaler").save(st)
+    MainWindow._set_device(w, "auto", announce=False)
+    assert w.ai_device_label.text().endswith("Your own AI: on")
+    del app
 
 
 if __name__ == "__main__":

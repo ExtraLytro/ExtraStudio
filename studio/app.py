@@ -16,7 +16,7 @@ from .library import Library
 from .library_tab import LibraryTab
 from .camera_tab import CameraTab
 from .editor import Editor
-from . import ai_dialog, ownai_dialog
+from . import ai_dialog, ownai, ownai_dialog
 
 APP_NAME = "ExtraStudio"
 BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand")
@@ -168,6 +168,7 @@ class MainWindow(QMainWindow):
 
     def show_own_ai(self):
         ownai_dialog.OwnAiDialog(self.settings, self).exec()
+        self._set_device(self.settings.value("ai/device", "auto"), announce=False)
 
     def _ai_added(self):
         """The packaged app has just added the AI parts: use them without a restart."""
@@ -185,8 +186,9 @@ class MainWindow(QMainWindow):
             elif ai_dialog.offered():
                 d = "not installed (Settings → AI features)"
             else:
-                d = "CPU (AI features need torch)"
-        self.ai_device_label.setText(f"AI: {d}")
+                d = "not installed"
+        own = ownai.OwnAi.load(self.settings).ready()
+        self.ai_device_label.setText(f"Built-in AI: {d}" + (" · Your own AI: on" if own else ""))
         if announce:
             self.show_status(f"AI processing will use {d}")
 

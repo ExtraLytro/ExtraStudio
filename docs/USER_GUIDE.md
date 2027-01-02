@@ -129,9 +129,8 @@ time a feature needs it, and works offline after that:
 | Big prints | Swin2SR 4x | downloads on first use | `.cache/huggingface` in your user folder |
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
-installed" (or "AI features need torch" in a source install) means the AI packages
-aren't there. If a GPU can't run a
-step, the app falls back to the CPU by itself. To choose the device yourself, use
+installed" means the built-in AI packages aren't there;
+[your own AI](#your-own-ai) works without them. If a GPU can't run a step, the app falls back to the CPU by itself. To choose the device yourself, use
 **Settings → AI processing device**.
 
 **If `run.bat` does nothing**, setup probably didn't finish: run `setup.bat` again

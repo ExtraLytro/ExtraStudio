@@ -35,12 +35,14 @@ class OwnAiDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Your own AI")
         self.setMinimumWidth(560)
+        self.resize(600, 420)
         self.settings = settings
         c = ownai.OwnAi.load(settings)
 
-        intro = QLabel("Use an AI upscaler you already have. ExtraStudio makes its 3x picture, "
-                       "your AI enlarges it, and you get the result with the export size "
-                       "“Light field 3x + your own AI”. It works without ExtraStudio's own AI parts.")
+        intro = QLabel("Lets an AI upscaler you already have enlarge the 3x picture when you export. "
+                       "The picture gets bigger and can look crisper, but the AI may invent detail.\n\n"
+                       "To use it, choose the size “Light field 3x + your own AI” on the Export tab. "
+                       "Nothing else uses your AI.")
         intro.setWordWrap(True)
         self.kind = QComboBox()
         for label, k in KINDS:
