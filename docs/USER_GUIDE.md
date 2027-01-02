@@ -129,9 +129,8 @@ time a feature needs it, and works offline after that:
 | Big prints | Swin2SR 4x | about 47 MB | `.cache/huggingface` in your user folder |
 
 **Is AI working?** The bottom right of the window shows the device in use. "Not
-installed" (or "AI features need torch" in a source install) means the AI packages
-aren't there. If a GPU can't run a
-step, the app falls back to the CPU by itself. To choose the device yourself, use
+installed" means the built-in AI packages aren't there;
+[your own AI](#your-own-ai) works without them. If a GPU can't run a step, the app falls back to the CPU by itself. To choose the device yourself, use
 **Settings → AI processing device**.
 
 **If `run.bat` does nothing**, setup probably didn't finish: run `setup.bat` again
@@ -364,6 +363,26 @@ Versions up to 0.4 also had an "AI light field 2x / 4x". It's gone: predicting s
 render beat the 2x on all 13 test photos. Photos you left in that view open in Live 3x with the same focus and viewpoint.
 
 The model downloads on first use; see [From source](#from-source).
+
+### Your own AI
+
+If you already have an AI upscaler, ExtraStudio can use it instead. It makes its 3x picture, your
+AI enlarges that, and ExtraStudio saves the result. This needs none of the AI parts above.
+
+1. Choose **Settings → Your own AI…** and say where your AI runs:
+   - **A program on this computer** that reads one picture file and writes another. The options
+     filled in are for the free [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases)
+     (`realesrgan-ncnn-vulkan`, for Windows, Linux and macOS). Unpack all of it, then pick the
+     program with **Browse…**. For other programs, change the options; `{input}` and `{output}`
+     stand for the picture files.
+   - **An AI server** with the AUTOMATIC1111 web API, such as Stable Diffusion web UI or Forge
+     started with `--api`. Click **Find upscalers** and choose one.
+2. Click **Test**, then **Save**.
+3. On the Export tab, choose the size **Light field 3x + your own AI**.
+
+Your photos stay with you: server addresses on the internet are refused, but ExtraStudio can't check what
+a program does, so only choose one you trust. Many upscalers invent detail that wasn't in the photo. If yours fails,
+ExtraStudio says why and saves nothing. Refocusing and the preview don't use your AI.
 
 ## What's verified on real hardware
 
