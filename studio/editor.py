@@ -17,10 +17,13 @@ from .workers import run_task
 
 LOCAL, EXTERNAL = "local", "external"    # what enlarges big prints: upscale.py or ownai.py
 
-# (label, scale, AI enlargement on top). 3x is from the sensor pixels (no AI, extralytro.direct)
+MEDIUM = "Medium print, about 2000×2000, with AI  (can invent texture)"
+
+# (label, scale, AI enlargement on top: 4x, or 2x for MEDIUM). 3x is from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
     ("Light field 3x  (recommended)", engine.HQ, None),
     ("Big print, about 4000×4000, with AI  (can invent texture)", engine.HQ, "Swin2SR 4x (real-world)"),
+    (MEDIUM, engine.HQ, "Swin2SR 4x (real-world)"),
     ("Native", 1, None),
 ]
 
@@ -855,7 +858,8 @@ class Editor(QWidget):
                                        and self.cmb_enlarger.currentData() == EXTERNAL)
 
     def export_picture(self):
-        _, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
+        label, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
+        times = 2 if label == MEDIUM else 4
         own = None                       # the external AI, if that is to do the enlarging
         if model and self.cmb_enlarger.currentData() == EXTERNAL:
             own = ownai.OwnAi.load(self.settings)
@@ -881,11 +885,13 @@ class Editor(QWidget):
                 img = lf.render(view, edits, hq=up > 1, up=up,
                                 progress=(lambda f: progress(0.4 * f)) if is_lf else None)
             if own:
-                img = ownai.upscale(img, own, progress)
+                img = ownai.upscale(img, own, progress, times)
             elif model:
                 progress("AI upscaling (first run downloads the model)…")
                 img = upscale.ai_upscale(img, model, prefer=pref,
                                          progress=lambda f: progress(0.7 + 0.3 * f))
+                if times == 2:           # the built-in model only makes 4x
+                    img = upscale.halve(img)
             return exports.save_image(img, p)
 
         self._run_export(work, "Exporting picture")

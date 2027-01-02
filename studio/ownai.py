@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from PIL import Image
@@ -53,7 +53,7 @@ COMFY_URL = "http://127.0.0.1:8188"
 TIMEOUT = 30 * 60                        # seconds; a slow processor can need many minutes
 MAX_REPLY = 512 << 20                    # bytes
 AGENT = "ExtraStudio"                     # some hosts turn Python's own name away
-SCALE = 4                                # a big print is this many times the 3x picture
+SCALE = 4                                # a big print is this many times the 3x picture, a medium one 2
 
 
 class OwnAiError(RuntimeError):
@@ -70,13 +70,14 @@ class OwnAi:
     service: str = "fal"                 # which of cloudai.SERVICES
     cloud_model: str = ""
     online_ok: str = ""                  # the place on the internet the user agreed to send photos to
+    scale: int = SCALE                   # for one export; not kept
     key: str = field(default="", repr=False)      # kept by keystore.py, never in the clear
 
     @classmethod
     def load(cls, settings):
         c = cls()
         for k, default in vars(cls()).items():
-            if k == "key":
+            if k in ("key", "scale"):
                 continue
             v = settings.value("own_ai/" + k)
             if v is not None:
@@ -89,7 +90,7 @@ class OwnAi:
 
     def save(self, settings):
         for k, v in vars(self).items():
-            if k != "key":
+            if k not in ("key", "scale"):
                 settings.setValue("own_ai/" + k, v)
         keystore.save(settings, self.whose(), self.key)
 
@@ -131,11 +132,11 @@ class OwnAi:
         return os.path.basename(self.program)
 
 
-def upscale(img01, cfg, progress=None):
-    """A float RGB picture in [0,1], SCALE times larger. An AI that enlarges by another
-    factor is resized to fit, so a big print always has the size its name promises."""
-    out = run(img01, cfg, progress)
-    size = img01.shape[1] * SCALE, img01.shape[0] * SCALE
+def upscale(img01, cfg, progress=None, scale=SCALE):
+    """A float RGB picture in [0,1], `scale` times larger. An AI that enlarges by another
+    factor is resized to fit, so a print always has the size its name promises."""
+    out = run(img01, replace(cfg, scale=scale), progress)
+    size = img01.shape[1] * scale, img01.shape[0] * scale
     if (out.width, out.height) != size:
         log.info("external AI: resized from %dx%d to %dx%d", out.width, out.height, *size)
         out = out.resize(size, Image.LANCZOS)
@@ -385,13 +386,13 @@ def _server(src, cfg, progress):
 
 def _cloud(src, cfg):
     from .cloudai import SERVICES
-    return SERVICES[cfg.service].enlarge(src, cfg.key, cfg.cloud_model)
+    return SERVICES[cfg.service].enlarge(src, cfg.key, cfg.cloud_model, cfg.scale)
 
 
 def _a1111(src, cfg):
     got = _ask(cfg, "/sdapi/v1/extra-single-image", {
         "image": base64.b64encode(_png(src)).decode(), "resize_mode": 0,
-        "upscaling_resize": SCALE, "upscaler_1": cfg.upscaler}, TIMEOUT)
+        "upscaling_resize": cfg.scale, "upscaler_1": cfg.upscaler}, TIMEOUT)
     try:
         return base64.b64decode(got["image"].rpartition(",")[2], validate=True)
     except (TypeError, KeyError, AttributeError, binascii.Error) as e:

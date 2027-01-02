@@ -58,11 +58,11 @@ class OwnAiDialog(QDialog):
         self._server = None              # the kind of server the fields are about
         c = ownai.OwnAi.load(settings)
 
-        intro = QLabel("Big prints (about 4000×4000) can be enlarged by an AI upscaler you already have, "
+        intro = QLabel("Big prints (about 4000×4000) and medium ones (about 2000×2000) can be enlarged by an AI upscaler you already have, "
                        "such as one on a faster computer on your network, or by an online service, instead "
                        "of the built-in AI. "
                        "It works without the built-in AI parts, and may invent detail.\n\n"
-                       "Once it is set up, choose it on the Export tab: size Big print, Enlarge with External.")
+                       "Once it is set up, choose it on the Export tab: size Big print or Medium print, Enlarge with External.")
         intro.setWordWrap(True)
         self.kind = QComboBox()
         for label, k in KINDS:

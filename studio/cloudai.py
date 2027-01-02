@@ -92,14 +92,15 @@ class Service:
             raise OwnAiError(f"{self.name}'s picture is too large.")
         return data
 
-    def enlarge(self, src, key, model):
+    def enlarge(self, src, key, model, scale=SCALE):
         """The enlarged picture of `src` (a PIL image), as the bytes of a picture file."""
         try:
-            return self.download(self.run(src, key, model if model in self.models else self.models[0]))
+            return self.download(self.run(src, key, model if model in self.models else self.models[0],
+                                          scale))
         except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
             raise OwnAiError(f"{self.name} sent no picture back.") from e
 
-    def run(self, src, key, model):
+    def run(self, src, key, model, scale):
         """Have `src` enlarged; the address of the result."""
         raise NotImplementedError
 
@@ -112,11 +113,11 @@ class Fal(Service):
     about = ("ExtraStudio asks fal.ai not to keep the photo and to delete the result after an hour, but "
              "can't check that it does.")
 
-    def run(self, src, key, model):
+    def run(self, src, key, model, scale):
         # inside the request, so that no separate copy goes to its file storage
         picture = "data:image/png;base64," + base64.b64encode(_png(src)).decode()
         job = self.call(key, "/fal-ai/esrgan", {
-            "image_url": picture, "scale": SCALE, "model": model, "output_format": "png"}, more={
+            "image_url": picture, "scale": scale, "model": model, "output_format": "png"}, more={
                 "X-Fal-Store-IO": "0",   # it would keep the request for months
                 "X-Fal-Object-Lifecycle-Preference": '{"expiration_duration_seconds": 3600}'})
         # our own address, not the one in the reply: the key goes with it
@@ -134,7 +135,7 @@ class Replicate(Service):
     about = ("ExtraStudio deletes the uploaded photo when the picture is done. Replicate says it deletes "
              "the rest after an hour; ExtraStudio can't check that.")
 
-    def run(self, src, key, model):
+    def run(self, src, key, model, scale):
         # a model that isn't one of Replicate's "official" ones is called by its version
         version = self.call(key, "/v1/models/" + model)["latest_version"]["id"]
         edge = uuid.uuid4().hex
@@ -143,7 +144,7 @@ class Replicate(Service):
         sent = self.call(key, "/v1/files", form, f"multipart/form-data; boundary={edge}")
         try:
             job = self.call(key, "/v1/predictions", {"version": version, "input": {
-                "image": sent["urls"]["get"], "scale": SCALE, "face_enhance": False}})
+                "image": sent["urls"]["get"], "scale": scale, "face_enhance": False}})
             at = "/v1/predictions/" + urllib.parse.quote(job["id"], safe="")
             now = self.wait(lambda: self.call(key, at),
                             lambda a: a["status"] not in ("starting", "processing"))

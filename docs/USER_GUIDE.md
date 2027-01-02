@@ -360,6 +360,9 @@ download, see [Adding AI](#adding-ai-to-the-download)). Edges and lettering come
 fine texture: grain on stone may turn into squiggles, and skin and hair get smoother. Compare it with the 3x
 picture before you print.
 
+**Medium print, about 2000×2000, with AI** is the same at half the width and height, for a smaller file. The built-in AI
+makes the big one first and shrinks it, so it takes as long. An external AI is asked for 2x, which can be quicker.
+
 Versions up to 0.4 also had an "AI light field 2x / 4x". It's gone: predicting sensor pixels hidden from both, the 3x
 render beat the 2x on all 13 test photos. Photos you left in that view open in Live 3x with the same focus and viewpoint.
 
@@ -367,7 +370,7 @@ The model downloads on first use; see [From source](#from-source).
 
 ### External AI
 
-A big print can be enlarged by the built-in AI on this computer (**Local**, the default) or by an AI
+A big or medium print can be enlarged by the built-in AI on this computer (**Local**, the default) or by an AI
 upscaler elsewhere (**External**): one you already have, such as on a faster computer on your network, or an online service. External
 needs none of the AI parts above.
 
@@ -396,9 +399,9 @@ needs none of the AI parts above.
    On Windows, keys and sign-ins are stored encrypted for your account. On Linux and macOS you enter them again each
    time you start ExtraStudio.
 2. Click **Test**, then **Save**.
-3. On the Export tab, choose the size **Big print**, then **Enlarge with: External**.
+3. On the Export tab, choose the size **Big print** or **Medium print**, then **Enlarge with: External**.
 
-Pick a 4x model if you can. A picture that comes back in another size is resized to 4x without AI.
+Pick a 4x model if you can. A picture that comes back in another size is resized without AI to the one you chose.
 
 LM Studio, Claude and ChatGPT aren't offered: the first two look at pictures but don't make them, and ChatGPT
 draws the picture again instead of enlarging it, which can change faces and lettering.

@@ -108,6 +108,8 @@ def test_other_factors_are_made_to_fit():
     with tempfile.TemporaryDirectory() as d:
         c = program(d, "double")
         assert ownai.run(picture(), c).size == (60, 40)
+        assert ownai.upscale(picture(), c, scale=2).shape == (40, 60, 3)
+        assert ownai.upscale(picture(), program(d), scale=2).shape == (40, 60, 3)     # a 4x model
         out = ownai.upscale(picture(), c)
         assert out.shape == (80, 120, 3) and np.abs(out[40, 20] - (1.0, 0.5, 0.0)).max() < 0.01
 
@@ -228,6 +230,9 @@ def test_server():
         fails(lambda: ownai.server_upscalers(OwnAi(SERVER, url=url + "/locked")), "sign-in")
         out = ownai.upscale(picture(), c)
         assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        assert ownai.upscale(picture(), c, scale=2).shape == (40, 60, 3)
+        assert Server.asked["upscaling_resize"] == 2
+        ownai.upscale(picture(), c)
         assert Server.asked["upscaler_1"] == "R-ESRGAN 4x+" and Server.asked["upscaling_resize"] == 4
         fails(lambda: ownai.upscale(picture(), OwnAi(SERVER, url=url, upscaler="broken")),
               "no picture")
@@ -377,6 +382,8 @@ def test_cloud():
         said = []
         out = ownai.upscale(picture(), c, said.append)
         assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
+        assert ownai.upscale(picture(), c, scale=2).shape == (40, 60, 3) and Fal.asked["scale"] == 2
+        ownai.upscale(picture(), c)
         assert Fal.asked["scale"] == 4 and Fal.asked["model"] == "RealESRGAN_x4plus"
         assert "online" in said[0] and "fal.ai" in said[0]
         assert dict(Fal.headers_seen)["/result.png"] is None        # the key isn't for the download
@@ -445,9 +452,11 @@ def test_replicate():
         out = ownai.upscale(picture(), c)
         assert out.shape == (80, 120, 3) and np.abs(out[30, 10] - (1.0, 0.5, 0.0)).max() < 0.01
         assert Rep.asked["version"] == "v" * 64 and Rep.asked["input"]["image"] == url + "/v1/files/f1"
+        assert ownai.upscale(picture(), c, scale=2).shape == (40, 60, 3)
+        assert Rep.asked["input"]["scale"] == 2
         Rep.outcome = "fail"
         fails(lambda: ownai.upscale(picture(), c), "out of memory")
-        assert Rep.deleted == ["/v1/files/f1"] * 2      # the photo is taken away, also on failure
+        assert Rep.deleted == ["/v1/files/f1"] * 3      # the photo is taken away, also on failure
     finally:
         del rep.api
         s.shutdown()
@@ -615,12 +624,22 @@ def test_dialog_and_export():
         with Image.open(path) as im:
             assert im.size == (30 * engine.HQ * 4, 20 * engine.HQ * 4)
 
+        # the same at 2x
+        os.remove(path)
+        said.clear()
+        ed.cmb_size.setCurrentIndex(next(i for i, x in enumerate(editor.UPSCALE_CHOICES)
+                                         if x[0] == editor.MEDIUM))
+        ed.export_picture()
+        wait(app, lambda: any(x.startswith("Exported →") for x in said))
+        with Image.open(path) as im:
+            assert im.size == (30 * engine.HQ * 2, 20 * engine.HQ * 2)
+
         # local stays local, however well the external AI is set up
         ed.cmb_enlarger.setCurrentIndex(ed.cmb_enlarger.findData(editor.LOCAL))
         used, old = [], (editor.upscale.available, editor.upscale.ai_upscale, ownai.upscale)
         try:
             editor.upscale.available = lambda: True
-            editor.upscale.ai_upscale = lambda img, *a, **k: used.append("local") or img
+            editor.upscale.ai_upscale = lambda img, *a, **k: used.append("local") or np.repeat(np.repeat(img, 4, 0), 4, 1)
             ownai.upscale = lambda img, *a: used.append("external") or img
             said.clear()
             ed.export_picture()
@@ -628,6 +647,8 @@ def test_dialog_and_export():
         finally:
             editor.upscale.available, editor.upscale.ai_upscale, ownai.upscale = old
         assert used == ["local"]
+        with Image.open(path) as im:                    # made at 4x, then halved
+            assert im.size == (30 * engine.HQ * 2, 20 * engine.HQ * 2)
 
 
 def test_status_line():
