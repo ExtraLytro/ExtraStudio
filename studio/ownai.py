@@ -1,3 +1,5 @@
+# Copyright (C) 2027 Makis
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Your own AI: hand a finished picture to an upscaler the user already has.
 
 Two kinds, both on the user's own computer or home network:

@@ -1,3 +1,5 @@
+# Copyright (C) 2027 Makis
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Settings → Your own AI…: choose the AI that "Light field 3x + your own AI" uses."""
 from __future__ import annotations
 
