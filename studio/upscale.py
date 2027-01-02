@@ -32,6 +32,12 @@ def lanczos(img01, factor):
     return np.asarray(im).astype(np.float32) / 255
 
 
+def halve(img01):
+    im = Image.fromarray((np.clip(img01, 0, 1) * 255 + 0.5).astype(np.uint8))
+    im = im.resize((im.width // 2, im.height // 2), Image.LANCZOS)
+    return np.asarray(im).astype(np.float32) / 255
+
+
 def ai_upscale(img01, model_name, tile=192, overlap=16, progress=None, prefer="auto"):
     """Tiled Swin2SR upscale of a float RGB image in [0,1] on the best device."""
     if model_name not in MODELS or not available():

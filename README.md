@@ -61,7 +61,11 @@ anything, or drag focus, aperture and viewpoint: the picture stays at that same 
 Colour, exposure, contrast and the usual adjustments are all there, and nothing you change touches the original.
 
 **AI is optional.** Pictures and depth maps come from what the camera measured. If you like, AI can enlarge for
-extra-large prints, or guess a smoother depth map from the picture.
+prints of about 2000×2000 or 4000×4000 pixels, or guess a smoother depth map from the picture. The enlarging can run on
+your PC, on an [AI upscaler you already have](docs/USER_GUIDE.md#external-ai) at home, or at an online service.
+
+**Your photos stay with you.** ExtraStudio sends a photo online only if you set up an online AI service or server
+yourself, agree to it, and choose it for that export. It warns you each time.
 
 **Share them in ways a normal photo can't.** Export a "living picture" web page
 that anyone can click to refocus, a 3D wiggle GIF, a stereo pair, a photo with a
@@ -83,7 +87,7 @@ the download and switch later.
 | | Download | From source |
 |---|---|---|
 | Import, refocus, depth, editing, exports, shooting | yes | yes |
-| AI-guessed depth maps and extra-large prints | optional; the app adds it for you | yes |
+| AI-guessed depth maps and AI-enlarged prints | optional; the app adds it for you | yes |
 | You need | nothing else | Python 3.12, and about 2.5 GB of disk space (more with an NVIDIA card) |
 
 ### The download
@@ -154,7 +158,8 @@ been tried with a real camera yet.
 **Directed by a human, tested by a human, brought to life with
 [Claude Code](https://claude.com/claude-code).** I could have written this by hand, but it
 would have taken me years. I decide what gets built, Claude writes most of the code, and
-I try it on my own Lytro. The [user guide](docs/USER_GUIDE.md) says what has been verified on
+I try it on my own Lytro. [zmakis](https://github.com/zmakis) contributed the external AI and a faster 3x
+render, and tests on a second camera. The [user guide](docs/USER_GUIDE.md) says what has been verified on
 real hardware.
 
 ## Contributing

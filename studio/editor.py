@@ -10,15 +10,20 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSlide
                                QFileDialog, QMessageBox, QProgressBar, QSplitter, QScrollArea,
                                QGridLayout)
 
-from . import ai_dialog, engine, exports, upscale
+from . import ai_dialog, engine, exports, ownai, upscale
 from .engine import View, Edits, PRESETS
 from .imageview import ImageView
 from .workers import run_task
 
-# (label, scale, AI enlargement on top). 3x is from the sensor pixels (no AI, extralytro.direct)
+LOCAL, EXTERNAL = "local", "external"    # what enlarges big prints: upscale.py or ownai.py
+
+MEDIUM = "Medium print, about 2000×2000, with AI  (can invent texture)"
+
+# (label, scale, AI enlargement on top: 4x, or 2x for MEDIUM). 3x is from the sensor pixels (no AI, extralytro.direct)
 UPSCALE_CHOICES = [
     ("Light field 3x  (recommended)", engine.HQ, None),
     ("Big print, about 4000×4000, with AI  (can invent texture)", engine.HQ, "Swin2SR 4x (real-world)"),
+    (MEDIUM, engine.HQ, "Swin2SR 4x (real-world)"),
     ("Native", 1, None),
 ]
 
@@ -101,6 +106,7 @@ class Editor(QWidget):
     status = Signal(str)
     thumbChanged = Signal(object)        # the item
     aiSetupWanted = Signal()             # packaged app: the user picked an AI feature
+    ownAiWanted = Signal()               # picked the external AI before setting it up
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -330,11 +336,34 @@ class Editor(QWidget):
         self.cmb_size = QComboBox()
         for label, *_ in UPSCALE_CHOICES:
             self.cmb_size.addItem(label)
+        # the long names mustn't push the explanation below out of the panel
+        self.cmb_size.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_size.setMinimumContentsLength(24)
+        self.cmb_enlarger = QComboBox()          # big prints only
+        self.cmb_enlarger.addItem("Local: built-in AI", LOCAL)
+        self.cmb_enlarger.addItem("External AI", EXTERNAL)
+        self.cmb_enlarger.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_enlarger.setMinimumContentsLength(24)
+        self.cmb_enlarger.setToolTip("Local runs on this computer. External uses an AI upscaler you already "
+                                     "have, here or on your network: Settings → External AI…")
+        self.cmb_enlarger.setCurrentIndex(max(0, self.cmb_enlarger.findData(
+            self.settings.value("export/enlarger", LOCAL))))
+        self.cmb_enlarger.currentIndexChanged.connect(
+            lambda _: self.settings.setValue("export/enlarger", self.cmb_enlarger.currentData()))
         self.cmb_fmt = QComboBox()
         self.cmb_fmt.addItems(list(exports.IMAGE_FORMATS))
         b = QPushButton("Export picture…")
         b.clicked.connect(self.export_picture)
         f.addRow("Size", self.cmb_size)
+        f.addRow("Enlarge with", self.cmb_enlarger)
+        self.lbl_online = QLabel()
+        self.lbl_online.setWordWrap(True)
+        self.lbl_online.setStyleSheet("color:#e09030; font-weight:bold")
+        f.addRow(self.lbl_online)
+        self.cmb_enlarger.currentIndexChanged.connect(self.show_enlarger)
+        self.export_form = f
+        self.cmb_size.currentIndexChanged.connect(self.show_enlarger)
+        self.show_enlarger()
         f.addRow("Format", self.cmb_fmt)
         f.addRow(b)
         v.addWidget(g)
@@ -815,9 +844,29 @@ class Editor(QWidget):
             QMessageBox.information(self, what, "The AI packages aren't installed. Run "
                                     "setup.bat (setup.sh on Linux/macOS) to add them.")
 
+    def show_enlarger(self, *_):
+        """The local or external choice, shown only for big prints, and the warning when
+        the photo would leave the user's own computers."""
+        own = ownai.OwnAi.load(self.settings)
+        self.cmb_enlarger.setItemText(self.cmb_enlarger.findData(EXTERNAL), "External: " + (
+            own.name() if own.ready() else "not set up yet"))
+        big = bool(UPSCALE_CHOICES[self.cmb_size.currentIndex()][2])
+        self.export_form.setRowVisible(self.cmb_enlarger, big)
+        self.lbl_online.setText(f"⚠ This photo will be sent to {own.place()} and processed by an online "
+                                "AI model.")
+        self.export_form.setRowVisible(self.lbl_online, big and own.online()
+                                       and self.cmb_enlarger.currentData() == EXTERNAL)
+
     def export_picture(self):
-        _, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
-        if model and not upscale.available():
+        label, up, model = UPSCALE_CHOICES[self.cmb_size.currentIndex()]
+        times = 2 if label == MEDIUM else 4
+        own = None                       # the external AI, if that is to do the enlarging
+        if model and self.cmb_enlarger.currentData() == EXTERNAL:
+            own = ownai.OwnAi.load(self.settings)
+            if not own.ready():
+                self.ownAiWanted.emit()
+                return
+        if model and not own and not upscale.available():
             self._offer_ai()
             return
         ext = list(exports.IMAGE_FORMATS.values())[self.cmb_fmt.currentIndex()]
@@ -835,10 +884,14 @@ class Editor(QWidget):
             else:
                 img = lf.render(view, edits, hq=up > 1, up=up,
                                 progress=(lambda f: progress(0.4 * f)) if is_lf else None)
-            if model:
+            if own:
+                img = ownai.upscale(img, own, progress, times)
+            elif model:
                 progress("AI upscaling (first run downloads the model)…")
                 img = upscale.ai_upscale(img, model, prefer=pref,
                                          progress=lambda f: progress(0.7 + 0.3 * f))
+                if times == 2:           # the built-in model only makes 4x
+                    img = upscale.halve(img)
             return exports.save_image(img, p)
 
         self._run_export(work, "Exporting picture")

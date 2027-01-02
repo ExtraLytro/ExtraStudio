@@ -111,7 +111,7 @@ def available_devices():
     try:
         import torch
     except Exception:            # noqa: BLE001
-        return out + [("cpu", "CPU (AI features need torch)")]
+        return out + [("cpu", "CPU (built-in AI not installed)")]
     if torch.cuda.is_available():
         out.append(("cuda", describe(_best_cuda())))
     if _xpu_available():
