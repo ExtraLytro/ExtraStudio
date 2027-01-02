@@ -1,6 +1,6 @@
 # ExtraStudio — roadmap and handoff notes
 
-_Last updated 2026-12-26._ This is where the work stands and what to do next. See
+_Last updated 2027-01-01; the latest release is 0.5.0-alpha.1._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
 hardware notes. The research repo (ExtraLytro) has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
@@ -9,8 +9,8 @@ items from it that belong in Studio are listed under "From the research roadmap"
 
 Verified on the real camera (F01, fw 1.0a208, over Wi-Fi):
 connect and unlock, listing, import, backup, delete, battery, free space, clock
-sync, keep-awake, **fast downloads**. Decoding, refocus, depth, exports and AI x2
-upscaling were verified on real captures.
+sync, keep-awake, **fast downloads**, reconnecting, and closing during an import. Decoding,
+refocus, depth and exports were verified on real captures.
 
 **Download speed (2026-11-21):** one 16 MB RAW, all copies byte-identical:
 
@@ -993,7 +993,7 @@ Nice to have:
   Open: what Studio should offer. The obvious one is tap-to-focus by clicking
   the live view (Wi-Fi), once the touch coordinate range is mapped.
 
-**Auto-import from the camera's own shutter (2026-12-09, built, NEEDS-HW).** Over
+**Auto-import from the camera's own shutter (built 2026-12-09, one picture on hardware 2027-01-01).** Over
 Wi-Fi, `studio/events.py` listens on the camera's event port (TCP 5677, one
 `[Name] detail\r` line per event, heartbeats every 100 ms). After a
 `NewPictureAvailable` or `PictureDeleted` event and a 1.5 s quiet period, Studio
@@ -1122,7 +1122,7 @@ The research roadmap's "Do now" and research items, and where they stand in Stud
 |---|---|
 | 1. `rfiidle 0` on connect | **Done** (680dfb3), verified |
 | 2. Phone app | **Started** in its own repo, ExtraCompanion (Flutter, Android first, commit 171baf5). Not yet tested on the camera. |
-| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). **On-camera scripts (2026-12-09):** Camera tab → "On-camera scripts" sends a packed, linted Lua tool (time-lapse, focus bracket at Studio's focus spacing, dark frames, a read-only check) to `I:\LUA\` and starts it with `rfilua2`; it keeps running after disconnecting. Tools and packer are shared with the research repo (`extralytro/lua`, `extralytro/luatools.py`). Not yet run on hardware. |
+| 3. On-camera automation: time-lapse, HDR and focus bracketing, motion trigger, dark frames | Mostly the manual-shooting plan above. Studio drives them from the PC; the phone app can launch the same scripts from `I:\lua\`. **Motion-triggered capture: done** (from Studio's live view, Wi-Fi). **On-camera scripts (2026-12-09):** Camera tab → "On-camera scripts" sends a packed, linted Lua tool (time-lapse, focus bracket at Studio's focus spacing, dark frames, a read-only check) to `I:\LUA\` and starts it with `rfilua2`; it keeps running after disconnecting. Tools and packer are shared with the research repo (`extralytro/lua`, `extralytro/luatools.py`). Sending over Wi-Fi verified 2027-01-01; not yet run on hardware. |
 | 4. On-camera HUD: focus peaking, histogram, custom menu (`rfi.layer`, `rfi.inspect`, `rfi.input`) | **Not possible on stock firmware**: 1.0a208 has no `rfi.layer` (see "Nice to have" above). |
 | 5. Faster transfer | **Done**: 1 MB reads, 3x faster (see Status) |
 | 6. Persistent Wi-Fi: auto-join a home network via the settings DB | **Later** (see "Later" above). |
@@ -1280,8 +1280,8 @@ sectors to a file is the route to a full image.
   started on this PC (266 MB, starts and quits cleanly with `EXTRASTUDIO_SMOKE=1`).
   Never bundle the Depth Anything Base/Large weights (CC-BY-NC).
 - **License: GPL-3.0-or-later**, applied 2026-12-07 (`LICENSE`). All dependencies are
-  compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache,
-  DistgSSR MIT (keep its notice). Keep `firmware/` from the research repo private.
+  compatible: PySide6 is LGPL, torch BSD, transformers and Swin2SR Apache.
+  Keep `firmware/` from the research repo private.
 
 ## Never use from Studio
 
@@ -1326,8 +1326,8 @@ against their own short list.
   torch 2.4.1 + torch-directml to the current torch.
 - **Setup:** `setup.bat` picks CUDA / ROCm / XPU / MPS / CPU per machine.
 - **Old venv:** `.venv-old-cpu` can be deleted.
-- **AI weights:** in `~/.extralytro/models`. DistgSSR x2 takes about 20 s per photo
-  on the 9070 XT, and results are cached per photo.
+- **AI weights:** Swin2SR 4x and Depth Anything v2 Small, in `~/.cache/huggingface`. Nothing uses
+  `~/.extralytro/models` any more (it held DistgSSR, removed in 0.5.0-alpha.1).
 - **Research repo:** ExtraLytro stays the research repo. The `extralytro/`
   package here was copied from it and has since diverged (usb, formats, camops,
   device, the listing fixes). Port fixes deliberately.
