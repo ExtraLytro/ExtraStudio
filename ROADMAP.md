@@ -1,6 +1,6 @@
 # ExtraStudio — roadmap and handoff notes
 
-_Last updated 2027-01-02; this is version 0.6.0-alpha.1, which adds external AI, medium prints and a faster 3x render to 0.5.0-alpha.1._ This is where the work stands and what to do next. See
+_Last updated 2027-01-02; this is version 0.6.1-alpha.1, which adds cleaner AI prints, an AI depth choice kept per photo, auto-focus on nearer subjects and a splash screen to 0.6.0-alpha.1._ This is where the work stands and what to do next. See
 [README.md](README.md) for features, and [FINDINGS.md](FINDINGS.md) for the
 hardware notes. The research repo (ExtraLytro) has its own ROADMAP.md; the
 items from it that belong in Studio are listed under "From the research roadmap".
@@ -193,11 +193,11 @@ from the RAM-loader test after that backup. No errors in the app log.
 - **Big prints** use Swin2SR 4x instead of 2x, on the 3x picture. In simulation 2x added next to nothing; 4x agrees a
   little better with the true detail (0.910 against 0.903) at a slightly higher error, and invents texture. Hence the label.
 - **Medium prints** (2x, about 2000x2000) beside the 4x ones.
-- **The AI gets the 3x picture at 2/3 of its size** (2027-01-02, after 0.6.0-alpha.1; `upscale.enlarge`). The maintainer tried the 0.6.0 Windows download:
+- **The AI gets the 3x picture at 2/3 of its size** (2027-01-02, in 0.6.1-alpha.1; `upscale.enlarge`). The maintainer tried the 0.6.0 Windows download:
   opening and exporting worked, but the big print of a dim photo (ISO 3200, 1/16 s) had ragged edges. The 3x picture has more pixels than
   detail and a faint beaded pattern along some edges, which the AI sharpened. Tried on 9 photos and judged by eye on 6: 2/3 gave cleaner lines
   and removed most of the beads, at the cost of a little gravel texture; 1/2 smeared gravel and carpet; cutting noise first changed almost
-  nothing; mixing the plain picture back in brought beads back. Not tried with an external AI.
+  nothing; mixing the plain picture back in brought beads back. Not tried with an external AI; one that only does 2x may make softer big prints than before.
 - **Warning for very dark photos** before an AI print: ISO 1600 or more, and brightened by more than 2 stops. Two of those 9 photos qualify (3.0
   and 4.0 stops); the rest needed 1.3 or less. How grainy a photo is can't decide it alone: 6 of the 9 counted as grainy.
 - **External AI** (2027-01-02; `studio/ownai.py`, `cloudai.py`): big and medium prints can be enlarged by something other than Swin2SR.
@@ -231,7 +231,7 @@ from the RAM-loader test after that backup. No errors in the app log.
   wrong spots than the vote count alone in every scene checked (76% against 60% in one), lamp glow included. Two halves that both reach all around make
   the same mistakes and caught only 4%. With 20% of the photo in doubt (`POOR`) the Depth tab suggests the AI's guess:
   12 of 12 good simulated maps were left alone, 7 of 12 poor ones caught, the misses mostly in scenes with a lot of depth. Costs 4 s.
-- **The AI's depth map, where it helps** (2027-01-02, after 0.6.0-alpha.1). The choice is kept per photo (`ai_depth` in `edits.json`) and
+- **The AI's depth map, where it helps** (2027-01-02, in 0.6.1-alpha.1). The choice is kept per photo (`ai_depth` in `edits.json`) and
   batch export follows it. Tried for more on all 133 test photos:
   - **Click-to-focus: built** (`LightField.guide`, `depth.anchor`). Well measured spots were hidden and their focus guessed from the surroundings, or from
     the AI's map fitted to the rest and pulled to the measured distances nearby. With a radius of 50 px hidden, on the 53 photos where the
@@ -433,7 +433,7 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
     follows the depth there: 8 of 640 such clicks miss, before 63.
     Still open: small heads low in the picture, subjects nearer than the Focus slider reaches, one report
     of too near, and the tester's own photos, which we have not seen.
-    **Subjects at the near end of the slider (2027-01-02).** In 0.5.0 the tester's close-up of a person before plants still focused on
+    **Subjects at the near end of the slider (2027-01-02, in 0.6.1-alpha.1).** In 0.5.0 the tester's close-up of a person before plants still focused on
     the plants; they said the face only gets sharp near the slider's near end. Anything within 0.06 of that end was left out as too near.
     When more than 5% of the picture is stuck there, auto-focus now looks on to 3.0, and takes a subject up to 0.2 beyond the end: at 1.5 that
     is still close to sharp. On 133 photos one changes, by 0.01; none of them shows the fault. With softened subjects pasted into 6 real
@@ -441,6 +441,17 @@ Found on a user's outdoor photo that Lytro Desktop rendered far better.
     the 133 photos. The tester still has to confirm it on theirs.
   - **Depth of smooth subjects:** the cleaned-up map of their two ceramic heads is mostly grey. Check that the AI map is offered for such photos.
   - **After an export,** an "Open folder" button: the tester couldn't find the saved picture.
+
+### Splash screen (2027-01-02, in 0.6.1-alpha.1)
+
+Starting takes several seconds, mostly for the AI parts, and showed nothing. `studio/splash.py` now shows what is loading, from
+a process of its own so that loading can't make it stutter ([#33](https://github.com/ExtraLytro/ExtraStudio/pull/33)). If it fails or hangs, the app opens without it.
+
+- It stays for about 2 seconds, so without the AI parts a fast PC opens the app a little later than before. Off on macOS,
+  where it would add a second Dock icon.
+- **Tried:** from source on Windows 11, and on Ubuntu 26.04 on virtual screens (X11 and Wayland). Packaged builds start and close on both.
+- **Not tried:** how the fade looks in the packaged app, a real Linux monitor, a PC without a graphics card, and the switch to a
+  still picture on a slow PC.
 
 ## First alpha (2026-12-26)
 

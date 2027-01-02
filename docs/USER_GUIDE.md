@@ -37,6 +37,8 @@ continue if you got the file from the page above.
 - **macOS**: try to open it once, then go to **System Settings → Privacy & Security**
   and click **Open Anyway**.
 
+Starting takes a few seconds, longer with AI installed. On Windows and Linux a splash screen shows what is loading.
+
 **Help → Licences** lists the open-source software inside the download, with its licences
 and where to get its source code.
 
@@ -279,7 +281,7 @@ All edits are non-destructive and saved per photo.
   keep the all-in-focus look; clicking the photo or moving a focus slider leaves it.
   Behind a close-up, all-in-focus can reach further back than the focus slider does.
 - **Auto-focus** chooses the focus when you first open a photo. It prefers a clear subject up close over a
-  detailed background. It can still miss small faces low in the picture, and anything closer than the
+  detailed background. It can still miss small faces low in the picture, and anything much closer than the
   focus slider reaches. If it misses, click what you want sharp.
 - **Live 3x**: refocus, aperture, viewpoint and all-in-focus at about 990×990 pixels, without AI. When you
   open a photo for the first time you see the normal view for about 20 seconds while its detail is worked out;
@@ -368,7 +370,8 @@ AI can turn its grain into rough edges, so the 3x picture is the safer choice.
 AI it takes as long.
 
 For both, the AI gets the 3x picture at two thirds of its size. That hides a faint beaded pattern along some edges, which
-AI would sharpen, and leaves it less to work on.
+AI would sharpen, and leaves it less to work on. What it returns is then resized without AI to the size you chose: a 4x
+model makes about 2640×2640 of it, which a big print enlarges the rest of the way.
 
 The built-in model downloads on first use; see [From source](#from-source).
 

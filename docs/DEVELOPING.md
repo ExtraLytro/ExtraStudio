@@ -6,7 +6,7 @@
   `VERSION` there when the 3x render changes), `library.py`, `exports.py`,
   `upscale.py` (built-in AI for prints), `ownai.py` (external AI for prints, see below), `camera_tab.py`, `editor.py`, `library_tab.py`, `focusmerge.py`,
   `timelapse.py`, `motion.py` (motion trigger), `events.py` (camera events over Wi-Fi),
-  `oncamera.py` (on-camera scripts), `applog.py` (log file), `app.py`
+  `oncamera.py` (on-camera scripts), `applog.py` (log file), `splash.py` and `launch.py` (splash screen, see below), `app.py`
 - `extralytro/`: camera protocol + light-field decoding library (synced from the
   [ExtraLytro](https://github.com/ExtraLytro/ExtraLytro) research repo, which is
   where new experiments start). Includes `lffx.py` (all-in-focus, flicker-free
